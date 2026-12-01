@@ -1,3 +1,7 @@
 node_modules/
 dist/
 public/engines/
+.vs/
+bin/
+obj/
+release/

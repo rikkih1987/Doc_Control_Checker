@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.VisualStudio.JavaScript.Sdk/1.0.7204101">
+  <PropertyGroup>
+    <ShouldRunNpmInstall>false</ShouldRunNpmInstall>
+    <StartupCommand>npm run desktop:start</StartupCommand>
+    <BuildCommand>npm run build</BuildCommand>
+    <BuildCommand Condition="'$(Configuration)' == 'Release'">npm run desktop:build</BuildCommand>
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+    <DefaultItemExcludes>$(DefaultItemExcludes);dist/**;release/**;public/engines/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <Target Name="RestoreDesktopPackages"
+          BeforeTargets="BeforeRestore;BeforeBuild;ComputeRunArguments"
+          Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="$(MSBuildProjectDirectory)\package.json;$(MSBuildProjectDirectory)\package-lock.json;$(MSBuildProjectDirectory)\scripts\copy-assets.mjs"
+          Outputs="$(MSBuildProjectDirectory)\node_modules\.hdr-desktop-restore">
+    <Exec Command="npm ci --include=dev --no-audit --no-fund" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <Touch Files="$(MSBuildProjectDirectory)\node_modules\.hdr-desktop-restore" AlwaysCreate="true" />
+  </Target>
+</Project>

@@ -1,0 +1,16 @@
+appId: com.hdr.doccontrolchecker
+productName: HDR Doc Control Checker
+artifactName: HDR_Doc_Control_Checker_${arch}.${ext}
+
+directories:
+  output: release
+
+files:
+  - desktop/main.cjs
+  - dist/**/*
+  - package.json
+
+win:
+  target:
+    - target: portable
+      arch: x64
