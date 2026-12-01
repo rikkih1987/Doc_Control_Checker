@@ -8,12 +8,47 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);dist/**;release/**;public/engines/**</DefaultItemExcludes>
   </PropertyGroup>
 
+  <Target Name="CheckNodeBuildTools"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Condition="'$(OS)' == 'Windows_NT' and '$(NodeJsDirectory)' == ''"
+          Command="npm --version 2&gt;nul" WorkingDirectory="$(MSBuildProjectDirectory)"
+          IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="NpmOnPathExitCode" />
+    </Exec>
+    <PropertyGroup Condition="'$(NpmOnPathExitCode)' != '' and '$(NpmOnPathExitCode)' != '0'">
+      <NodeJsDirectory Condition="'$(OS)' == 'Windows_NT' and '$(NodeJsDirectory)' == '' and Exists('$(ProgramW6432)\nodejs\npm.cmd')">$(ProgramW6432)\nodejs</NodeJsDirectory>
+      <NodeJsDirectory Condition="'$(OS)' == 'Windows_NT' and '$(NodeJsDirectory)' == '' and Exists('$(ProgramFiles)\nodejs\npm.cmd')">$(ProgramFiles)\nodejs</NodeJsDirectory>
+      <NodeJsDirectory Condition="'$(OS)' == 'Windows_NT' and '$(NodeJsDirectory)' == '' and Exists('$(VSInstallDir)MSBuild\Microsoft\VisualStudio\NodeJs\npm.cmd')">$(VSInstallDir)MSBuild\Microsoft\VisualStudio\NodeJs</NodeJsDirectory>
+    </PropertyGroup>
+    <PropertyGroup>
+      <NodeBuildPath Condition="'$(NodeJsDirectory)' != ''">$(NodeJsDirectory);$(PATH)</NodeBuildPath>
+      <NodeBuildPath Condition="'$(NodeBuildPath)' == ''">$(PATH)</NodeBuildPath>
+      <BuildCommand Condition="'$(OS)' == 'Windows_NT' and '$(NodeJsDirectory)' != ''">set "PATH=$(NodeJsDirectory);%PATH%" &amp;&amp; $(BuildCommand)</BuildCommand>
+      <StartupCommand Condition="'$(OS)' == 'Windows_NT' and '$(NodeJsDirectory)' != ''">set "PATH=$(NodeJsDirectory);%PATH%" &amp;&amp; $(StartupCommand)</StartupCommand>
+    </PropertyGroup>
+
+    <Exec Command="npm --version" EnvironmentVariables="PATH=$([MSBuild]::Escape($(NodeBuildPath)))"
+          WorkingDirectory="$(MSBuildProjectDirectory)" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ExitCode" PropertyName="NpmCheckExitCode" />
+    </Exec>
+    <Error Condition="'$(NpmCheckExitCode)' != '0'"
+           Text="npm is unavailable to Visual Studio. Install an approved Node.js version (22.13 or later) with npm and restart Visual Studio. If Node.js is already installed in a custom folder, add that folder to PATH." />
+
+    <Exec Command="node -e &quot;const [major, minor] = process.versions.node.split('.').map(Number); process.exit(major &gt; 22 || (major === 22 &amp;&amp; minor &gt;= 13) ? 0 : 1);&quot;"
+          EnvironmentVariables="PATH=$([MSBuild]::Escape($(NodeBuildPath)))" WorkingDirectory="$(MSBuildProjectDirectory)" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="NodeCheckExitCode" />
+    </Exec>
+    <Error Condition="'$(NodeCheckExitCode)' != '0'"
+           Text="The build requires Node.js 22.13 or later. Check node --version in a new terminal and restart Visual Studio after updating Node.js." />
+  </Target>
+
   <Target Name="RestoreDesktopPackages"
+          DependsOnTargets="CheckNodeBuildTools"
           BeforeTargets="BeforeRestore;BeforeBuild;ComputeRunArguments"
           Condition="'$(DesignTimeBuild)' != 'true'"
           Inputs="$(MSBuildProjectDirectory)\package.json;$(MSBuildProjectDirectory)\package-lock.json;$(MSBuildProjectDirectory)\scripts\copy-assets.mjs"
           Outputs="$(MSBuildProjectDirectory)\node_modules\.hdr-desktop-restore">
-    <Exec Command="npm ci --include=dev --no-audit --no-fund" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <Exec Command="npm ci --include=dev --no-audit --no-fund" EnvironmentVariables="PATH=$([MSBuild]::Escape($(NodeBuildPath)))" WorkingDirectory="$(MSBuildProjectDirectory)" />
     <Touch Files="$(MSBuildProjectDirectory)\node_modules\.hdr-desktop-restore" AlwaysCreate="true" />
   </Target>
   <Target Name="CopyStandaloneHtmlToDesktop"
