@@ -1,4 +1,4 @@
-import { createOcr, extractPage, openPdf, readPageEvidence, renderPreview } from './extraction.js';
+import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, renderPreview } from './extraction.js';
 import { captureFields, checkRegister, defaultRules, fields, ocrSuggestion, parseRules, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, storageKey, workspaceKey } from './templates.js';
 import { exportRegister, importBaseline, parseSession, saveSession } from './register-files.js';
@@ -23,6 +23,8 @@ let selectedResult;
 let drawing;
 let previewRevision = 0;
 let previewTask;
+let previewPage;
+let previewTimer;
 let results = [];
 let busy = false;
 let step = 'files';
@@ -142,43 +144,89 @@ function drawRegions() {
 function resizeSheet() {
   ui.sheet.style.setProperty('--sheet-width', `${zoom * 100}%`);
   updateControls();
+  schedulePreview();
+}
+
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  if (previewPage) previewTimer = setTimeout(() => void refreshPreview(), 90);
+}
+
+new ResizeObserver(schedulePreview).observe(ui.preview);
+window.addEventListener('resize', schedulePreview);
+
+async function refreshPreview() {
+  const page = previewPage;
+  if (!page) return;
+
+  const frameStyle = getComputedStyle(ui.preview);
+  const contentWidth = ui.preview.clientWidth - parseFloat(frameStyle.paddingLeft) - parseFloat(frameStyle.paddingRight);
+  const displayWidth = ui.sheet.hidden ? contentWidth * zoom : ui.sheet.getBoundingClientRect().width;
+  const viewport = previewViewport(page, Math.max(1, displayWidth), window.devicePixelRatio);
+  const width = Math.max(1, Math.floor(viewport.width));
+  const height = Math.max(1, Math.floor(viewport.height));
+  const currentCanvas = ui['page-canvas'];
+
+  if (previewTask?.width === width && previewTask.height === height) return;
+  previewTask?.render.cancel();
+  previewTask = undefined;
+  if (!ui.sheet.hidden && currentCanvas.width === width && currentCanvas.height === height) return;
+
+  const canvas = document.createElement('canvas');
+  canvas.id = currentCanvas.id;
+  const request = { width, height };
+  try {
+    request.render = renderPreview(page, canvas, viewport);
+    previewTask = request;
+    await request.render.promise;
+    if (previewTask !== request) return;
+
+    const firstPaint = ui.sheet.hidden;
+    currentCanvas.replaceWith(canvas);
+    currentCanvas.width = currentCanvas.height = 0;
+    ui['page-canvas'] = canvas;
+    ui.sheet.hidden = false;
+    ui['preview-empty'].hidden = true;
+    if (firstPaint) {
+      drawRegions();
+      if (selectedResult?.field) focusRegion();
+    }
+  } catch {
+    if (previewPage === page && ui.sheet.hidden && (!previewTask || previewTask === request)) {
+      ui['preview-empty'].textContent = 'This sheet could not be rendered.';
+    }
+  } finally {
+    if (previewTask === request) previewTask = undefined;
+    if (ui['page-canvas'] !== canvas) canvas.width = canvas.height = 0;
+  }
 }
 
 async function showPage(entry, number, result) {
   const revision = ++previewRevision;
-  previewTask?.cancel();
+  clearTimeout(previewTimer);
+  previewTask?.render.cancel();
+  previewTask = undefined;
+  previewPage = undefined;
   drawing = undefined;
   activeDocument = entry;
   pageNumber = number;
   selectedResult = result;
   ui.sheet.hidden = true;
+  ui['page-canvas'].width = ui['page-canvas'].height = 0;
   ui['preview-empty'].hidden = false;
   ui['preview-empty'].textContent = entry ? 'Rendering sheet…' : result ? 'Reconnect this PDF from Add PDFs to preview it.' : 'Open a PDF to preview its sheets.';
   ui['preview-name'].textContent = entry?.file.name ?? result?.row.input.name ?? '';
   ui['page-number'].textContent = entry ? `${number} / ${entry.pdf.numPages}` : '';
   drawSetup();
+  resizeSheet();
   if (!entry) return;
   try {
     const page = await entry.pdf.getPage(number);
     if (revision !== previewRevision) return;
-    const canvas = document.createElement('canvas');
-    previewTask = renderPreview(page, canvas, 2400);
-    await previewTask.promise;
-    if (revision !== previewRevision) return;
-    const target = ui['page-canvas'];
-    target.width = canvas.width;
-    target.height = canvas.height;
-    target.getContext('2d').drawImage(canvas, 0, 0);
-    canvas.width = canvas.height = 0;
-    ui.sheet.hidden = false;
-    ui['preview-empty'].hidden = true;
-    resizeSheet();
-    drawRegions();
-    if (result?.field) focusRegion();
+    previewPage = page;
+    await refreshPreview();
   } catch {
     if (revision === previewRevision) ui['preview-empty'].textContent = 'This sheet could not be rendered.';
-  } finally {
-    if (revision === previewRevision) previewTask = undefined;
   }
 }
 

@@ -58,12 +58,19 @@ export async function openPdf(file) {
   }
 }
 
-export function renderPreview(page, canvas, pixels) {
+export function previewViewport(page, displayWidth, pixelRatio) {
   const view = page.getViewport({ scale: 1 });
-  const scale = pixels / Math.max(view.width, view.height);
-  const viewport = page.getViewport({ scale });
-  canvas.width = Math.ceil(viewport.width);
-  canvas.height = Math.ceil(viewport.height);
+  const longestEdge = Math.max(view.width, view.height);
+  const desiredScale = Math.max(2400 / longestEdge, displayWidth * Math.max(1.5, pixelRatio) / view.width);
+  const maxPreviewPixels = 16_000_000;
+  const scale = Math.min(desiredScale, 8192 / longestEdge,
+    Math.sqrt(maxPreviewPixels / (view.width * view.height)));
+  return page.getViewport({ scale });
+}
+
+export function renderPreview(page, canvas, viewport) {
+  canvas.width = Math.max(1, Math.floor(viewport.width));
+  canvas.height = Math.max(1, Math.floor(viewport.height));
   return page.render({ canvas, viewport, annotationMode: AnnotationMode.DISABLE });
 }
 
