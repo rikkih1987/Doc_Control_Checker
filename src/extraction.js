@@ -1,8 +1,22 @@
-import { AnnotationMode, getDocument, GlobalWorkerOptions, Util } from 'pdfjs-dist';
+import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFWorker, Util } from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker, OEM, PSM } from 'tesseract.js';
 
+const standalone = document.getElementById('standalone-assets');
 GlobalWorkerOptions.workerSrc = pdfWorker;
+let embeddedWorkers;
+let standalonePdfWorker;
+const workerUrls = new Map();
+
+function embeddedWorker(name) {
+  if (!workerUrls.has(name)) {
+    embeddedWorkers ??= JSON.parse(standalone.textContent);
+    const url = URL.createObjectURL(new Blob([embeddedWorkers[name]], { type: 'text/javascript' }));
+    workerUrls.set(name, url);
+    delete embeddedWorkers[name];
+  }
+  return workerUrls.get(name);
+}
 const assets = new URL(`${import.meta.env.BASE_URL}engines/`, document.baseURI);
 const ocrAssets = new URL('ocr/', assets);
 const maxOcrPixels = 8_000_000;
@@ -23,13 +37,21 @@ const labels = {
 
 export async function openPdf(file) {
   const data = await file.arrayBuffer();
+  const pdfAssets = standalone ? new URL('https://pdf-assets.invalid/') : new URL('pdf/', assets);
+  if (standalone && !standalonePdfWorker) {
+    const port = new Worker(embeddedWorker('pdfWorker'));
+    standalonePdfWorker = new PDFWorker({ port });
+  }
   const task = getDocument({
     data,
-    cMapUrl: new URL('pdf/cmaps/', assets).href,
+    worker: standalonePdfWorker,
+    cMapUrl: new URL('cmaps/', pdfAssets).href,
     cMapPacked: true,
-    standardFontDataUrl: new URL('pdf/standard_fonts/', assets).href,
-    iccUrl: new URL('pdf/iccs/', assets).href,
-    wasmUrl: new URL('pdf/wasm/', assets).href,
+    standardFontDataUrl: new URL('standard_fonts/', pdfAssets).href,
+    iccUrl: new URL('iccs/', pdfAssets).href,
+    wasmUrl: new URL('wasm/', pdfAssets).href,
+    useWorkerFetch: standalone ? true : undefined,
+    useSystemFonts: standalone ? false : undefined,
     enableXfa: false,
   });
   try {
@@ -50,6 +72,14 @@ export function renderPreview(page, canvas, pixels) {
 }
 
 export function createOcr() {
+  if (standalone) {
+    return createWorker('eng', OEM.LSTM_ONLY, {
+      workerPath: embeddedWorker('ocrWorker'),
+      langPath: 'https://ocr-assets.invalid/',
+      cacheMethod: 'none',
+      workerBlobURL: false,
+    });
+  }
   return createWorker('eng', OEM.LSTM_ONLY, {
     workerPath: new URL('worker.min.js', ocrAssets).href,
     corePath: new URL('core/', ocrAssets).href,

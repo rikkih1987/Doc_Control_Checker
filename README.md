@@ -2,22 +2,20 @@
 
 A browser app for building a drawing register from Revit and AutoCAD PDFs. Processing runs in the browser. The app serves PDF.js, the OCR worker and the English OCR model from the same origin.
 
-## Build the portable Windows app in Visual Studio
+## Build the standalone HTML in Visual Studio
 
 1. On the build PC, use Visual Studio 2022 or later with the **Node.js development** workload and Node.js 22.13 or later on PATH.
-2. Open `Doc_Control_Checker.sln`, select **Release**, then choose **Build > Build Solution**. The initial build downloads the locked npm dependencies, Electron and the packaging tools.
-3. Copy **`release/HDR_Doc_Control_Checker_x64.exe`** to the user's desktop. Give them this file on its own.
+2. Open `Doc_Control_Checker.sln`, select **Release**, then choose **Build > Build Solution**. The first build restores the locked npm dependencies.
+3. Copy **`release/HDR_Doc_Control_Checker.html`** to the user's desktop. Give them this file on its own.
 
-On Windows 10 or 11 x64, double-click the EXE to open the app. Chromium, the PDF engine and the English OCR model are bundled, so users can work offline without installing Node.js, a browser runtime, Tesseract or a PDF reader. The EXE extracts its app files to a temporary folder on launch. Saved title-block templates are kept in the user's local application profile. To move a template between users, use **Export JSON** and **Import JSON**.
+Open the HTML in Microsoft Edge. The PDF engine, OCR worker and English OCR model are embedded in the file, so users can open it and process drawings offline from the first launch. Drawings stay in the browser. Use **Export JSON** to keep a portable backup of a title-block template. Edge may treat the template saved in browser storage as specific to the file's location.
 
 From a terminal on the build PC, the equivalent commands are:
 
 ```powershell
 npm ci
-npm run desktop:build
+npm run build:html
 ```
-
-For a developer preview, select **Debug** and build, then start the project without debugging. The terminal equivalent is `npm run build` followed by `npm run desktop:start`.
 
 ## Run the browser version locally
 
