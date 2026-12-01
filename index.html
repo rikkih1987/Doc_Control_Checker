@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self' blob:; img-src 'self' blob: data:; font-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'none'">
+    <title>HDR Doc Control Checker</title>
+    <link rel="stylesheet" href="/src/styles.css">
+    <script type="module" src="/src/main.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="brand">HDR <span>Digital Delivery</span></div>
+      <h1>Doc Control Checker</h1>
+    </header>
+    <main>
+      <section class="workspace" aria-label="Drawing setup and preview">
+        <aside class="setup panel">
+          <h2>Drawing PDFs</h2>
+          <label class="drop-zone" id="drop-zone">
+            <strong>Choose PDFs</strong>
+            <span>or drop them here</span>
+            <input id="files" type="file" accept=".pdf,application/pdf" multiple aria-label="Choose drawing PDFs">
+          </label>
+          <ul id="documents" class="documents"></ul>
+          <hr>
+          <h2>Title-block template</h2>
+          <label class="template-name">Template name
+            <input id="template-name" maxlength="80" value="HDR title block">
+          </label>
+          <p class="hint">Select a field, then drag a box around its value on the sheet.</p>
+          <div id="fields" class="fields"></div>
+          <div class="actions template-actions">
+            <button type="button" id="save-template">Save template</button>
+            <button type="button" id="export-template">Export JSON</button>
+            <label class="file-button" id="import-label">Import JSON
+              <input id="import-template" type="file" accept=".json,application/json" aria-label="Import template JSON">
+            </label>
+          </div>
+          <hr>
+          <button type="button" class="primary run-button" id="scan">Extract drawing data</button>
+          <p id="status" class="status" role="status" aria-live="polite">Add a PDF to set up a template.</p>
+          <progress id="progress" hidden></progress>
+        </aside>
+        <section class="panel viewer" aria-labelledby="preview-title">
+          <div class="panel-header">
+            <div>
+              <h2 id="preview-title">Sheet preview</h2>
+              <p class="hint" id="preview-name"></p>
+            </div>
+            <div class="actions">
+              <button type="button" id="prev" aria-label="Previous page">‹</button>
+              <span id="page-number" class="page-number"></span>
+              <button type="button" id="next" aria-label="Next page">›</button>
+              <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+              <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+            </div>
+          </div>
+          <div id="preview" class="preview">
+            <p id="preview-empty" class="empty">Open a PDF to preview its sheets.</p>
+            <div id="sheet" class="sheet" hidden>
+              <canvas id="page-canvas"></canvas>
+              <div id="regions" class="regions"></div>
+            </div>
+          </div>
+        </section>
+      </section>
+      <section class="panel results" aria-labelledby="results-title">
+        <div class="panel-header">
+          <div>
+            <h2 id="results-title">Drawing register</h2>
+            <p id="results-summary" class="hint">Extract fields to review them here.</p>
+          </div>
+          <button type="button" id="export-csv">Export CSV</button>
+        </div>
+        <div class="table-wrap">
+          <table id="results-table" hidden>
+            <thead><tr id="result-headers"></tr></thead>
+            <tbody id="result-rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
