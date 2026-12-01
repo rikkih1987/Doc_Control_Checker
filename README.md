@@ -6,11 +6,11 @@ A browser app for building a drawing register from Revit and AutoCAD PDFs. Proce
 
 1. On the build PC, use Visual Studio 2022 or later with the **Node.js development** workload and Node.js 22.13 or later on PATH.
 2. Open `Doc_Control_Checker.sln`, select **Release**, then choose **Build > Build Solution**. The first build restores the locked npm dependencies.
-3. Copy **`release/HDR_Doc_Control_Checker.html`** to the user's desktop. Give them this file on its own.
+3. Open **`HDR_Doc_Control_Checker.html`** from your Windows Desktop. Release builds update that copy and also save the HTML to `release/HDR_Doc_Control_Checker.html` in the repo.
 
 Open the HTML in Microsoft Edge. The PDF engine, OCR worker and English OCR model are embedded in the file, so users can open it and process drawings offline from the first launch. Drawings stay in the browser. Use **Export JSON** to keep a portable backup of a title-block template. Edge may treat the template saved in browser storage as specific to the file's location.
 
-From a terminal on the build PC, the equivalent commands are:
+To generate the repo's release file without copying to the Desktop, run:
 
 ```powershell
 npm ci

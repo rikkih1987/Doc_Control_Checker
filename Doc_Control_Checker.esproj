@@ -16,4 +16,18 @@
     <Exec Command="npm ci --include=dev --no-audit --no-fund" WorkingDirectory="$(MSBuildProjectDirectory)" />
     <Touch Files="$(MSBuildProjectDirectory)\node_modules\.hdr-desktop-restore" AlwaysCreate="true" />
   </Target>
+  <Target Name="CopyStandaloneHtmlToDesktop"
+          AfterTargets="CoreCompile"
+          Condition="'$(OS)' == 'Windows_NT' and '$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true' and '$(CopyHtmlToDesktop)' != 'false'">
+    <PropertyGroup>
+      <StandaloneHtmlDesktop>$([System.Environment]::GetFolderPath(System.Environment+SpecialFolder.DesktopDirectory))</StandaloneHtmlDesktop>
+    </PropertyGroup>
+    <Error Condition="'$(StandaloneHtmlDesktop)' == ''"
+           Text="Could not find the Windows Desktop folder. The built HTML is in the release folder." />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\release\HDR_Doc_Control_Checker.html"
+          DestinationFolder="$(StandaloneHtmlDesktop)">
+      <Output TaskParameter="CopiedFiles" ItemName="DesktopHtmlCopy" />
+    </Copy>
+    <Message Importance="high" Text="Desktop HTML: @(DesktopHtmlCopy)" />
+  </Target>
 </Project>
