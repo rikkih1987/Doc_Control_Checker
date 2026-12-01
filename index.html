@@ -11,7 +11,7 @@
   <body>
     <header class="site-header">
       <div class="brand">HDR <span>Digital Delivery</span></div>
-      <h1>Doc Control Checker</h1>
+      <h1>Doc Control Checker</h1><span id="build-info" class="build-info" hidden></span>
     </header>
     <main>
       <nav class="workflow" aria-label="Workflow">
@@ -25,6 +25,11 @@
           <button type="button" id="save-session">Save session</button>
         </div>
       </nav>
+      <div class="register-note recovery" id="recovery" hidden>
+        <p>There is a saved checkpoint from your last review on this browser.</p>
+        <div class="actions"><button id="restore-checkpoint" type="button">Resume last review</button>
+          <button id="clear-checkpoint" type="button">Discard checkpoint</button></div>
+      </div>
       <div class="feedback">
         <p id="status" class="status" role="status" aria-live="polite">Add a PDF to start.</p>
         <progress id="progress" aria-label="Extraction progress" hidden></progress>
@@ -38,6 +43,10 @@
               <input id="files" type="file" accept=".pdf,application/pdf" multiple aria-label="Choose drawing PDFs">
             </label>
             <ul id="documents" class="documents"></ul>
+            <details><summary>Expected PDFs</summary>
+              <label class="stack">One filename per line<textarea id="expected-pdfs" rows="4" placeholder="RX-HDR-001_P01.pdf"></textarea></label>
+              <button id="save-expected" type="button">Apply expected list</button>
+            </details>
             <button type="button" class="primary run-button" id="next-template">Set up templates</button>
           </section>
           <section id="template-panel" hidden>
@@ -48,6 +57,13 @@
               <button type="button" id="delete-template">Remove saved template</button>
               <label class="file-button">Import JSON<input id="import-template" type="file" accept=".json" aria-label="Import template JSON"></label>
             </div>
+            <details><summary>Project profiles</summary>
+              <label class="stack">Profile name<input id="profile-name" maxlength="80" placeholder="e.g. Riverside Exchange"></label>
+              <div class="actions">
+                <button id="export-profile" type="button">Export profile</button>
+                <label class="file-button">Import profile<input id="import-profile" type="file" accept=".json" aria-label="Import project profile"></label>
+              </div>
+            </details>
             <label class="stack">Template name<input id="template-name" maxlength="80" value="HDR title block"></label>
             <label class="stack">Matching text <span class="hint">Optional text unique to this title block</span>
               <input id="template-anchor" maxlength="100" placeholder="e.g. consultant name">
@@ -87,6 +103,10 @@
             <div><h2 id="results-title">Drawing register</h2><p class="hint" id="results-summary"></p></div>
             <div class="actions"><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button></div>
           </div>
+          <details id="issue-readiness" class="register-note readiness" open>
+            <summary id="readiness-title">Issue readiness</summary>
+            <div id="readiness-list"></div>
+          </details>
           <div class="register-controls">
             <div class="actions" aria-label="Register filter">
               <button id="filter-all" type="button">All</button>
@@ -95,9 +115,19 @@
             </div>
             <div class="actions">
               <label class="file-button">Compare previous issue<input id="previous-register" type="file" accept=".csv,.xlsx" aria-label="Compare previous issue"></label>
+              <label class="file-button" id="previous-pdfs-label">Compare previous PDFs<input id="previous-pdfs" type="file" accept=".pdf,application/pdf" multiple aria-label="Compare previous PDFs"></label>
               <button id="clear-baseline" type="button" hidden>Clear comparison</button>
             </div>
           </div>
+          <div class="register-controls" id="bulk-tools">
+            <div class="actions"><button id="select-visible" type="button">Select visible</button><button id="clear-selection" type="button">Clear selection</button><span class="hint" id="bulk-count"></span></div>
+            <div class="actions">
+              <select id="bulk-template" aria-label="Template for selected sheets"></select>
+              <button id="bulk-extract" type="button">Assign and re-extract</button>
+              <button id="bulk-confirm" type="button">Confirm clean</button>
+            </div>
+          </div>
+          <p id="prior-pack-status" class="register-note" hidden></p>
           <p id="register-empty" class="register-note" hidden></p>
           <div class="table-wrap"><table id="results-table"><thead><tr id="result-headers"></tr></thead><tbody id="result-rows"></tbody></table></div>
           <div id="selected-checks" class="register-note" hidden></div>
@@ -110,6 +140,9 @@
               <button type="button" id="prev" aria-label="Previous page">‹</button>
               <span id="page-number" class="page-number"></span>
               <button type="button" id="next" aria-label="Next page">›</button>
+              <button type="button" id="fit-sheet">Fit sheet</button>
+              <button type="button" id="fit-title-block">Fit title block</button>
+              <button type="button" id="pan-mode" aria-pressed="false">Pan</button>
               <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
               <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
             </div>
@@ -124,6 +157,10 @@
           <div id="inspection-body"></div>
         </aside>
       </section>
+      <dialog id="pdf-comparison" aria-labelledby="comparison-title">
+        <div class="panel-header"><h2 id="comparison-title">Compare title blocks</h2><button type="button" id="close-comparison">Close</button></div>
+        <div class="comparison-pair" id="comparison-pair"></div>
+      </dialog>
     </main>
   </body>
 </html>

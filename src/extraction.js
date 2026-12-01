@@ -74,6 +74,17 @@ export function renderPreview(page, canvas, viewport) {
   return page.render({ canvas, viewport, annotationMode: AnnotationMode.DISABLE });
 }
 
+export function renderRegionPreview(page, canvas, box) {
+  const base = page.getViewport({ scale: 1 });
+  const width = base.width * box.width;
+  const height = base.height * box.height;
+  const viewport = page.getViewport({ scale: 1200 / Math.max(width, height) });
+  canvas.width = Math.max(1, Math.ceil(viewport.width * box.width));
+  canvas.height = Math.max(1, Math.ceil(viewport.height * box.height));
+  return page.render({ canvas, viewport, annotationMode: AnnotationMode.DISABLE,
+    transform: [1, 0, 0, 1, -viewport.width * box.x, -viewport.height * box.y] });
+}
+
 export function createOcr() {
   if (standalone) {
     return createWorker('eng', OEM.LSTM_ONLY, {
