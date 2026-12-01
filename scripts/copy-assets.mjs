@@ -29,6 +29,7 @@ for (const variant of ['lstm', 'simd-lstm', 'relaxedsimd-lstm']) {
 
 const notices = {
   'pdfjs-dist': 'LICENSE',
+  'exceljs': 'LICENSE',
   'tesseract.js': 'LICENSE.md',
   'tesseract.js-core': 'LICENSE',
 };

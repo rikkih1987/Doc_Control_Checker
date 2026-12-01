@@ -1,6 +1,7 @@
 import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFWorker, Util } from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker, OEM, PSM } from 'tesseract.js';
+import { fields, parseRevisionHistory, validFormat } from './checks.js';
 
 const standalone = document.getElementById('standalone-assets');
 GlobalWorkerOptions.workerSrc = pdfWorker;
@@ -21,13 +22,6 @@ const assets = new URL(`${import.meta.env.BASE_URL}engines/`, document.baseURI);
 const ocrAssets = new URL('ocr/', assets);
 const maxOcrPixels = 8_000_000;
 
-export const fields = [
-  { id: 'number', label: 'Drawing number' },
-  { id: 'title', label: 'Drawing title' },
-  { id: 'revision', label: 'Revision' },
-  { id: 'status', label: 'Status / suitability' },
-];
-
 const labels = {
   number: /^(?:(?:drawing|document|sheet)\s+(?:no\.?|number)|dwg\.?\s+no\.?)(?=\s|[:#]|$)\s*[:#]?\s*/i,
   title: /^(?:(?:drawing|document|sheet)\s+title|title)(?=[:#]|$|\s+[:#])\s*[:#]?\s*/i,
@@ -37,6 +31,8 @@ const labels = {
 
 export async function openPdf(file) {
   const data = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
   const pdfAssets = standalone ? new URL('https://pdf-assets.invalid/') : new URL('pdf/', assets);
   if (standalone && !standalonePdfWorker) {
     const port = new Worker(embeddedWorker('pdfWorker'));
@@ -55,7 +51,7 @@ export async function openPdf(file) {
     enableXfa: false,
   });
   try {
-    return await task.promise;
+    return { pdf: await task.promise, hash };
   } catch (error) {
     await task.destroy();
     throw error;
@@ -88,7 +84,7 @@ export function createOcr() {
   });
 }
 
-export async function extractPage(page, boxes, getOcr) {
+export async function readPageEvidence(page) {
   const viewport = page.getViewport({ scale: 1 });
   const [content, annotations] = await Promise.all([
     page.getTextContent(),
@@ -117,36 +113,62 @@ export async function extractPage(page, boxes, getOcr) {
       height: Math.abs(y2 - y1) / viewport.height }];
   });
 
-  const results = {};
+  return {
+    size: { width: viewport.width, height: viewport.height },
+    text: [...items, ...shxItems].map(item => item.text).join(' '),
+    coverage: boxes => fields.filter(({ id }) => boxes[id] && cleanValue(
+      readRegion(items, boxes[id]) || readRegion(shxItems, boxes[id]), id)).length,
+    items, shxItems,
+  };
+}
+
+export async function extractPage(page, evidence, template, rules, getOcr) {
+  const { boxes, historyOrder } = template;
+  const { items, shxItems } = evidence;
+  const values = {};
   for (const { id } of fields) {
-    const box = boxes[id];
-    if (!box) {
-      results[id] = { value: '', source: 'Not mapped', review: false };
+    if (!boxes[id]) continue;
+    const native = cleanValue(readRegion(items, boxes[id]), id);
+    const shx = cleanValue(readRegion(shxItems, boxes[id]), id);
+    const accepts = value => validValue(value, id) && validFormat(value, id, rules);
+    if (accepts(native) || accepts(shx)) {
+      values[id] = accepts(native) ? { value: native, source: 'PDF text' } : { value: shx, source: 'SHX comment' };
       continue;
     }
-    const native = cleanValue(readRegion(items, box), id);
-    if (validValue(native, id)) {
-      results[id] = { value: native, source: 'PDF text', review: false };
-      continue;
-    }
-    const shx = cleanValue(readRegion(shxItems, box), id);
-    if (validValue(shx, id)) {
-      results[id] = { value: shx, source: 'SHX comment', review: false };
+    // Preserve embedded text that fails project validation so OCR cannot overwrite a real discrepancy.
+    if (validValue(native, id) || validValue(shx, id)) {
+      values[id] = validValue(native, id) ? { value: native, source: 'PDF text' } : { value: shx, source: 'SHX comment' };
       continue;
     }
     try {
-      const ocr = await readCrop(page, box, id, await getOcr());
+      const ocr = await readCrop(page, boxes[id], id, await getOcr(), text => accepts(cleanValue(text, id)));
       const value = cleanValue(ocr.text, id);
-      results[id] = {
+      values[id] = {
         value: value || native || shx,
         source: value ? `OCR · ${Math.round(ocr.confidence)}%` : (native || shx ? 'Unverified text' : 'Missing'),
         review: true,
       };
     } catch {
-      results[id] = { value: native || shx, source: 'OCR unavailable', review: true };
+      values[id] = { value: native || shx, source: 'OCR unavailable', review: true };
     }
   }
-  return results;
+  let history = null;
+  if (boxes.history) {
+    const native = parseRevisionHistory(readRegion(items, boxes.history), historyOrder);
+    const shx = parseRevisionHistory(readRegion(shxItems, boxes.history), historyOrder);
+    if (native || shx) {
+      history = { ...(native ?? shx), source: native ? 'PDF text' : 'SHX comment' };
+    } else {
+      try {
+        const ocr = await readCrop(page, boxes.history, 'history', await getOcr(),
+          text => Boolean(parseRevisionHistory(text, historyOrder)));
+        history = { ...parseRevisionHistory(ocr.text, historyOrder), source: `OCR · ${Math.round(ocr.confidence)}%` };
+      } catch {
+        history = { source: 'OCR unavailable' };
+      }
+    }
+  }
+  return { values, history };
 }
 
 function readRegion(items, box) {
@@ -162,7 +184,7 @@ function readRegion(items, box) {
     }
   }
   return lines.map(line => line.sort((first, second) => first.x - second.x)
-    .map(item => item.text.trim()).join(' ')).join(' ');
+    .map(item => item.text.trim()).join(' ')).join('\n');
 }
 
 function cleanValue(text, field) {
@@ -175,7 +197,7 @@ function validValue(value, field) {
   return /^[a-z0-9][a-z0-9._/–-]*(?:\s*[-–/]\s*[a-z0-9._/–-]+)*$/i.test(value);
 }
 
-async function readCrop(page, box, field, worker) {
+async function readCrop(page, box, field, worker, accepts) {
   const base = page.getViewport({ scale: 1 });
   const regionWidth = base.width * box.width;
   const regionHeight = base.height * box.height;
@@ -194,18 +216,36 @@ async function readCrop(page, box, field, worker) {
       transform: [1, 0, 0, 1, -box.x * viewport.width, -box.y * viewport.height],
     }).promise;
     await worker.setParameters({
-      tessedit_pageseg_mode: field === 'title' ? PSM.SINGLE_BLOCK : PSM.SINGLE_LINE,
+      tessedit_pageseg_mode: ['title', 'history'].includes(field) ? PSM.SINGLE_BLOCK : PSM.SINGLE_LINE,
       user_defined_dpi: String(Math.max(72, Math.round(scale * 72))),
     });
-    const margin = 12;
-    image.width = canvas.width + margin * 2;
-    image.height = canvas.height + margin * 2;
-    const context = image.getContext('2d', { alpha: false });
-    context.fillStyle = 'white';
-    context.fillRect(0, 0, image.width, image.height);
-    context.drawImage(canvas, margin, margin);
-    const { data } = await worker.recognize(image);
-    return data;
+    const margin = 16;
+    async function recognise(angle, contrast) {
+      const rotated = Math.abs(angle) === 90;
+      image.width = (rotated ? canvas.height : canvas.width) + margin * 2;
+      image.height = (rotated ? canvas.width : canvas.height) + margin * 2;
+      const context = image.getContext('2d', { alpha: false });
+      context.fillStyle = 'white';
+      context.fillRect(0, 0, image.width, image.height);
+      context.translate(image.width / 2, image.height / 2);
+      context.rotate(angle * Math.PI / 180);
+      if (contrast) context.filter = 'grayscale(1) contrast(1.8)';
+      context.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+      const { data } = await worker.recognize(image);
+      return data;
+    }
+    const initial = await recognise(0, false);
+    if (initial.confidence >= 75 && accepts(initial.text)) return initial;
+    const angles = canvas.height > canvas.width * 1.35 ? [90, -90] : [0, 180];
+    const candidates = [initial];
+    for (const angle of angles) {
+      const attempt = await recognise(angle, true);
+      candidates.push(attempt);
+      if (attempt.confidence >= 85 && accepts(attempt.text)) break;
+    }
+    return candidates.sort((first, second) =>
+      (Number(accepts(second.text)) - Number(accepts(first.text))) * 100 +
+      second.confidence - first.confidence)[0];
   } finally {
     canvas.width = canvas.height = image.width = image.height = 0;
   }

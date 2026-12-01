@@ -35,20 +35,24 @@ npm run build
 npm run preview
 ```
 
-Deploy the contents of `dist/` on an internal static web server. Serve the app over HTTP or HTTPS so the browser can load its workers and language data.
+Deploy the contents of `dist/` on an internal static web server. Serve it over HTTPS for use away from localhost.
 
-## Create a drawing register
+## Review a drawing pack
 
-1. Add one or more drawing PDFs. A combined PDF produces one row per page.
-2. Preview a representative sheet. Select **Drawing number**, **Drawing title**, **Revision** or **Status / suitability**, then drag a box tightly around the field value. Use the zoom controls as needed.
-3. Name the template and select **Save template** to keep it in this browser. **Export JSON** and **Import JSON** let you share layouts or retain more than one.
-4. Select **Extract drawing data**. The app tries embedded text, available positioned AutoCAD SHX comments, and then OCR of a cropped field when the text is missing or fails basic validation.
-5. Click a field's source to locate the capture box, review OCR and missing values, and correct the register before exporting CSV. An edited cell retains its original source label in the export.
+1. In **Add PDFs**, open single-sheet or combined PDFs. A combined PDF produces one row per page.
+2. In **Set up templates**, preview a representative sheet. Select a field and draw a tight capture box. Use **Use preview sheet size** for a size-specific layout and **Matching text** for selectable text unique to the title block. Save each layout for reuse or import its JSON. Existing version 1 templates can still be imported.
+3. For **Revision history**, capture the revision rows with their date and description. Choose whether the latest row is at the top or bottom. Each layout can also capture the drawing number, title, current revision and suitability.
+4. Under **Project checks and export columns**, choose required fields, drawing number masks, allowed revision and suitability codes, and the filename rule. Apply the rules before extracting. Filename checks apply to single-sheet PDFs. Enter masks such as `RX-HDR-@@-##-DR-S-####` and use the arrows to reorder export columns.
+5. Select **Extract drawing data**. The app matches templates using sheet size, matching text and native text in the capture boxes. It flags uncertain sheets for manual assignment. It reads embedded text, positioned AutoCAD SHX comments and OCR crops. OCR flags stay visible until reviewed. A unique OCR suggestion can be applied from a field's review panel.
+6. Use **Needs review** in the register, then **Open sheet review** to inspect the capture area, edit fields, confirm the sheet or jump to the next flagged sheet. To override a template, choose one in sheet review and select **Re-extract this sheet**. Re-extraction retains manual field edits and clears the sheet confirmation so the new evidence can be checked.
+7. Use **Compare previous issue** to load a CSV or XLSX register. A drawing number column is required, and title, revision and suitability are used when present. The app shows new, revised and changed drawings, and lists previous drawing numbers absent from the current register. Resolve unidentified current sheets before using the absence list for issue.
+8. **Export Excel** writes the register and an exceptions sheet, including previous issue values, original extracted values, sources and review outcomes. The workbook carries its column mapping for the next comparison. **Export CSV** writes the full register.
+9. **Save session** writes the layouts, project rules, drawing references, extracted values and review decisions to JSON. **Open session** restores the register. Add the original PDFs again to reconnect the evidence using the file content. The session does not contain the PDFs.
 
-Use a batch with a common title-block layout. Capture boxes use fractions of the displayed sheet width and height, so they can follow proportional layouts. Apply a separate template if a different paper size, orientation or title-block position moves the fields. Each run applies one template across the selected files. Password-protected PDFs require an unlocked copy. Register edits stay in the current tab until exported.
+Password-protected PDFs require an unlocked copy. Scans and layouts with ambiguous matches can require manual template selection or field correction.
 
 ## Open-source references
 
 The drawing register and template workflow were implemented for this project. [Solvey Image to Text](https://github.com/SolveyOfficial/image-to-text) and [pdfextract](https://github.com/tobilg/pdfextract) informed the browser PDF and OCR approach. [PDF Text Extraction Tool](https://github.com/qsmaincontractor-tech/pdf-indetification) was a reference for capture boxes and batch review.
 
-The app uses [PDF.js](https://github.com/mozilla/pdf.js), [Tesseract.js](https://github.com/naptha/tesseract.js) and the [English OCR model](https://github.com/naptha/tessdata). The build includes third-party notices in `dist/engines/notices/`, plus the notices shipped with PDF.js assets.
+The app uses [PDF.js](https://github.com/mozilla/pdf.js), [Tesseract.js](https://github.com/naptha/tesseract.js) [ExcelJS](https://github.com/exceljs/exceljs) and the [English OCR model](https://github.com/naptha/tessdata). The build includes third-party notices in `dist/engines/notices/`, plus the notices shipped with PDF.js assets.

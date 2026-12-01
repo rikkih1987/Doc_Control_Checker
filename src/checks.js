@@ -1,0 +1,151 @@
+export const fields = [
+  { id: 'number', label: 'Drawing number' },
+  { id: 'title', label: 'Drawing title' },
+  { id: 'revision', label: 'Revision' },
+  { id: 'status', label: 'Status / suitability' },
+];
+
+export const captureFields = [...fields, { id: 'history', label: 'Revision history' }];
+export const canonical = value => String(value ?? '').normalize('NFKC').trim().replace(/[–—]/g, '-').replace(/\s+/g, ' ').toUpperCase();
+export const valueOf = (row, id) => row.values[id]?.override ?? row.values[id]?.value ?? '';
+export const defaultRules = {
+  required: fields.map(field => field.id), masks: [], revisions: [], statuses: [],
+  filename: 'number', columns: fields.map(field => ({ id: field.id, label: field.label })),
+};
+const list = value => [...new Set((Array.isArray(value) ? value : []).map(canonical).filter(Boolean))].slice(0, 200);
+
+export function parseRules(value = {}) {
+  const masks = list(value.masks);
+  if (masks.some(mask => !/^[A-Z0-9#@?_. /-]{1,100}\*?$/.test(mask))) {
+    throw new Error('Use letters, digits, separators, #, @, ?, and an optional trailing * in drawing number masks.');
+  }
+  const columns = (Array.isArray(value.columns) ? value.columns : defaultRules.columns)
+    .filter(column => fields.some(field => field.id === column?.id))
+    .filter((column, index, all) => all.findIndex(item => item.id === column.id) === index)
+    .map(column => ({ id: column.id, label: String(column.label ?? '').trim().slice(0, 80) ||
+      fields.find(field => field.id === column.id).label }));
+  for (const field of fields) if (!columns.some(column => column.id === field.id)) columns.push({ ...field });
+  if (new Set(columns.map(column => canonical(column.label))).size !== fields.length) {
+    throw new Error('Use a different export heading for each field.');
+  }
+  return {
+    required: list(value.required ?? defaultRules.required).map(id => id.toLowerCase()).filter(id => fields.some(field => field.id === id)),
+    masks, revisions: list(value.revisions), statuses: list(value.statuses),
+    filename: ['off', 'number', 'both'].includes(value.filename) ? value.filename : defaultRules.filename,
+    columns,
+  };
+}
+
+function matchesMask(value, mask) {
+  for (let index = 0; index < mask.length; index++) {
+    const token = mask[index];
+    if (token === '*') return true;
+    const character = value[index] ?? '';
+    if (token === '#' ? !/[0-9]/.test(character) : token === '@' ? !/[A-Z]/.test(character)
+      : token === '?' ? !/[A-Z0-9]/.test(character) : token !== character) return false;
+  }
+  return value.length === mask.length;
+}
+
+export function validFormat(value, id, rules) {
+  const text = canonical(value);
+  if (id === 'number' && rules.masks.length) return rules.masks.some(mask => matchesMask(text, mask));
+  if (id === 'revision' && rules.revisions.length) return rules.revisions.includes(text);
+  if (id === 'status' && rules.statuses.length) return rules.statuses.includes(text);
+  return true;
+}
+
+const confusable = { O: '0', '0': 'O', I: '1', L: '1', '1': 'IL', B: '8', '8': 'B', S: '5', '5': 'S', Z: '2', '2': 'Z' };
+
+export function ocrSuggestion(text, id, rules) {
+  const constraints = { number: rules.masks, revision: rules.revisions, status: rules.statuses }[id];
+  const value = canonical(text);
+  if (!constraints?.length || !value || value.length > 100 || validFormat(value, id, rules)) return '';
+  const candidates = new Set();
+  for (let index = 0; index < value.length; index++) {
+    for (const replacement of confusable[value[index]] ?? '') {
+      const candidate = value.slice(0, index) + replacement + value.slice(index + 1);
+      if (validFormat(candidate, id, rules)) candidates.add(candidate);
+    }
+  }
+  return candidates.size === 1 ? [...candidates][0] : '';
+}
+
+export function parseRevisionHistory(text, order) {
+  const rows = String(text ?? '').split(/\r?\n/).flatMap(line => {
+    const match = line.trim().match(/^([A-Z0-9][A-Z0-9.-]{0,11})(?:\s+|$)(.*)$/i);
+    if (!match || /^(REV|REVISION|DATE|DESCRIPTION|ISSUED|FOR)$/i.test(match[1])) return [];
+    // Require a digit in a code or a single-letter code to avoid treating table headings as revisions.
+    if (!/\d/.test(match[1]) && match[1].length !== 1) return [];
+    const date = match[2].match(/\b(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\b/)?.[0] ?? '';
+    return [{ revision: match[1], date, description: match[2].replace(date || /^$/, '').trim() }];
+  });
+  return order === 'bottom' ? rows.at(-1) : rows[0];
+}
+
+function filenameIssues(row, rules) {
+  const drawing = canonical(valueOf(row, 'number'));
+  if (rules.filename === 'off' || row.input.pages !== 1 || !drawing) return [];
+  const stem = canonical(row.input.name.replace(/\.pdf$/i, ''));
+  if (stem !== drawing && !['_', '-', ' '].some(separator => stem.startsWith(drawing + separator))) {
+    return [{ field: 'number', text: `Filename “${row.input.name}” differs from drawing number “${valueOf(row, 'number')}”.` }];
+  }
+  const suffix = stem.slice(drawing.length).replace(/^[-_ ]+/, '');
+  const revision = canonical(valueOf(row, 'revision'));
+  if (!revision) return [];
+  const looksLikeRevision = rules.revisions.includes(suffix) || /^[A-Z]{0,3}\d{1,3}(?:[.\-]\d+)?$/.test(suffix);
+  if (suffix && !looksLikeRevision && suffix !== revision && rules.filename === 'number') {
+    return [{ field: 'number', text: `Filename “${row.input.name}” has an unrecognised suffix after the drawing number.` }];
+  }
+  if ((looksLikeRevision || rules.filename === 'both') && suffix !== revision) {
+    return [{ field: 'revision', text: `Filename revision ${suffix ? '“' + suffix + '”' : 'missing'}; title block “${valueOf(row, 'revision')}”.` }];
+  }
+  return [];
+}
+
+export function checkRegister(rows, rules, baseline) {
+  const counts = new Map();
+  const prior = new Map((baseline ?? []).map(row => [canonical(row.number), row]));
+  const seen = new Set();
+  for (const row of rows) {
+    const key = canonical(valueOf(row, 'number'));
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  for (const row of rows) {
+    const issues = [];
+    const flag = (field, text) => issues.push({ field, text });
+    if (row.error) flag('', row.error);
+    if (row.templateWarning) flag('', row.templateWarning);
+    for (const { id, label } of fields) {
+      const current = valueOf(row, id);
+      const source = row.values[id];
+      if (!current.trim() && rules.required.includes(id)) flag(id, `${label} is required.`);
+      else if (current.trim() && !validFormat(current, id, rules)) flag(id, `${label} does not match the project rules.`);
+      if (source?.review && source.override === undefined) flag(id, `Check ${label.toLowerCase()} from ${source.source}.`);
+    }
+    const number = canonical(valueOf(row, 'number'));
+    if (counts.get(number) > 1) flag('number', `Duplicate drawing number “${valueOf(row, 'number')}”.`);
+    issues.push(...filenameIssues(row, rules));
+    const history = row.history;
+    if (history && !history.revision) flag('history', 'No revision row could be read from the mapped history.');
+    if (history?.revision && canonical(history.revision) !== canonical(valueOf(row, 'revision'))) {
+      flag('history', `Revision history shows “${history.revision}”; title block shows “${valueOf(row, 'revision') || 'blank'}”.`);
+    }
+    if (history?.source?.startsWith('OCR')) flag('history', 'Check the revision history read by OCR.');
+    const previous = prior.get(number);
+    const changes = previous ? ['revision', 'title', 'status'].filter(id => previous[id] !== undefined &&
+      canonical(previous[id]) !== canonical(valueOf(row, id))) : [];
+    row.comparison = !baseline || !number ? '' : !previous ? 'New' : changes.includes('revision') ? 'Revised'
+      : changes.length ? (previous.revision === undefined ? 'Changed' : 'Changed without revision') : 'Unchanged';
+    if (number) seen.add(number);
+    if (row.comparison === 'Changed without revision') {
+      for (const id of changes) flag(id, `${fields.find(field => field.id === id).label} changed without a revision change.`);
+    }
+    row.previous = previous;
+    row.issues = issues;
+    // A confirmation covers the checks visible at the time, including any duplicates or baseline findings.
+    row.issueKey = JSON.stringify(issues);
+    if (row.confirmed && row.confirmed.issueKey !== row.issueKey) row.confirmed = null;
+  }
+  return [...prior].filter(([number]) => !seen.has(number)).map(([, row]) => row);
+}

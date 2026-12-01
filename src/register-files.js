@@ -1,0 +1,172 @@
+import ExcelJS from 'exceljs';
+import { canonical, fields, parseRules, valueOf } from './checks.js';
+import { download, parseTemplate, toCsv } from './templates.js';
+
+const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const metadata = ['Source PDF', 'Page', 'Template', 'Review outcome', 'Confirmed at', 'Issue comparison',
+  'Previous revision', 'Previous title', 'Previous status', 'History revision', 'History date',
+  'History description', 'History source', 'Exceptions'];
+const fieldAliases = {
+  number: ['DRAWING NUMBER', 'SHEET NUMBER', 'DOCUMENT NUMBER', 'NUMBER'],
+  title: ['DRAWING TITLE', 'SHEET TITLE', 'TITLE'],
+  revision: ['REVISION', 'REV'],
+  status: ['STATUS / SUITABILITY', 'SUITABILITY', 'STATUS'],
+};
+
+function readCsv(text) {
+  const rows = [];
+  let row = [], value = '', quoted = false;
+  const input = text.replace(/^\uFEFF/, '');
+  for (let index = 0; index < input.length; index++) {
+    const char = input[index];
+    if (char === '"') {
+      if (quoted && input[index + 1] === '"') { value += '"'; index++; }
+      else quoted = !quoted;
+    } else if (!quoted && (char === ',' || char === '\n' || char === '\r')) {
+      row.push(value);
+      value = '';
+      if (char === ',') continue;
+      if (char === '\r' && input[index + 1] === '\n') index++;
+      rows.push(row);
+      row = [];
+    } else {
+      value += char;
+    }
+  }
+  if (quoted) throw new Error('The CSV contains an unclosed quoted field.');
+  if (value || row.length) rows.push([...row, value]);
+  return rows;
+}
+
+export async function importBaseline(file, rules) {
+  const workbook = /\.xlsx$/i.test(file.name) ? new ExcelJS.Workbook() : null;
+  let values;
+  let headings = rules.columns;
+  if (workbook) {
+    await workbook.xlsx.load(await file.arrayBuffer());
+    const sheet = workbook.getWorksheet('Register') ?? workbook.worksheets[0];
+    if (!sheet) throw new Error('The workbook has no worksheet.');
+    const mapping = workbook.getWorksheet('Column map');
+    if (mapping) {
+      headings = [];
+      mapping.eachRow((row, index) => {
+        if (index > 1) headings.push({ id: row.getCell(1).text, label: row.getCell(2).text });
+      });
+    }
+    values = [];
+    sheet.eachRow(row => values.push(Array.from({ length: row.cellCount }, (_, index) =>
+      row.getCell(index + 1).text)));
+  } else {
+    values = readCsv(await file.text());
+  }
+  const header = (values.shift() ?? []).map(canonical);
+  const indices = Object.fromEntries(fields.map(({ id }) => {
+    const label = canonical(headings.find(column => column.id === id)?.label);
+    return [id, header.findIndex(value => (label && value === label) || fieldAliases[id].includes(value))];
+  }));
+  if (indices.number < 0) throw new Error('The previous register needs a drawing number column.');
+  const rows = values.map(row => Object.fromEntries(fields.filter(({ id }) => indices[id] >= 0)
+    .map(({ id }) => [id, String(row[indices[id]] ?? '').trim()])))
+    .filter(row => row.number);
+  if (!rows.length) throw new Error('The previous register contains no drawings.');
+  const keys = rows.map(row => canonical(row.number));
+  if (new Set(keys).size !== keys.length) throw new Error('The previous register has duplicate drawing numbers.');
+  return rows;
+}
+
+function reviewOutcome(row) {
+  return row.confirmed ? 'Reviewed' : row.issues.length ? 'Needs review' : 'No flags';
+}
+
+function registerRows(rows, rules) {
+  return [[...rules.columns.map(column => column.label), ...metadata,
+    ...fields.flatMap(field => [`Evidence · ${field.label}`, `Source · ${field.label}`])],
+  ...rows.map(row => [
+    ...rules.columns.map(({ id }) => valueOf(row, id)), row.input.name, row.number, row.template?.name ?? '',
+    reviewOutcome(row), row.confirmed?.at ?? '', row.comparison, row.previous?.revision ?? '',
+    row.previous?.title ?? '', row.previous?.status ?? '', row.history?.revision ?? '', row.history?.date ?? '',
+    row.history?.description ?? '', row.history?.source ?? '', row.issues.map(issue => issue.text).join('\n'),
+    ...fields.flatMap(({ id }) => [row.values[id]?.value ?? '', row.values[id]?.source ?? '']),
+  ])];
+}
+
+function addSheet(workbook, name, values, widths) {
+  const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
+  sheet.addRows(values);
+  sheet.columns.forEach((column, index) => { column.width = widths[index] ?? 26; });
+  sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF102A2B' } };
+  sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: values[0].length } };
+  return sheet;
+}
+
+export async function exportRegister(format, rows, rules, missing) {
+  const values = registerRows(rows, rules);
+  if (format === 'csv') {
+    download('drawing-register.csv', toCsv(values), 'text/csv;charset=utf-8');
+    return;
+  }
+  const workbook = new ExcelJS.Workbook();
+  addSheet(workbook, 'Register', values, [...rules.columns.map(({ id }) => id === 'title' ? 42 : 26), 36, 8]);
+  addSheet(workbook, 'Exceptions', [
+    ['Source PDF', 'Page', 'Drawing number', 'Field', 'Exception', 'Review outcome'],
+    ...rows.flatMap(row => row.issues.map(issue => [row.input.name, row.number, valueOf(row, 'number'),
+      fields.find(field => field.id === issue.field)?.label ?? issue.field, issue.text, reviewOutcome(row)])),
+    ...missing.map(row => ['', '', row.number, '', 'Missing from current register', 'Previous issue']),
+  ], [36, 8, 28, 22, 82, 20]);
+  addSheet(workbook, 'Column map', [['Field', 'Heading'], ...rules.columns.map(({ id, label }) => [id, label])], [20, 34]);
+  download('drawing-register.xlsx', await workbook.xlsx.writeBuffer(), xlsxType);
+}
+
+export function saveSession({ inputs, rows, rules, templates, baseline }) {
+  return {
+    version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline,
+    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning }) => ({
+      inputKey: input.key, number, template, values, history, confirmed, error, templateWarning,
+    })),
+  };
+}
+
+const short = (value, max = 4000) => typeof value === 'string' ? value.slice(0, max) : '';
+const rowFields = values => Object.fromEntries(fields.filter(({ id }) => typeof values?.[id] === 'string')
+  .map(({ id }) => [id, short(values[id])]));
+
+export function parseSession(data) {
+  if (data?.type !== 'hdr-doc-control-session' || data.version !== 1 ||
+      !Array.isArray(data.inputs) || !Array.isArray(data.rows) || !Array.isArray(data.templates)) {
+    throw new Error('Choose a Doc Control Checker session JSON file.');
+  }
+  const inputs = new Map();
+  for (const input of data.inputs) {
+    if (typeof input?.name !== 'string' || !input.name.trim() || !/^[a-f0-9]{64}$/.test(input.hash) ||
+        !Number.isSafeInteger(input.pages) || input.pages < 1 || typeof input.key !== 'string' ||
+        !input.key || inputs.has(input.key)) throw new Error('The session contains an invalid PDF reference.');
+    inputs.set(input.key, { key: input.key, name: input.name, hash: input.hash, pages: input.pages });
+  }
+  const rowKeys = new Set();
+  const rows = data.rows.map(item => {
+    const input = inputs.get(item?.inputKey);
+    const number = item?.number;
+    const key = JSON.stringify([item?.inputKey, number]);
+    if (!input || !Number.isSafeInteger(number) || number < 1 || number > input.pages || rowKeys.has(key)) {
+      throw new Error('The session contains an invalid sheet reference.');
+    }
+    rowKeys.add(key);
+    const values = Object.fromEntries(fields.flatMap(({ id }) => {
+      const value = item.values?.[id];
+      return value && typeof value === 'object' ? [[id, {
+        value: short(value.value), source: short(value.source, 120), review: value.review === true,
+        override: typeof value.override === 'string' ? short(value.override) : undefined,
+      }]] : [];
+    }));
+    const history = item.history && Object.fromEntries(['revision', 'date', 'description', 'source']
+      .map(key => [key, short(item.history[key])]));
+    return {
+      input, number, values, history, template: item.template ? parseTemplate(item.template) : null,
+      confirmed: item.confirmed ? { at: short(item.confirmed.at), issueKey: short(item.confirmed.issueKey, 40_000) } : null,
+      error: short(item.error), templateWarning: short(item.templateWarning),
+    };
+  });
+  const baseline = Array.isArray(data.baseline) ? data.baseline.map(rowFields).filter(row => row.number) : null;
+  return { inputs: [...inputs.values()], rows, rules: parseRules(data.rules), templates: data.templates.map(parseTemplate), baseline };
+}

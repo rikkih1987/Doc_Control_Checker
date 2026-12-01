@@ -14,40 +14,98 @@
       <h1>Doc Control Checker</h1>
     </header>
     <main>
-      <section class="workspace" aria-label="Drawing setup and preview">
+      <nav class="workflow" aria-label="Workflow">
+        <div class="actions">
+          <button type="button" id="step-files">1. Add PDFs</button>
+          <button type="button" id="step-template">2. Set up templates</button>
+          <button type="button" id="step-review">3. Review register</button>
+        </div>
+        <div class="actions">
+          <label class="file-button">Open session<input id="open-session" type="file" accept=".json" aria-label="Open session"></label>
+          <button type="button" id="save-session">Save session</button>
+        </div>
+      </nav>
+      <div class="feedback">
+        <p id="status" class="status" role="status" aria-live="polite">Add a PDF to start.</p>
+        <progress id="progress" aria-label="Extraction progress" hidden></progress>
+      </div>
+      <section class="workspace" id="workspace" data-step="files" aria-label="Drawing workspace">
         <aside class="setup panel">
-          <h2>Drawing PDFs</h2>
-          <label class="drop-zone" id="drop-zone">
-            <strong>Choose PDFs</strong>
-            <span>or drop them here</span>
-            <input id="files" type="file" accept=".pdf,application/pdf" multiple aria-label="Choose drawing PDFs">
-          </label>
-          <ul id="documents" class="documents"></ul>
-          <hr>
-          <h2>Title-block template</h2>
-          <label class="template-name">Template name
-            <input id="template-name" maxlength="80" value="HDR title block">
-          </label>
-          <p class="hint">Select a field, then drag a box around its value on the sheet.</p>
-          <div id="fields" class="fields"></div>
-          <div class="actions template-actions">
-            <button type="button" id="save-template">Save template</button>
-            <button type="button" id="export-template">Export JSON</button>
-            <label class="file-button" id="import-label">Import JSON
-              <input id="import-template" type="file" accept=".json,application/json" aria-label="Import template JSON">
+          <section id="files-panel">
+            <h2>Drawing PDFs</h2>
+            <label class="drop-zone" id="drop-zone">
+              <strong>Choose PDFs</strong><span>or drop them here</span>
+              <input id="files" type="file" accept=".pdf,application/pdf" multiple aria-label="Choose drawing PDFs">
             </label>
-          </div>
-          <hr>
-          <button type="button" class="primary run-button" id="scan">Extract drawing data</button>
-          <p id="status" class="status" role="status" aria-live="polite">Add a PDF to set up a template.</p>
-          <progress id="progress" hidden></progress>
+            <ul id="documents" class="documents"></ul>
+            <button type="button" class="primary run-button" id="next-template">Set up templates</button>
+          </section>
+          <section id="template-panel" hidden>
+            <h2>Title-block templates</h2>
+            <label class="stack">Saved templates<select id="saved-templates"></select></label>
+            <div class="actions">
+              <button type="button" id="new-template">New template</button>
+              <button type="button" id="delete-template">Remove saved template</button>
+              <label class="file-button">Import JSON<input id="import-template" type="file" accept=".json" aria-label="Import template JSON"></label>
+            </div>
+            <label class="stack">Template name<input id="template-name" maxlength="80" value="HDR title block"></label>
+            <label class="stack">Matching text <span class="hint">Optional text unique to this title block</span>
+              <input id="template-anchor" maxlength="100" placeholder="e.g. consultant name">
+            </label>
+            <div class="actions">
+              <button type="button" id="use-sheet-size">Use preview sheet size</button>
+              <button type="button" id="clear-sheet-size">Any size</button>
+            </div>
+            <p class="hint" id="template-size"></p>
+            <p class="hint">Select a field, then draw a box around it on the sheet.</p>
+            <div id="fields" class="fields"></div>
+            <label class="stack">Latest row in revision history<select id="history-order"><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
+            <div class="actions">
+              <button type="button" id="save-template">Save template</button>
+              <button type="button" id="export-template">Export JSON</button>
+            </div>
+            <details id="rules-panel">
+              <summary>Project checks and export columns</summary>
+              <form id="project-form">
+                <fieldset><legend>Required drawing fields</legend><div id="required-fields"></div></fieldset>
+                <label>Drawing number masks <input name="masks" placeholder="e.g. RX-HDR-@@-##-DR-S-####"></label>
+                <p class="hint">Use # for digit, @ for letter, ? for either and a trailing * for any suffix. Separate masks with commas.</p>
+                <label>Allowed revisions <input name="revisions" placeholder="e.g. P01, P02, C01"></label>
+                <label>Allowed statuses <input name="statuses" placeholder="e.g. S0, S2, A1"></label>
+                <label>Filename check for single-sheet PDFs
+                  <select name="filename"><option value="number">Drawing number and recognisable revision suffix</option><option value="both">Require drawing number and revision</option><option value="off">Off</option></select>
+                </label>
+                <fieldset><legend>Export headings and order</legend><div id="column-settings"></div></fieldset>
+                <button type="submit">Apply project rules</button>
+              </form>
+            </details>
+            <button type="button" class="primary run-button" id="scan">Extract drawing data</button>
+          </section>
         </aside>
+        <section class="panel results" aria-labelledby="results-title" hidden>
+          <div class="panel-header">
+            <div><h2 id="results-title">Drawing register</h2><p class="hint" id="results-summary"></p></div>
+            <div class="actions"><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button></div>
+          </div>
+          <div class="register-controls">
+            <div class="actions" aria-label="Register filter">
+              <button id="filter-all" type="button">All</button>
+              <button id="filter-flagged" type="button">Needs review</button>
+              <button id="filter-reviewed" type="button">Reviewed</button>
+            </div>
+            <div class="actions">
+              <label class="file-button">Compare previous issue<input id="previous-register" type="file" accept=".csv,.xlsx" aria-label="Compare previous issue"></label>
+              <button id="clear-baseline" type="button" hidden>Clear comparison</button>
+            </div>
+          </div>
+          <p id="register-empty" class="register-note" hidden></p>
+          <div class="table-wrap"><table id="results-table"><thead><tr id="result-headers"></tr></thead><tbody id="result-rows"></tbody></table></div>
+          <div id="selected-checks" class="register-note" hidden></div>
+          <div id="missing-previous" class="register-note" hidden></div>
+        </section>
         <section class="panel viewer" aria-labelledby="preview-title">
           <div class="panel-header">
-            <div>
-              <h2 id="preview-title">Sheet preview</h2>
-              <p class="hint" id="preview-name"></p>
-            </div>
+            <div><h2 id="preview-title">Sheet preview</h2><p class="hint" id="preview-name"></p></div>
             <div class="actions">
               <button type="button" id="prev" aria-label="Previous page">‹</button>
               <span id="page-number" class="page-number"></span>
@@ -58,27 +116,13 @@
           </div>
           <div id="preview" class="preview">
             <p id="preview-empty" class="empty">Open a PDF to preview its sheets.</p>
-            <div id="sheet" class="sheet" hidden>
-              <canvas id="page-canvas"></canvas>
-              <div id="regions" class="regions"></div>
-            </div>
+            <div id="sheet" class="sheet" hidden><canvas id="page-canvas"></canvas><div id="regions" class="regions"></div></div>
           </div>
         </section>
-      </section>
-      <section class="panel results" aria-labelledby="results-title">
-        <div class="panel-header">
-          <div>
-            <h2 id="results-title">Drawing register</h2>
-            <p id="results-summary" class="hint">Extract fields to review them here.</p>
-          </div>
-          <button type="button" id="export-csv">Export CSV</button>
-        </div>
-        <div class="table-wrap">
-          <table id="results-table" hidden>
-            <thead><tr id="result-headers"></tr></thead>
-            <tbody id="result-rows"></tbody>
-          </table>
-        </div>
+        <aside class="panel inspector" id="inspector" hidden>
+          <div class="panel-header"><h2 id="inspection-title">Sheet review</h2><button type="button" id="close-inspector">Back to register</button></div>
+          <div id="inspection-body"></div>
+        </aside>
       </section>
     </main>
   </body>
