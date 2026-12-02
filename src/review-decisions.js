@@ -4,10 +4,11 @@ export const issueKey = (row, issue) => JSON.stringify([
 
 export function decisionFor(row, issue) {
   const decision = row.decisions?.[issueKey(row, issue)];
+  if (decision?.outcome === 'ignore' && !decision.reason?.trim()) return undefined;
   if (issue.blocking !== false && decision?.outcome === 'approve' && !decision.reason?.trim()) return undefined;
   return decision;
 }
-export const openIssues = row => (row.issues ?? []).filter(issue => decisionFor(row, issue)?.outcome !== 'approve');
+export const openIssues = row => (row.issues ?? []).filter(issue => !['approve', 'ignore'].includes(decisionFor(row, issue)?.outcome));
 export const blockingIssues = row => openIssues(row).filter(issue =>
   issue.blocking !== false || decisionFor(row, issue)?.outcome === 'reject');
 

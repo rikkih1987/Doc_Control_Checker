@@ -6,7 +6,7 @@ const guidance = new Map(Object.entries({
   'save-profile': 'Update the active profile file. If file access is unavailable, choose the save location again.',
   'setup-pdf': 'Choose a representative drawing for mapping. It stays outside the issue pack.',
   'import-profile': 'Load a project profile from a DumbleDoc export.',
-  'new-template': 'Start a layout for a different drawing type or title block.',
+  'saved-templates': 'Choose an existing layout or select New template to start a new one.',
   'save-template': 'Save these capture areas to the current profile draft.',
   'export-template': 'Save this layout as a JSON file that others can import.',
   'use-sheet-size': 'Match this layout only to sheets of the previewed size.',
@@ -15,11 +15,8 @@ const guidance = new Map(Object.entries({
   'set-title-block': 'Draw around the entire title block. This area is used for fitting and scoped text searches.',
   'add-capture-field': 'Choose a standard field or add a custom one, then map where it appears on the sheet.',
   'matching-text': 'Identify the layout with phrases found on the same page.',
+  'add-check': 'Build a rule for a standard field or a custom field from the profile’s layouts.',
   'add-match': 'Add a phrase that identifies the layout. Required phrases must match when the page has readable text.',
-  'key-plan-types': 'Configure the outline and hatch examples used to identify key plans.',
-  'map-key-outline': 'Draw around a key plan with the building outline and no hatch.',
-  'capture-key-outline': 'Save the selected crop as the empty outline. Keep the same framing for each hatch example.',
-  'add-key-plan': 'Add a named hatch pattern. Save each combined hatch as its own type.',
   'next-files': 'Continue to the PDF picker with these settings.',
   files: 'Choose or drop PDFs here. Each page becomes a separate register row.',
   'pdf-folder': 'Load PDFs from this folder and its subfolders.',
@@ -135,7 +132,7 @@ export function installHelp() {
 
 const stepHelp = {
   template: ['Map your layout', [
-    'Choose a representative setup PDF and map the title-block fields. The magnifier follows the pointer while you draw.',
+    'Choose a representative setup PDF and map the title-block fields. The magnifier sits below and to the left of the pointer where there is room.',
     'Map the printed sheet size on each layout and choose its expected size, or use the saved PDF dimensions. Run Test setup drawing to see what each crop reads.',
     'Use Drawing checks & verification to choose required fields, validation rules and export columns.',
   ]],
@@ -152,7 +149,8 @@ const stepHelp = {
   review: ['Review the register', [
     'Select a value or a flagged check to see its evidence. Printed size comes from the mapped title block. PDF size comes from the page dimensions.',
     'If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract.',
-    'Use Quick review to move through outstanding checks.',
+    'Use Group by check or Quick review to handle repeating checks together. Ignore all similar records the reason against the outstanding instances in this register.',
+    'OCR confidence comes from the text reader. A reference-match percentage describes visual similarity for a key plan or north arrow.',
   ]],
   sheet: ['Review this sheet', [
     'Choose a title-block template and re-extract if the fields are empty or misaligned.',

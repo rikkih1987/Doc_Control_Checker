@@ -80,13 +80,12 @@ The app saves a local browser checkpoint after changes and periodically during e
 
 Open [Actions → Build standalone HTML](https://github.com/rikkih1987/Doc_Control_Checker/actions/workflows/standalone-html.yml) and choose the latest successful run on `main`. Download the **DumbleDoc** artifact, unzip it and open `DumbleDoc.html` in Edge. Select **Run workflow** to queue a fresh build. The app header shows the build date and commit.
 
-## Title block, capture fields and key plans
+## Title block, capture fields and symbol checks
 
-Select **Set title block area** and drag around the whole title block. This optional boundary tells **Fit title block** and the previous-issue comparison which area to show. Individual field boxes still control extraction. Scroll over the PDF to zoom around the pointer. Hold the middle mouse button and drag to pan, including while editing a template.
+Choose an existing layout, **New template…** or an A0/A1 example from the title block template dropdown. Select **Set title block area** to map the full title block, then map individual fields. The capture magnifier sits below and to the left of the cursor when space permits. Use field editing to choose a reading mode. The verification step lists custom fields from your profile for automated required, allowed-value and format checks.
 
-Use **Add field** or the **Edit** and **Remove** actions to define the capture fields for a layout. The field swatch matches its outline on the PDF. Custom fields can be required for that layout and appear in the sheet review, CSV and Excel. The project rules still control whether standard fields such as Drawing number are required. Older templates can be imported.
+In **Key plan & north arrow**, map each expected symbol and capture one example from a representative drawing. DumbleDoc checks those mapped areas during extraction. A blank crop is flagged as missing. A crop that resembles the example is marked detected. A doubtful match enters review. The percentage shows visual similarity to the captured example. Older key-plan layouts are migrated to a presence area and example when available. Re-extract saved sheets to run the new checks.
 
-1. In **Key plan types**, open the sheet with the unhatched outline, choose **Set empty outline area** and draw around it. Select **Capture empty outline**.
-2. Add a named type for each expected hatch, including combinations such as East + West. Open a representative drawing for each type and use **Capture reference**. Keep the crop framing and orientation consistent across the empty and hatched examples. Save the template and then the profile.
-3. Extraction compares the drawing crop with the saved references and suggests a type when the outline and hatch are sufficiently similar. Use **Compare key plan** in Quick review to see the drawing crop alongside its reference, then confirm the result. For an unclear match, choose and compare the expected type in **Sheet review**.
-4. Record a mismatch or missing key plan if the drawing needs correction. If a sheet does not require a key plan, record **Not applicable** and enter a reason.
+Printed sheet size passes when it agrees with the measured PDF page size. Low OCR confidence is available as evidence. Filename checks ignore the PDF extension in both file names and configured masks. The standard drawing-number cross-check accepts descriptive text after a matching number and still checks recognised revision suffixes.
+
+**Group by check** lists outstanding instances of each rule. Quick review shows the reason, source, value and available confidence, and opens the relevant area on the sheet. Use **Ignore all similar** with a reason to ignore the outstanding instances in that group for this register. The decision is saved for each instance and included in the exports.

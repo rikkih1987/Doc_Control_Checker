@@ -1,6 +1,7 @@
+import { presenceFields } from './presence-fields.js';
 import { parseReferenceMapping } from './reference-mapping.js';
 import { sizeCheck } from './sheet-size.js';
-import { fieldColour, isCustomField, keyPlanOutcomes } from './layout-fields.js';
+import { fieldColour, isCustomField } from './layout-fields.js';
 
 export const fields = [
   { id: 'number', label: 'Drawing number' },
@@ -34,7 +35,7 @@ const list = value => [...new Set((Array.isArray(value) ? value : []).map(canoni
 
 export function parseRules(value = {}) {
   const masks = list(value.masks);
-  const filenameMasks = list(value.filenameMasks);
+  const filenameMasks = list(value.filenameMasks).map(mask => mask.replace(/\.PDF$/, ''));
   if ([...masks, ...filenameMasks].some(mask => !maskPattern.test(mask))) {
     throw new Error('Use letters, digits, separators, #, @, ?, and an optional trailing * in drawing number and filename masks.');
   }
@@ -115,7 +116,7 @@ export function parseRevisionHistory(text, order) {
 
 export function filenameCheck(name, rules) {
   if (!rules.filenameMasks.length) return '';
-  const stem = canonical(name.replace(/\.pdf$/i, ''));
+  const stem = canonical(name).replace(/\.PDF$/, '');
   return rules.filenameMasks.some(mask => matchesMask(stem, mask)) ? '' :
     `Filename “${name}” does not match any configured filename mask.`;
 }
@@ -123,19 +124,19 @@ export function filenameCheck(name, rules) {
 function filenameIssues(row, rules) {
   const drawing = canonical(valueOf(row, 'number'));
   if (rules.filename === 'off' || row.input.pages !== 1 || !drawing) return [];
-  const stem = canonical(row.input.name.replace(/\.pdf$/i, ''));
+  const stem = canonical(row.input.name).replace(/\.PDF$/, '');
   if (stem !== drawing && !['_', '-', ' '].some(separator => stem.startsWith(drawing + separator))) {
-    return [{ field: 'number', text: `Filename “${row.input.name}” differs from drawing number “${valueOf(row, 'number')}”.` }];
+    return [{ field: 'number', group: 'Filename drawing number', text: `Filename “${row.input.name}” differs from drawing number “${valueOf(row, 'number')}”.` }];
   }
   const suffix = stem.slice(drawing.length).replace(/^[-_ ]+/, '');
   const revision = canonical(valueOf(row, 'revision'));
   if (!revision) return [];
-  const looksLikeRevision = rules.revisions.includes(suffix) || /^[A-Z]{0,3}\d{1,3}(?:[.\-]\d+)?$/.test(suffix);
-  if (suffix && !looksLikeRevision && suffix !== revision && rules.filename === 'number') {
-    return [{ field: 'number', text: `Filename “${row.input.name}” has an unrecognised suffix after the drawing number.` }];
-  }
-  if ((looksLikeRevision || rules.filename === 'both') && suffix !== revision) {
-    return [{ field: 'revision', text: `Filename revision ${suffix ? '“' + suffix + '”' : 'missing'}; title block “${valueOf(row, 'revision')}”.` }];
+  const known = new Set([revision, ...rules.revisions]);
+  const leading = suffix.split(/\s+[-–]\s+|_/)[0].trim();
+  const candidate = known.has(leading) || /^[A-Z]{0,3}\d{1,3}(?:[.\-]\d+)?$/.test(leading) ? leading : '';
+  if ((candidate || rules.filename === 'both') && candidate !== revision) {
+    return [{ field: 'revision', group: 'Filename revision',
+      text: `Filename revision ${candidate ? '“' + candidate + '”' : 'missing'}; title block “${valueOf(row, 'revision')}”.` }];
   }
   return [];
 }
@@ -150,59 +151,49 @@ export function checkRegister(rows, rules, baseline, previousPack) {
   }
   for (const row of rows) {
     const issues = [];
-    const flag = (field, text, blocking = true) => issues.push(blocking ? { field, text } : { field, text, blocking });
-    if (row.error) flag('', row.error);
+    const flag = (field, text, group, blocking = true) => issues.push({ field, text, group, blocking });
+    if (row.error) flag('', row.error, 'PDF extraction');
     const filenameFailure = filenameCheck(row.input.name, rules);
-    if (filenameFailure) flag('filename', filenameFailure);
-    if (row.templateWarning) flag('', row.templateWarning);
+    if (filenameFailure) flag('filename', filenameFailure, 'Filename format');
+    if (row.templateWarning) flag('', row.templateWarning, 'Template assignment');
     const sizeWarning = sizeCheck(row.sheetSize);
-    if (sizeWarning) flag('sheetSize', sizeWarning);
-    else if (row.sheetSize?.printed?.source === 'OCR' && row.sheetSize.printed.confidence < 75) {
-      flag('sheetSize', 'Verify the printed sheet size read by OCR.', false);
-    }
+    if (sizeWarning) flag('sheetSize', sizeWarning, 'Printed sheet size');
     for (const { id, label, required } of row.template && !row.error ? reviewFields(row.template) : []) {
       const current = valueOf(row, id);
       const source = row.values[id];
-      if (!current.trim() && (isCustomField(id) ? required : rules.required.includes(id))) flag(id, `${label} is required.`);
-      else if (current.trim() && !validFormat(current, id, rules)) flag(id, `${label} does not match the project rules.`);
-      if (source?.review && source.override === undefined) flag(id, `Check ${label.toLowerCase()} from ${source.source}.`, false);
+      if (!current.trim() && (isCustomField(id) ? required : rules.required.includes(id))) flag(id, `${label} is required.`, `${label} required`);
+      else if (current.trim() && !validFormat(current, id, rules)) flag(id, `${label} does not match the project rules.`, `${label} project rules`);
+      if (source?.review && source.override === undefined) flag(id, `Check ${label.toLowerCase()} from ${source.source}.`, `${label} extraction review`, false);
       for (const check of rules.extraChecks ?? []) {
         if (check.field !== ruleFieldKey({ id, label })) continue;
         const actual = canonical(current);
         if (check.kind === 'required' && !actual && !issues.some(issue => issue.field === id && issue.text === `${label} is required.`)) {
-          flag(id, `${label} is required.`);
+          flag(id, `${label} is required.`, `${label} required`);
         } else if (actual && (check.kind === 'allowed' && !check.values.includes(actual) ||
             check.kind === 'mask' && !check.values.some(mask => matchesMask(actual, mask)))) {
           const description = check.kind === 'allowed' ? 'allowed values' : 'format masks';
-          flag(id, `${label} “${current}” does not match the ${description}: ${check.values.join(', ')}.`);
+          flag(id, `${label} “${current}” does not match the ${description}: ${check.values.join(', ')}.`, `${label} · ${description}: ${check.values.join(', ')}`);
         }
       }
     }
-    if (row.template?.keyPlans?.length) {
-      const review = row.keyPlanReview;
-      const type = row.template.keyPlans.find(plan => plan.id === review?.typeId);
-      const exempt = review?.outcome === 'not-applicable' && review.note?.trim();
-      if (!exempt) {
-        if (!type || !review?.outcome || review.outcome === 'not-applicable') {
-          const suggestion = row.keyPlanSuggestion;
-          const detected = row.template.keyPlans.find(plan => plan.id === suggestion?.typeId);
-          flag(type?.id ?? detected?.id ?? 'keyPlan', detected ? `Verify the suggested key plan “${detected.label}” (${suggestion.score}% similarity).` :
-            suggestion ? 'Key plan recognition is uncertain. Select the expected type and inspect the hatch.' :
-            'Review the key plan and select the expected type.');
-        } else if (review.outcome !== 'match') {
-          flag(type.id, `Key plan “${type.label}” · ${keyPlanOutcomes[review.outcome]}.`);
-        }
-      }
+    for (const { id, label } of presenceFields) {
+      if (!row.template?.boxes?.[id] || row.error) continue;
+      const result = row.presence?.[id];
+      if (result?.status === 'present') continue;
+      const text = result?.status === 'missing' ? `${label} is missing from the mapped area.` :
+        !result ? `Re-extract to check for a ${label.toLowerCase()}.` :
+          `Verify that the ${label.toLowerCase()} is present in the mapped area.`;
+      flag(id, text, `${label} presence`);
     }
     const number = canonical(valueOf(row, 'number'));
-    if (counts.get(number) > 1) flag('number', `Duplicate drawing number “${valueOf(row, 'number')}”.`);
+    if (counts.get(number) > 1) flag('number', `Duplicate drawing number “${valueOf(row, 'number')}”.`, 'Duplicate drawing number');
     issues.push(...filenameIssues(row, rules));
     const history = row.history;
-    if (history && !history.revision) flag('history', 'No revision row could be read from the mapped history.');
+    if (history && !history.revision) flag('history', 'No revision row could be read from the mapped history.', 'Revision history missing');
     if (history?.revision && canonical(history.revision) !== canonical(valueOf(row, 'revision'))) {
-      flag('history', `Revision history shows “${history.revision}”; title block shows “${valueOf(row, 'revision') || 'blank'}”.`);
+      flag('history', `Revision history shows “${history.revision}”; title block shows “${valueOf(row, 'revision') || 'blank'}”.`, 'Revision history discrepancy');
     }
-    if (history?.source?.startsWith('OCR')) flag('history', 'Check the revision history read by OCR.', false);
+    if (history?.source?.startsWith('OCR')) flag('history', 'Check the revision history read by OCR.', 'Revision history extraction review', false);
     const previous = prior.get(number);
     const changes = previous ? ['revision', 'title', 'status'].filter(id => previous[id] !== undefined &&
       canonical(previous[id]) !== canonical(valueOf(row, id))) : [];
@@ -210,7 +201,7 @@ export function checkRegister(rows, rules, baseline, previousPack) {
       : changes.length ? (previous.revision === undefined ? 'Changed' : 'Changed without revision') : 'Unchanged';
     if (number) seen.add(number);
     if (row.comparison === 'Changed without revision') {
-      for (const id of changes) flag(id, `${fields.find(field => field.id === id).label} changed without a revision change.`);
+      for (const id of changes) flag(id, `${fields.find(field => field.id === id).label} changed without a revision change.`, `${fields.find(field => field.id === id).label} register discrepancy`);
     }
     row.previous = previous;
     row.issues = issues;

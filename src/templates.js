@@ -1,3 +1,4 @@
+import { presenceFields } from './presence-fields.js';
 import { paperSizes, pdfPaperSize, pdfSizeLabel, sheetSizeField } from './sheet-size.js';
 import { canonical, captureFields } from './checks.js';
 import { colours, fieldColour, isCustomField, isKeyPlan, normaliseReadMode, titleBlockField } from './layout-fields.js';
@@ -55,7 +56,7 @@ export function parseTemplate(value) {
     /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(value.keyOutline.reference)
     ? { reference: value.keyOutline.reference } : null;
   const boxes = {};
-  for (const { id } of [titleBlockField, sheetSizeField, { id: 'keyOutline' },
+  for (const { id } of [titleBlockField, sheetSizeField, ...presenceFields, { id: 'keyOutline' },
     ...criteria.map((_, index) => ({ id: `match-${index}` })), ...fields, ...keyPlans]) {
     const box = value.boxes[id];
     if (!box) continue;
@@ -74,9 +75,25 @@ export function parseTemplate(value) {
     if (criterion.scope === 'area' && !boxes[`match-${index}`]) throw new Error(`Draw a matching area for “${criterion.text}”.`);
     if (criterion.scope === 'titleBlock' && !boxes.titleBlock) throw new Error('Map the title-block area to search inside it.');
   }
+  const presenceReferences = {};
+  for (const { id } of presenceFields) {
+    const reference = value.presenceReferences?.[id];
+    if (typeof reference === 'string' && reference.length <= 450_000 &&
+        /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(reference) && boxes[id]) {
+      presenceReferences[id] = reference;
+    }
+  }
+  if (!boxes.keyPlanPresence && (boxes.keyOutline || keyPlans.length)) {
+    const plan = keyPlans.find(item => item.reference) ?? keyPlans[0];
+    boxes.keyPlanPresence = boxes.keyOutline ?? boxes[plan.id];
+    const reference = boxes.keyOutline ? keyOutline?.reference : plan.reference;
+    if (reference) presenceReferences.keyPlanPresence = reference;
+  }
+  delete boxes.keyOutline;
+  for (const plan of keyPlans) delete boxes[plan.id];
   const size = value.size;
   return {
-    version: 4, name: value.name.trim(), boxes, fields, keyPlans, keyOutline, criteria,
+    version: 4, name: value.name.trim(), boxes, fields, presenceReferences, criteria,
     size: size && Number.isFinite(size.width) && Number.isFinite(size.height) &&
       size.width > 0 && size.height > 0 ? { width: size.width, height: size.height } : null,
     sheetSizeReadMode: normaliseReadMode(value.sheetSizeReadMode),

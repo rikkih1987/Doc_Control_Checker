@@ -6,10 +6,11 @@ import { baselineFromBook, exportRegister, mappedReferenceRows, openReferenceReg
 import { parseReferenceMapping } from './reference-mapping.js';
 import { expectedPdfNames, indexPreviousPack, issueReadiness, titleBlockBounds } from './issue-pack.js';
 import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles } from './checkpoint.js';
-import { colours, fieldColour, isCustomField, isKeyPlan, keyPlanOutcomes, readModes, titleBlockField } from './layout-fields.js';
+import { colours, fieldColour, isCustomField, readModes, titleBlockField } from './layout-fields.js';
 
 import { blockingIssues, decisionFor, issueKey, openIssues, saveDecision } from './review-decisions.js';
-import { recogniseKeyPlan } from './key-recognition.js';
+import { recognisePresence } from './key-recognition.js';
+import { presenceFields, presenceLabel } from './presence-fields.js';
 import { installHelp, updateStepHelp } from './help.js';
 import { paperSizes, pdfSizeLabel, sheetSizeField, sizeCheck } from './sheet-size.js';
 
@@ -23,7 +24,7 @@ const setupPanel = document.querySelector('.setup');
 
 const newTemplate = (name = 'HDR title block', size = null) => ({
   version: 4, name, boxes: {}, fields: structuredClone(captureFields),
-  keyPlans: [], keyOutline: null, criteria: [], size, historyOrder: 'top',
+  presenceReferences: {}, criteria: [], size, historyOrder: 'top',
 });
 const exampleSizes = {
   A1: { width: 841 * 72 / 25.4, height: 594 * 72 / 25.4 },
@@ -70,11 +71,11 @@ let profileName = '';
 let profiles = [];
 let currentCheck;
 let quick = false;
+let quickGroup = '';
 const visited = new Set();
 let panMode = false;
 let dragPan;
 let editCapture;
-let keyPlanViewRevision = 0;
 let grabbingReference = false;
 let checkpoint;
 let checkpointTimer;
@@ -115,18 +116,19 @@ function button(label, onClick, attributes = {}) {
 function updateControls() {
   const mapped = Object.keys(template.boxes).length > 0;
   for (const control of document.querySelectorAll('.setup input, .setup select, .setup button, .workflow input, .workflow button')) {
-    if (control.matches('.context-help') || control.closest('#fields, #key-plan-fields, #documents, #column-settings, #extra-checks')) continue;
+    if (control.matches('.context-help') || control.closest('#fields, #presence-controls, #documents, #column-settings, #extra-checks')) continue;
     control.disabled = busy;
   }
   const setupReady = !!setupDocument && activeDocument === setupDocument && !!previewPage && !ui.sheet.hidden;
-  ui['map-key-outline'].disabled = busy || !setupReady;
   ui['map-sheet-size'].disabled = busy || !setupReady;
   ui['map-sheet-size'].setAttribute('aria-pressed', String(activeField === sheetSizeField.id));
   ui['clear-printed-size'].disabled = busy || !template.boxes.sheetSize;
   ui['test-template'].disabled = busy || !setupReady || !mapped;
-  ui['capture-key-outline'].disabled = busy || grabbingReference || !previewPage || ui.sheet.hidden || !template.boxes.keyOutline;
-  ui['outline-status'].textContent = template.keyOutline?.reference ? 'Empty outline saved in the draft.' :
-    'Capture the building outline without hatching to enable recognition.';
+  for (const control of ui['presence-controls'].querySelectorAll('button')) {
+    const mapped = template.boxes[control.dataset.presence];
+    control.disabled = busy || grabbingReference || (control.dataset.action === 'clear' ? !mapped :
+      !setupReady || (control.dataset.action === 'reference' && !mapped));
+  }
   ui['set-title-block'].disabled = busy || !setupReady;
   ui['set-title-block'].textContent = template.boxes.titleBlock ? 'Redraw title block area' : 'Set title block area';
   ui['set-title-block'].setAttribute('aria-pressed', String(activeField === titleBlockField.id));
@@ -160,9 +162,6 @@ function updateControls() {
   ui['pan-mode'].setAttribute('aria-pressed', String(panMode));
   ui.preview.classList.toggle('pannable', hasPage && canPan);
   ui.regions.classList.toggle('editing', Boolean(step === 'template' && setupReady && activeField && !busy && !panMode));
-  for (const control of ui['key-plan-fields'].querySelectorAll('[data-capture-reference]')) {
-    control.disabled = busy || grabbingReference || !hasPage;
-  }
   ui['previous-pdfs'].disabled = busy || (!previousInputs.length && !templates.length && !Object.keys(template.boxes).length);
   ui['restore-checkpoint'].disabled = ui['clear-checkpoint'].disabled = busy;
 }
@@ -170,7 +169,7 @@ function updateControls() {
 function drawSetup() {
   ui['setup-pdf-status'].textContent = setupDocument
     ? `${setupDocument.file.name} · setup only`
-    : 'Choose a representative drawing to map your capture areas.';
+    : 'No setup PDF selected.';
   ui.documents.replaceChildren(...inputs.map(input => {
     const item = document.createElement('li');
     const entry = documents.get(input.key);
@@ -187,15 +186,26 @@ function drawSetup() {
     return item;
   }));
   ui.fields.replaceChildren(...template.fields.map(captureControls));
-  ui['key-plan-fields'].replaceChildren(...template.keyPlans.map(plan => {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'capture-key-plan';
-    const reference = button(plan.reference ? 'Replace reference' : 'Capture reference',
-      () => void captureReference(plan), { 'aria-label': `${plan.reference ? 'Replace' : 'Capture'} reference for ${plan.label}`,
-        'data-capture-reference': '' });
-    reference.hidden = !template.boxes[plan.id];
-    wrapper.append(captureControls(plan), reference);
-    return wrapper;
+  ui['presence-controls'].replaceChildren(...presenceFields.map(({ id, label }) => {
+    const part = cell('section', '', 'presence-setting');
+    const mapped = Boolean(template.boxes[id]);
+    const hasReference = Boolean(template.presenceReferences[id]);
+    const controls = cell('div', '', 'actions');
+    controls.append(
+      button(mapped ? 'Redraw area' : 'Map area', () => activateCapture(id), {
+        'aria-label': `Map ${label.toLowerCase()} area`, 'aria-pressed': String(id === activeField),
+        'data-presence': id, 'data-action': 'map', 'data-help': `Draw around the ${label.toLowerCase()} on a representative sheet.`,
+      }),
+      button(hasReference ? 'Replace example' : 'Capture example', () => void capturePresenceExample(id, label), {
+        'aria-label': `Capture ${label.toLowerCase()} example`, 'data-presence': id, 'data-action': 'reference',
+        'data-help': `Save the mapped ${label.toLowerCase()} crop so DumbleDoc can recognise it on other sheets.`,
+      }),
+      button('Clear', () => clearCapture(id), {
+        'data-presence': id, 'data-action': 'clear', 'aria-label': `Clear ${label.toLowerCase()} area`,
+      }),
+    );
+    part.append(cell('h4', label), cell('p', hasReference ? 'Example saved' : mapped ? 'Area mapped' : 'Not mapped', 'hint'), controls);
+    return part;
   }));
   ui['template-size'].textContent = template.size
     ? `Match size · ${Math.round(template.size.width * 25.4 / 72)} × ${Math.round(template.size.height * 25.4 / 72)} mm`
@@ -254,7 +264,7 @@ function drawRegions() {
     region.className = id === (selectedResult?.field ?? activeField) ? 'region active' : 'region';
     region.title = label;
     region.classList.toggle('title-block', id === titleBlockField.id);
-    region.classList.toggle('key-plan', isKeyPlan(id));
+    region.classList.toggle('presence-region', presenceFields.some(field => field.id === id));
     region.style.setProperty('--capture-colour', colour);
     for (const [property, value] of Object.entries({
       left: box.x, top: box.y, width: box.width, height: box.height,
@@ -459,7 +469,7 @@ function updateLoupe(event) {
     const lens = ui['capture-loupe'];
     const canvas = ui['loupe-canvas'];
     const context = canvas.getContext('2d');
-    const diameter = 144, radius = diameter / 2;
+    const diameter = 144;
     const x = event.clientX - sheet.left, y = event.clientY - sheet.top;
     context.fillStyle = '#fff';
     context.fillRect(0, 0, canvas.width, canvas.height);
@@ -469,9 +479,10 @@ function updateLoupe(event) {
     context.drawImage(page, sx, sy, span * page.width / sheet.width, span * page.height / sheet.height,
       0, 0, canvas.width, canvas.height);
     const gap = 22;
-    lens.style.left = Math.max(4, event.clientX + gap + diameter < window.innerWidth ?
-      event.clientX + gap : event.clientX - gap - diameter) + 'px';
-    lens.style.top = Math.max(4, Math.min(window.innerHeight - diameter - 4, event.clientY - radius)) + 'px';
+    lens.style.left = Math.max(4, Math.min(window.innerWidth - diameter - 4,
+      event.clientX >= diameter + gap + 4 ? event.clientX - gap - diameter : event.clientX + gap)) + 'px';
+    lens.style.top = Math.max(4, Math.min(window.innerHeight - diameter - 4,
+      event.clientY + gap + diameter + 4 <= window.innerHeight ? event.clientY + gap : event.clientY - gap - diameter)) + 'px';
     lens.hidden = false;
   });
 }
@@ -484,6 +495,7 @@ ui.regions.addEventListener('pointerup', event => {
   moveBox(event);
   if (drawing.box.width >= 0.001 && drawing.box.height >= 0.001) {
     template.boxes[drawing.id] = drawing.box;
+    delete template.presenceReferences[drawing.id];
     ui['setup-test'].hidden = true;
     const mapped = captureDefinitions(template).find(field => field.id === drawing.id);
     message(`Mapped ${mapped.label.toLowerCase()}.`);
@@ -512,7 +524,8 @@ function updateTemplateList() {
   examples.label = 'Size examples';
   examples.append(...Object.keys(exampleSizes).map(name => new Option(`${name} example`, `example:${name}`)));
   ui['saved-templates'].replaceChildren(
-    new Option('Choose a saved layout or example', ''),
+    new Option('Choose a title block template', ''),
+    new Option('New template…', 'new:'),
     ...templates.map(item => new Option(item.name, `saved:${item.name}`)),
     examples,
   );
@@ -554,7 +567,11 @@ function rememberTemplate(saved, replaceName = saved.name) {
 
 ui['saved-templates'].addEventListener('change', event => {
   const selection = event.target.value;
-  if (selection.startsWith('example:')) {
+  if (selection === 'new:') {
+    loadTemplate(newTemplate());
+    ui['template-name'].focus();
+    message('Name the new title block template and map your fields.');
+  } else if (selection.startsWith('example:')) {
     const name = selection.slice(8);
     loadTemplate({ ...newTemplate(`${name} title block`, { ...exampleSizes[name] }), sheetFormat: name }, selection);
     if (!setupDocument) message('Choose a setup PDF to map this example to your drawing.');
@@ -563,7 +580,6 @@ ui['saved-templates'].addEventListener('change', event => {
     if (saved) loadTemplate(saved);
   }
 });
-ui['new-template'].addEventListener('click', () => loadTemplate(newTemplate()));
 ui['delete-template'].addEventListener('click', () => {
   const name = templateSource.slice(6);
   if (!templateSource.startsWith('saved:') || !name || !window.confirm(`Remove the saved template “${name}”?`)) return;
@@ -950,7 +966,11 @@ async function readSheet(entry, target, candidates, chosen, getOcr) {
     row.templateWarning = matched.warning ?? '';
     if (row.template) {
       Object.assign(row, await extractPage(page, evidence, row.template, rules, getOcr));
-      row.keyPlanSuggestion = await recogniseKeyPlan(page, row.template);
+      row.presence = {};
+      for (const { id } of presenceFields) {
+        const box = row.template.boxes[id];
+        if (box) row.presence[id] = await recognisePresence(page, box, row.template.presenceReferences[id], id === 'northArrow');
+      }
       for (const { id } of reviewFields(row.template)) {
         const override = target.values?.[id]?.override;
         if (override === undefined) continue;
@@ -1045,6 +1065,9 @@ ui['test-template'].addEventListener('click', async () => {
     for (const { id, label } of reviewFields(layout).filter(field => layout.boxes[field.id])) {
       const result = row.values[id];
       list.append(cell('dt', label), cell('dd', result ? `${result.value || 'Blank'} · ${result.source}` : 'Could not read'));
+    }
+    for (const { id, label } of presenceFields.filter(field => layout.boxes[field.id])) {
+      list.append(cell('dt', label), cell('dd', presenceLabel(row.presence?.[id] ?? { status: 'untested' })));
     }
     panel.replaceChildren(cell('h3', 'Setup test results'), list,
       cell('p', sheetSizeSummary(row) || row.error || '', 'hint'));
@@ -1154,13 +1177,13 @@ function drawRegister() {
   ui['results-table'].hidden = !activeRows.length;
   ui['register-empty'].hidden = !!activeRows.length;
   ui['register-empty'].textContent = results.length ? 'No sheets match this filter.' : 'Add PDFs and extract drawing data to start the register.';
-  const hasKeyPlans = results.some(row => row.template?.keyPlans?.length);
+  const presenceColumns = presenceFields.filter(({ id }) => results.some(row => row.template?.boxes?.[id]));
   const extraFields = [...new Map(results.flatMap(row => reviewFields(row.template)
     .filter(field => isCustomField(field.id)).map(field => [canonical(field.label), field.label]))).values()];
   const hasHistory = results.some(row => row.history);
   const headers = ['Select', 'Drawing number', 'Title', 'Rev.', 'Status', 'Filename', 'Template', 'Printed size', 'PDF size',
     ...extraFields, ...(hasHistory ? ['Revision history'] : []), 'Checks',
-    ...(hasKeyPlans ? ['Key plan'] : []), ...(baseline ? ['Change'] : [])];
+    ...presenceColumns.map(({ label }) => label), ...(baseline ? ['Change'] : [])];
   ui['result-headers'].replaceChildren(...headers.map(label => cell('th', label)));
   ui['result-rows'].replaceChildren(...activeRows.map(row => {
     const tr = document.createElement('tr');
@@ -1195,23 +1218,21 @@ function drawRegister() {
     const reviewCell = cell('td', '', 'checks-cell');
     for (const issue of row.issues) {
       const decision = decisionFor(row, issue);
-      const prefix = decision?.outcome === 'approve' ? 'Approved · ' : decision?.outcome === 'reject' ? 'Rejected · ' : '';
-      const check = button(prefix + issue.text, () => openCheck(row, issue), { class: 'check-link' });
+      const prefix = decision ? `${decisionLabels[decision.outcome]} · ` : '';
+      const evidence = checkEvidence(row, issue);
+      const check = button(prefix + issue.text + (evidence.confidence ? ` · ${evidence.confidence}` : ''), () => openCheck(row, issue), { class: 'check-link' });
       check.disabled = busy;
       reviewCell.append(check);
     }
     if (!row.issues.length) reviewCell.textContent = row.confirmed ? 'Reviewed' : 'No flags';
     tr.append(reviewCell);
-    if (hasKeyPlans) {
-      const review = row.keyPlanReview;
-      const plan = row.template?.keyPlans?.find(item => item.id === (review?.typeId || row.keyPlanSuggestion?.typeId));
-      const outcome = keyPlanOutcomes[review?.outcome] ?? (row.template?.keyPlans?.length ? 'Awaiting review' : '');
-      tr.append(registerValue(row, plan?.id ?? 'keyPlan', [plan?.label, outcome].filter(Boolean).join(' · ')));
-    }
+    for (const { id } of presenceColumns) tr.append(registerValue(row, id, row.template?.boxes?.[id] ?
+      presenceLabel(row.presence?.[id] ?? { status: 'untested' }) : ''));
     if (baseline) tr.append(registerValue(row, 'titleBlock', row.comparison));
     return tr;
   }));
   drawBulkControls(activeRows);
+  drawCheckGroups();
   drawReadiness();
   ui['clear-baseline'].hidden = !baseline && !previousInputs.length;
   const priorStatus = ui['prior-pack-status'];
@@ -1332,9 +1353,6 @@ function drawInspector() {
   if (row.sheetSize) elements.push(cell('p', sheetSizeSummary(row), 'hint'));
   const comparison = comparisonButton(row);
   if (comparison) elements.push(comparison);
-  if (row.template?.keyPlans?.length) {
-    elements.push(cell('p', 'Re-extracting clears the key plan review for this sheet.', 'hint'));
-  }
   if (row.comparison) {
     const previous = row.previous && fields.filter(({ id }) => id !== 'number' && row.previous[id] !== undefined)
       .map(({ label, id }) => `${label}: ${row.previous[id] || 'blank'}`).join(' · ');
@@ -1353,7 +1371,7 @@ function drawInspector() {
     if (colour) fieldLabel.prepend(swatch(colour));
     caption.append(fieldLabel, input);
     const source = button('', () => showEvidence(row, id), { class: 'source' });
-    source.disabled = busy || !connected || !row.template?.boxes[id];
+    source.disabled = busy || !connected || !row.template?.boxes?.[id];
     const original = cell('p', '', 'hint');
     const suggestion = button('', () => applyEdit(suggested));
     suggestion.disabled = busy;
@@ -1394,7 +1412,13 @@ function drawInspector() {
     section.append(source);
     elements.push(section);
   }
-  if (row.template?.keyPlans?.length) elements.push(keyPlanReviewPanel(row));
+  for (const { id, label } of presenceFields) {
+    if (!row.template?.boxes?.[id]) continue;
+    const review = button(`${label} · ${presenceLabel(row.presence?.[id] ?? { status: 'untested' })}`,
+      () => pickRow(row, id), { class: 'value-link' });
+    review.disabled = busy || !connected;
+    elements.push(review);
+  }
   elements.push(actions);
   body.replaceChildren(...elements);
 }
@@ -1937,8 +1961,8 @@ function captureControls(field) {
   const select = button(template.boxes[id] ? `${label} ✓` : label, () => activateCapture(id),
     { 'aria-pressed': String(id === activeField), class: 'capture-select' });
   select.prepend(swatch(colour));
-  if (!isKeyPlan(id)) select.append(cell('small', readModes[field.readMode ?? 'auto'], 'capture-mode'));
-  const edit = button('Edit', () => openCaptureEditor(field, isKeyPlan(id)), { 'aria-label': `Edit ${label}` });
+  select.append(cell('small', readModes[field.readMode ?? 'auto'], 'capture-mode'));
+  const edit = button('Edit', () => openCaptureEditor(field), { 'aria-label': `Edit ${label}` });
   const clear = button('×', () => clearCapture(id), { 'aria-label': `Clear ${label} capture box` });
   select.disabled = edit.disabled = busy;
   clear.disabled = busy || !template.boxes[id];
@@ -1948,6 +1972,7 @@ function captureControls(field) {
 
 function clearCapture(id) {
   delete template.boxes[id];
+  delete template.presenceReferences[id];
   drawing = undefined;
   drawSetup();
   drawRegions();
@@ -1960,17 +1985,17 @@ ui['set-title-block'].addEventListener('click', () => {
 });
 ui['clear-title-block'].addEventListener('click', () => clearCapture(titleBlockField.id));
 
-function openCaptureEditor(field, keyPlan) {
-  editCapture = { field, keyPlan };
+function openCaptureEditor(field) {
+  editCapture = field;
   const available = captureFields.filter(candidate => !template.fields.some(item => item.id === candidate.id));
   const kind = ui['capture-kind'];
   kind.replaceChildren(new Option('Custom text field', 'custom'),
     ...available.map(item => new Option(item.label, item.id)));
-  ui['capture-kind-label'].hidden = !!field || keyPlan || !available.length;
-  ui['capture-editor-title'].textContent = `${field ? 'Edit' : 'Add'} ${keyPlan ? 'key plan type' : 'field'}`;
+  ui['capture-kind-label'].hidden = !!field || !available.length;
+  ui['capture-editor-title'].textContent = `${field ? 'Edit' : 'Add'} field`;
   ui['capture-name'].value = field?.label ?? '';
   ui['capture-colour'].replaceChildren(...colours.map(([name, colour]) => new Option(name, colour)));
-  ui['capture-colour'].value = field?.colour ?? fieldColour(template.fields.length + template.keyPlans.length);
+  ui['capture-colour'].value = field?.colour ?? fieldColour(template.fields.length);
   ui['capture-format'].value = field?.format ?? 'text';
   ui['capture-read-mode'].value = field?.readMode ?? 'auto';
   ui['capture-required'].checked = field?.required ?? false;
@@ -1982,11 +2007,9 @@ function openCaptureEditor(field, keyPlan) {
 }
 
 function updateCaptureEditor() {
-  const { field, keyPlan } = editCapture;
-  const custom = !keyPlan && (field ? isCustomField(field.id) : ui['capture-kind'].value === 'custom');
+  const custom = editCapture ? isCustomField(editCapture.id) : ui['capture-kind'].value === 'custom';
   ui['capture-format-label'].hidden = !custom;
   ui['capture-required-label'].hidden = !custom;
-  ui['capture-read-mode-label'].hidden = keyPlan;
 }
 
 ui['capture-kind'].addEventListener('change', () => {
@@ -1997,14 +2020,13 @@ ui['capture-kind'].addEventListener('change', () => {
   }
   updateCaptureEditor();
 });
-ui['add-capture-field'].addEventListener('click', () => openCaptureEditor(null, false));
-ui['add-key-plan'].addEventListener('click', () => openCaptureEditor(null, true));
+ui['add-capture-field'].addEventListener('click', () => openCaptureEditor(null));
 ui['cancel-capture-edit'].addEventListener('click', () => ui['capture-editor'].close());
 
 ui['capture-editor-form'].addEventListener('submit', event => {
   event.preventDefault();
-  const { field, keyPlan } = editCapture;
-  const entries = keyPlan ? template.keyPlans : template.fields;
+  const field = editCapture;
+  const entries = template.fields;
   const label = ui['capture-name'].value.trim();
   const error = ui['capture-editor-error'];
   if (!label || entries.some(item => item !== field && canonical(item.label) === canonical(label)) ||
@@ -2013,19 +2035,16 @@ ui['capture-editor-form'].addEventListener('submit', event => {
     error.textContent = 'Use a unique, non-empty name. A layout supports up to 64 fields or key plan types per list.';
     return;
   }
-  const preset = keyPlan ? null : captureFields.find(item => item.id === ui['capture-kind'].value);
-  const id = field?.id ?? preset?.id ?? `${keyPlan ? 'keyplan' : 'field'}-${crypto.randomUUID()}`;
+  const preset = captureFields.find(item => item.id === ui['capture-kind'].value);
+  const id = field?.id ?? preset?.id ?? `field-${crypto.randomUUID()}`;
   const updated = { ...field, id, label, colour: ui['capture-colour'].value };
-  if (!keyPlan) updated.readMode = ui['capture-read-mode'].value;
+  updated.readMode = ui['capture-read-mode'].value;
   if (isCustomField(id)) {
     updated.format = ui['capture-format'].value;
     updated.required = ui['capture-required'].checked;
   }
   if (field) entries[entries.indexOf(field)] = updated;
-  else {
-    entries.push(updated);
-    if (keyPlan && template.boxes.keyOutline) template.boxes[id] = { ...template.boxes.keyOutline };
-  }
+  else entries.push(updated);
   ui['capture-editor'].close();
   activateCapture(id);
   if (!template.boxes[id]) message(`Drag a box around ${label} on the drawing.`);
@@ -2033,8 +2052,8 @@ ui['capture-editor-form'].addEventListener('submit', event => {
 });
 
 ui['remove-capture-field'].addEventListener('click', () => {
-  const { field, keyPlan } = editCapture;
-  const entries = keyPlan ? template.keyPlans : template.fields;
+  const field = editCapture;
+  const entries = template.fields;
   entries.splice(entries.indexOf(field), 1);
   ui['capture-editor'].close();
   if (activeField === field.id) activeField = template.fields[0]?.id ?? titleBlockField.id;
@@ -2042,140 +2061,39 @@ ui['remove-capture-field'].addEventListener('click', () => {
   message(`Removed ${field.label} from the open template. Save the template to keep the change.`);
 });
 
-async function captureReference(plan) {
+async function capturePresenceExample(id, label) {
   const page = previewPage;
-  const box = template.boxes[plan.id];
+  const box = template.boxes[id];
   if (busy || grabbingReference || !page || !box) return;
+  const layout = template;
   grabbingReference = true;
   updateControls();
   const canvas = document.createElement('canvas');
   try {
-    await renderRegionPreview(page, canvas, box, 640).promise;
-    if (!template.keyPlans.includes(plan) || template.boxes[plan.id] !== box || page !== previewPage) return;
-    const png = canvas.toDataURL('image/png');
-    if (png.length > 450_000 || !png.startsWith('data:image/png;base64,')) {
-      throw new Error('The current crop is too large for a saved reference. Try a tighter capture box.');
+    await renderRegionPreview(page, canvas, box, 440).promise;
+    if (template !== layout || layout.boxes[id] !== box || page !== previewPage) return;
+    const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    let ink = 0;
+    for (let index = 0; index < pixels.length; index += 4) {
+      if (pixels[index + 3] > 128 && pixels[index] + pixels[index + 1] + pixels[index + 2] < 450) ink++;
     }
-    plan.reference = png;
-    drawSetup();
+    if (ink < 30) throw new Error('The mapped area looks blank. Choose a sheet showing the symbol.');
+    const reference = canvas.toDataURL('image/png');
+    if (reference.length > 450_000) throw new Error('Draw a tighter crop around the symbol.');
+    layout.presenceReferences[id] = reference;
+    message(`${label} example captured. Save the template or profile to keep it.`);
     scheduleCheckpoint();
-    message(`Reference captured for ${plan.label}. Save the template to reuse it.`);
   } catch (error) {
-    message(error.message || 'Could not capture the key plan reference.');
+    message(error.message);
   } finally {
     canvas.width = canvas.height = 0;
     grabbingReference = false;
-    updateControls();
+    drawSetup();
   }
 }
-
-function keyPlanReviewPanel(row) {
-  const panel = cell('section', '', 'inspection-field');
-  panel.append(cell('h2', 'Key plan review'));
-  const plans = row.template.keyPlans;
-  if (row.keyPlanReview?.outcome) {
-    panel.append(cell('p', `Saved review · ${keyPlanOutcomes[row.keyPlanReview.outcome]}`, 'hint'));
-  }
-  const planLabel = cell('label', 'Expected key plan type');
-  const select = document.createElement('select');
-  select.setAttribute('aria-label', 'Expected key plan type');
-  select.replaceChildren(new Option('Choose a type', ''), ...plans.map(plan => new Option(plan.label, plan.id)));
-  select.value = row.keyPlanReview?.typeId ?? row.keyPlanSuggestion?.typeId ?? '';
-  if (row.keyPlanSuggestion?.status === 'suggested') {
-    panel.append(cell('p', `Suggested type · ${plans.find(plan => plan.id === row.keyPlanSuggestion.typeId)?.label} · ${row.keyPlanSuggestion.score}% similarity`, 'hint'));
-  } else if (row.keyPlanSuggestion) panel.append(cell('p', 'Recognition uncertain. Check the hatch against the reference.', 'hint'));
-  planLabel.append(select);
-
-  const outcomeLabel = cell('label', 'Key plan outcome');
-  const outcome = document.createElement('select');
-  outcome.setAttribute('aria-label', 'Key plan outcome');
-  outcome.replaceChildren(new Option('Choose an outcome', ''),
-    ...Object.entries(keyPlanOutcomes).map(([value, label]) => new Option(label, value)));
-  outcome.value = row.keyPlanReview?.outcome ?? '';
-  outcomeLabel.append(outcome);
-
-  const noteLabel = cell('label', 'Key plan note');
-  const note = document.createElement('textarea');
-  note.rows = 2;
-  note.maxLength = 1000;
-  note.value = row.keyPlanReview?.note ?? '';
-  noteLabel.append(note);
-
-  const compare = button('Review crop against reference', () => {
-    const expected = plans.find(plan => plan.id === select.value);
-    if (expected) void compareKeyPlan(row, expected);
-  });
-  const save = button('Save key plan review', () => {
-    const notApplicable = outcome.value === 'not-applicable';
-    const review = { typeId: notApplicable ? '' : select.value, outcome: outcome.value, note: note.value.trim() };
-    if (JSON.stringify(review) !== JSON.stringify(row.keyPlanReview)) {
-      row.keyPlanReview = review;
-      row.confirmed = null;
-      refresh();
-      message('Key plan review saved.');
-    }
-  }, { class: 'save-action' });
-  const connected = documents.has(row.input.key);
-  function update() {
-    const na = outcome.value === 'not-applicable';
-    compare.disabled = busy || !connected || !select.value;
-    save.disabled = busy || !outcome.value || (na ? !note.value.trim() : !select.value || !connected);
-  }
-  select.disabled = outcome.disabled = note.disabled = busy;
-  for (const input of [select, outcome, note]) input.addEventListener('input', update);
-  update();
-  const buttons = cell('div', '', 'actions inspection-actions');
-  buttons.append(compare, save);
-  panel.append(planLabel, outcomeLabel, noteLabel, buttons);
-  return panel;
-}
-
-function closeKeyPlan() {
-  keyPlanViewRevision++;
-  if (ui['key-plan-comparison'].open) ui['key-plan-comparison'].close();
-  ui['key-plan-pair'].replaceChildren();
-}
-ui['close-key-plan'].addEventListener('click', closeKeyPlan);
-ui['key-plan-comparison'].addEventListener('cancel', event => { event.preventDefault(); closeKeyPlan(); });
-
-async function compareKeyPlan(row, plan) {
-  const entry = documents.get(row.input.key);
-  const box = row.template.boxes[plan.id];
-  if (!entry || !box) return;
-  closeKeyPlan();
-  const revision = keyPlanViewRevision;
-  const reference = cell('section');
-  const actual = cell('section');
-  const pending = cell('p', 'Rendering key plan crop…', 'hint');
-  reference.append(cell('h2', `Expected · ${plan.label}`));
-  if (plan.reference) {
-    const image = document.createElement('img');
-    image.src = plan.reference;
-    image.alt = `Reference hatch pattern for ${plan.label}`;
-    reference.append(image);
-  } else {
-    reference.append(cell('p', 'No reference image is saved for this type.', 'hint'));
-  }
-  actual.append(cell('h2', 'Current sheet'), cell('p', row.input.name, 'hint'), pending);
-  ui['key-plan-pair'].append(reference, actual);
-  ui['key-plan-title'].textContent = `Review key plan · ${valueOf(row, 'number') || row.input.name}`;
-  ui['key-plan-comparison'].showModal();
-  const canvas = document.createElement('canvas');
-  canvas.setAttribute('aria-label', 'Key plan crop from the current PDF');
-  try {
-    const page = await entry.pdf.getPage(row.number);
-    await renderRegionPreview(page, canvas, box).promise;
-    if (revision === keyPlanViewRevision) pending.replaceWith(canvas);
-  } catch {
-    if (revision === keyPlanViewRevision) pending.textContent = 'Could not render this key plan.';
-  } finally {
-    if (!canvas.isConnected) canvas.width = canvas.height = 0;
-  }
-}
-const outlineField = { id: 'keyOutline', label: 'Empty key plan outline', colour: '#465166' };
 
 function captureDefinitions(layout) {
-  return [titleBlockField, sheetSizeField, outlineField, ...(layout?.fields ?? []), ...(layout?.keyPlans ?? []),
+  return [titleBlockField, sheetSizeField, ...presenceFields, ...(layout?.fields ?? []),
     ...(layout?.criteria ?? []).map((criterion, index) => ({
       id: `match-${index}`, label: criterion.text || 'Matching phrase', colour: '#627419',
     }))];
@@ -2240,31 +2158,6 @@ ui['add-match'].addEventListener('click', () => {
   template.criteria.push({ text: '', scope: 'page', required: true });
   drawMatchingCriteria();
   ui['match-fields'].lastElementChild?.querySelector('input').focus();
-});
-
-ui['map-key-outline'].addEventListener('click', () => activateCapture(outlineField.id));
-ui['capture-key-outline'].addEventListener('click', async () => {
-  if (busy || grabbingReference || !previewPage || !template.boxes.keyOutline) return;
-  const layout = template;
-  const page = previewPage;
-  const box = layout.boxes.keyOutline;
-  grabbingReference = true;
-  updateControls();
-  const canvas = document.createElement('canvas');
-  try {
-    await renderRegionPreview(page, canvas, box, 640).promise;
-    if (template !== layout || page !== previewPage || layout.boxes.keyOutline !== box) return;
-    const reference = canvas.toDataURL('image/png');
-    if (reference.length > 450_000) throw new Error('Use a tighter crop for the empty outline.');
-    layout.keyOutline = { reference };
-    message('Empty outline captured. Capture each hatch variant in the same framing.');
-    scheduleCheckpoint();
-  } catch (error) { message(error.message); }
-  finally {
-    canvas.width = canvas.height = 0;
-    grabbingReference = false;
-    updateControls();
-  }
 });
 
 function drawProfiles() {
@@ -2396,7 +2289,7 @@ ui['save-profile'].addEventListener('click', async () => {
 
 function registerValue(row, id, value = valueOf(row, id)) {
   const td = cell('td');
-  const mapped = row.template?.boxes[id] ?? (id === 'sheetSize' ? row.sheetSize?.box : null);
+  const mapped = row.template?.boxes?.[id] ?? (id === 'sheetSize' ? row.sheetSize?.box : null);
   if (!value && !mapped) return td;
   td.className = 'value-cell';
   const control = button(value || '—', () => {
@@ -2408,14 +2301,77 @@ function registerValue(row, id, value = valueOf(row, id)) {
     'data-help': id === 'filename' ? 'Open this sheet and show the original filename.' : 'Open this sheet and zoom to the mapped evidence when available.' });
   control.disabled = busy;
   td.append(control);
+  if (id === 'sheetSize' && row.sheetSize?.printed?.source === 'OCR') {
+    const source = cell('p', `OCR · ${row.sheetSize.printed.confidence}%`, 'hint');
+    source.title = 'OCR reading confidence. The size check compares the printed value with the PDF dimensions.';
+    td.append(source);
+  }
   return td;
 }
 
+const decisionLabels = { approve: 'Approved', reject: 'Rejected', ignore: 'Ignored' };
 const queueKey = (row, issue) => JSON.stringify([row.input.key, row.number, issueKey(row, issue)]);
-const checkQueue = () => results.flatMap(row => openIssues(row).map(issue => ({ row, issue })));
+const groupKey = issue => canonical(issue.group || issue.text);
+
+function groupedChecks() {
+  const groups = new Map();
+  for (const row of results) {
+    for (const issue of openIssues(row)) {
+      const key = groupKey(issue);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ row, issue });
+    }
+  }
+  return groups;
+}
+
+function checkQueue() {
+  const groups = groupedChecks();
+  return quickGroup ? groups.get(quickGroup) ?? [] : [...groups.values()].flat();
+}
+
+function drawCheckGroups() {
+  const list = ui['check-group-list'];
+  const groups = groupedChecks();
+  ui['check-groups'].hidden = !results.length;
+  if (!groups.size) { list.replaceChildren(cell('p', 'No outstanding check groups.', 'hint')); return; }
+  list.replaceChildren(...[...groups].map(([key, entries]) => {
+    const group = cell('div', '', 'check-group');
+    const label = entries[0].issue.group || entries[0].issue.text;
+    const review = button(`Review ${entries.length}`, () => {
+      quickGroup = key;
+      visited.clear();
+      advanceCheck();
+    }, { 'aria-label': `Review ${label}, ${entries.length} checks` });
+    review.disabled = busy;
+    group.append(cell('span', label), review);
+    return group;
+  }));
+}
+
+function checkEvidence(row, issue) {
+  const id = issue.field;
+  if (id === 'sheetSize') {
+    const printed = row.sheetSize?.printed;
+    return { value: printed?.code ?? '', source: printed?.source ?? '',
+      expected: pdfSizeLabel(row.sheetSize?.pdf),
+      confidence: printed?.source === 'OCR' ? `${printed.confidence}% OCR confidence` : '' };
+  }
+  if (presenceFields.some(field => field.id === id)) {
+    const result = row.presence?.[id];
+    return { value: presenceLabel(result).split(' · ')[0], source: 'Mapped PDF area',
+      confidence: Number.isFinite(result?.score) ? `${result.score}% reference match` : '' };
+  }
+  const source = id === 'history' ? row.history?.source : row.values[id]?.override !== undefined ?
+    'Manual edit' : row.values[id]?.source;
+  const confidence = source?.match(/^OCR · (\d+)%$/)?.[1];
+  return { value: id === 'history' ? row.history?.revision : valueOf(row, id), source,
+    confidence: confidence == null ? '' : `${confidence}% OCR confidence` };
+}
 
 function openCheck(row, issue, inQueue = false) {
   quick = inQueue;
+  if (!inQueue) quickGroup = '';
   currentCheck = { row, key: issueKey(row, issue) };
   pickRow(row, issue.field || 'titleBlock');
   drawCheckReview();
@@ -2429,11 +2385,13 @@ function advanceCheck() {
     currentCheck = undefined;
     quick = false;
     drawCheckReview();
+    quickGroup = '';
     message('Quick review complete for this pass. Rejected checks stay in Needs review.');
   }
 }
 
 ui['quick-review'].addEventListener('click', () => {
+  quickGroup = '';
   visited.clear();
   advanceCheck();
 });
@@ -2452,6 +2410,12 @@ function drawCheckReview() {
   const header = cell('h2', quick ? `Quick review · ${remaining} remaining` : 'Check review');
   const location = cell('p', `${name} · Page ${row.number}`, 'hint');
   const description = cell('p', issue.text);
+  const similar = groupedChecks().get(groupKey(issue)) ?? [];
+  const evidence = checkEvidence(row, issue);
+  const details = cell('p', [
+    evidence.value && `Value: ${evidence.value}`, evidence.source && `Source: ${evidence.source}`,
+    evidence.expected && `Measured PDF: ${evidence.expected}`, evidence.confidence,
+  ].filter(Boolean).join(' · '), 'check-evidence');
   const label = cell('label', issue.blocking !== false ? 'Reason required to approve this exception' : 'Review note (optional)');
   const reason = document.createElement('textarea');
   reason.rows = 2;
@@ -2465,6 +2429,15 @@ function drawCheckReview() {
   const reject = button('Reject', () => decide('reject'), {
     'data-help': 'Record rejection and keep the check open until it is resolved.',
   });
+  const ignore = button(`Ignore all similar (${similar.length})`, () => {
+    const note = reason.value.trim();
+    if (busy || !note || similar.length < 2) return;
+    for (const item of similar) saveDecision(item.row, item.issue, 'ignore', note);
+    const wasQuick = quick;
+    refresh();
+    if (wasQuick) advanceCheck();
+    else message(`Ignored ${similar.length} checks in this register. Reasons are recorded in the review and exports.`);
+  }, { 'data-help': 'Set one reason for all outstanding checks in this group in the current register.' });
   const close = button('Close check', () => { currentCheck = undefined; quick = false; drawCheckReview(); });
   const reopen = button('Clear decision', () => {
     saveDecision(row, issue, '', '');
@@ -2485,6 +2458,7 @@ function drawCheckReview() {
   function update() {
     approve.disabled = busy || !actionable || (issue.blocking !== false && !reason.value.trim());
     reject.disabled = busy || !actionable;
+    ignore.disabled = busy || !reason.value.trim();
   }
   reason.addEventListener('input', update);
   update();
@@ -2496,23 +2470,11 @@ function drawCheckReview() {
       setStep('sheet');
     }));
   }
-  const plan = row.template?.keyPlans?.find(item => item.id === issue.field);
-  if (plan && actionable) {
-    references.append(button('Compare key plan', () => void compareKeyPlan(row, plan)));
-    if (!row.keyPlanReview?.outcome && row.keyPlanSuggestion?.typeId === plan.id) {
-      references.append(button('Confirm suggested hatch', () => {
-        row.keyPlanReview = { typeId: plan.id, outcome: 'match', note: reason.value.trim() };
-        row.confirmed = null;
-        visited.add(queueKey(row, issue));
-        const wasQuick = quick;
-        refresh();
-        if (wasQuick) advanceCheck();
-      }));
-    }
-  }
-  actions.append(approve, reject, ...(decision ? [reopen] : []), ...(quick ? [next] : []), close);
-  panel.replaceChildren(header, location, description,
-    ...(decision ? [cell('p', `Decision · ${decision.outcome === 'approve' ? 'Approved' : 'Rejected'}`, 'hint')] : []),
+  actions.append(approve, reject, ...(similar.length > 1 ? [ignore] : []), ...(decision ? [reopen] : []), ...(quick ? [next] : []), close);
+  panel.replaceChildren(header, location, cell('p', issue.group || 'Check', 'hint'), description,
+    ...(details.textContent ? [details] : []),
+    ...(similar.length > 1 ? [cell('p', `${similar.length} outstanding in this group. Enter a reason to ignore them together.`, 'hint')] : []),
+    ...(decision ? [cell('p', `Decision · ${decisionLabels[decision.outcome]}`, 'hint')] : []),
     ...(!actionable ? [cell('p', 'Reconnect the PDF before recording a check decision.', 'hint')] : []),
     references, label, actions);
 }

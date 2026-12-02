@@ -79,10 +79,8 @@
               <p class="hint setup-drawing-note" id="setup-pdf-status">Choose a representative drawing to map your capture areas.</p>
               <hr>
               <h3 class="section-heading">Title block templates</h3>
-              <label class="stack">Saved templates and examples<select id="saved-templates"></select></label>
-              <p class="hint">A1 and A0 are landscape size presets. Name the layout and map fields to your drawing.</p>
+              <label class="stack">Choose title block template<select id="saved-templates"></select></label>
               <div class="actions">
-                <button type="button" id="new-template">New template</button>
                 <button type="button" id="delete-template">Remove saved template</button>
                 <label class="file-button">Import template<input id="import-template" type="file" accept=".json" aria-label="Import template JSON"></label>
               </div>
@@ -99,29 +97,19 @@
                 <button type="button" id="map-sheet-size">Map printed sheet size</button>
                 <button type="button" id="clear-printed-size">Clear size area</button>
               </div>
-              <p class="hint">Draw around the size in the title block, such as A0. DumbleDoc reads PDF text first and uses OCR when needed.</p>
               <div class="actions">
                 <button type="button" id="set-title-block">Set title block area</button>
                 <button type="button" id="clear-title-block">Clear area</button>
               </div>
-              <p class="hint">Select an area or field, then drag a box on the sheet.</p>
               <div class="actions"><button type="button" id="add-capture-field">Add field</button></div>
               <label class="stack">Printed size reading mode<select id="sheet-size-read-mode"></select></label>
               <details class="section-card" open>
                 <summary class="section-heading">Mapped fields &amp; OCR</summary>
-                <p class="hint">Use Edit to select Auto, PDF text only or OCR only for each field.</p>
                 <div id="fields" class="fields"></div>
               </details>
-              <details>
-                <summary id="key-plan-types">Key plan types</summary>
-                <p class="hint">Add one type per expected hatch pattern. Draw its crop and save a reference from a representative sheet.</p>
-                <div class="actions">
-                  <button type="button" id="map-key-outline">Set empty outline area</button>
-                  <button type="button" id="capture-key-outline">Capture empty outline</button>
-                </div>
-                <p class="hint" id="outline-status"></p>
-                <button type="button" id="add-key-plan">Add key plan type</button>
-                <div id="key-plan-fields" class="fields"></div>
+              <details class="section-card">
+                <summary class="section-heading">Key plan &amp; north arrow</summary>
+                <div id="presence-controls"></div>
               </details>
               <label class="stack">Latest row in revision history<select id="history-order"><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
               <div class="actions">
@@ -202,6 +190,10 @@
             <div><h2 id="results-title">Drawing register</h2><p class="hint" id="results-summary"></p></div>
             <div class="actions"><button id="quick-review" type="button" class="primary">Quick review</button><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button></div>
           </div>
+          <details id="check-groups" class="register-note">
+            <summary>Group by check</summary>
+            <div id="check-group-list"></div>
+          </details>
           <section id="check-review" class="register-note check-warning" aria-label="Check review" hidden></section>
           <details id="issue-readiness" class="register-note readiness" open>
             <summary id="readiness-title">Issue readiness</summary>
@@ -289,10 +281,6 @@
             <button type="button" id="remove-capture-field" hidden>Remove</button>
           </div>
         </form>
-      </dialog>
-      <dialog id="key-plan-comparison" aria-labelledby="key-plan-title">
-        <div class="panel-header"><h2 id="key-plan-title">Review key plan</h2><button type="button" id="close-key-plan">Close</button></div>
-        <div class="comparison-pair" id="key-plan-pair"></div>
       </dialog>
       <dialog id="pdf-comparison" aria-labelledby="comparison-title">
         <div class="panel-header"><h2 id="comparison-title">Compare title blocks</h2><button type="button" id="close-comparison">Close</button></div>

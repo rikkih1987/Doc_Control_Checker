@@ -25,49 +25,41 @@ async function referenceMask(url) {
   return imageCache.get(url);
 }
 
-function hatchScore(sheet, outline, reference) {
-  let intersection = 0, actual = 0, target = 0, outlinePixels = 0, aligned = 0;
-  for (let index = 0; index < outline.length; index++) {
-    if (outline[index]) {
-      outlinePixels++;
-      aligned += sheet[index];
-      continue;
+function coverage(sheet, reference, quarterTurn) {
+  let target = 0, aligned = 0, exact = 0, actual = 0;
+  for (let y = 0; y < edge; y++) {
+    for (let x = 0; x < edge; x++) {
+      actual += sheet[y * edge + x];
+      const rotated = quarterTurn === 1 ? (edge - 1 - x) * edge + y :
+        quarterTurn === 2 ? (edge - 1 - y) * edge + edge - 1 - x :
+        quarterTurn === 3 ? x * edge + edge - 1 - y : y * edge + x;
+      if (!reference[rotated]) continue;
+      target++;
+      exact += sheet[y * edge + x];
+      const nearby = (dx, dy) => x + dx >= 0 && x + dx < edge && y + dy >= 0 && y + dy < edge &&
+        sheet[(y + dy) * edge + x + dx];
+      if (nearby(0, 0) || nearby(-1, 0) || nearby(1, 0) || nearby(0, -1) || nearby(0, 1)) aligned++;
     }
-    actual += sheet[index];
-    target += reference[index];
-    if (sheet[index] && reference[index]) intersection++;
   }
-  if (target < 20 || actual < 12 || outlinePixels < 12) return 0;
-  const outlineCoverage = aligned / outlinePixels;
-  return outlineCoverage >= .6 ? 2 * intersection / (actual + target) : 0;
+  if (target < 12) return 0;
+  const plausibleInk = Math.min(1, Math.max(300, target * 12) / Math.max(1, actual));
+  return (.86 * aligned / target + .14 * exact / Math.max(1, actual)) * plausibleInk;
 }
 
-export async function recogniseKeyPlan(page, template) {
-  const outline = template.keyOutline;
-  if (!outline?.reference || !template.keyPlans?.some(plan => plan.reference)) return null;
+export async function recognisePresence(page, box, reference, allowRotation = false) {
   const canvas = document.createElement('canvas');
-  const scores = [];
-  const areas = new Map();
   try {
-    const blank = await referenceMask(outline.reference);
-    for (const plan of template.keyPlans) {
-      if (!plan.reference) continue;
-      const box = template.boxes[plan.id];
-      const key = JSON.stringify(box);
-      if (!areas.has(key)) {
-        await renderRegionPreview(page, canvas, box, 250).promise;
-        areas.set(key, imageMask(canvas));
-      }
-      const reference = await referenceMask(plan.reference);
-      scores.push({ id: plan.id, score: hatchScore(areas.get(key), blank, reference) });
-    }
+    await renderRegionPreview(page, canvas, box, 320).promise;
+    const image = imageMask(canvas);
+    if (image.reduce((sum, pixel) => sum + pixel, 0) < 12) return { status: 'missing' };
+    if (!reference) return { status: 'uncertain' };
+    const target = await referenceMask(reference);
+    const score = Math.round(100 * Math.max(...(allowRotation ? [0, 1, 2, 3] : [0])
+      .map(turn => coverage(image, target, turn))));
+    return { status: score >= 75 ? 'present' : 'uncertain', score };
   } catch {
-    return { status: 'unavailable' };
+    return { status: 'uncertain' };
   } finally {
     canvas.width = canvas.height = 0;
   }
-  scores.sort((a, b) => b.score - a.score);
-  const top = scores[0];
-  if (!top || top.score < .78 || top.score - (scores[1]?.score ?? 0) < .12) return { status: 'uncertain' };
-  return { status: 'suggested', typeId: top.id, score: Math.round(top.score * 100) };
 }

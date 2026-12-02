@@ -1,10 +1,11 @@
+import { checkedPresence, presenceFields, presenceLabel } from './presence-fields.js';
 import { parseReferenceMapping } from './reference-mapping.js';
 import { parseSheetSizeEvidence, pdfSizeLabel, sizeCheck } from './sheet-size.js';
 import ExcelJS from 'exceljs';
 import { canonical, fields, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { download, parseTemplate, toCsv } from './templates.js';
 import { expectedPdfNames } from './issue-pack.js';
-import { isCustomField, keyPlanOutcomes } from './layout-fields.js';
+import { isCustomField } from './layout-fields.js';
 
 import { blockingIssues, decisionFor, openIssues } from './review-decisions.js';
 
@@ -13,11 +14,11 @@ const metadata = ['Source PDF', 'Page', 'Template', 'Review outcome', 'Confirmed
   'Previous revision', 'Previous title', 'Previous status', 'History revision', 'History date',
   'History description', 'History source', 'Exceptions', 'Check decisions', 'Relative PDF path'];
 const sizeHeadings = ['Printed sheet size', 'Printed size source', 'PDF page size', 'Sheet-size check'];
-const keyPlanHeadings = ['Key plan type', 'Key plan review', 'Key plan note'];
+const presenceHeadings = presenceFields.map(field => `${field.label} presence`);
 
 export function validateExportHeadings(rules) {
   if (!rules.columnsConfigured) return;
-  const reserved = new Set([...metadata, ...sizeHeadings, ...keyPlanHeadings,
+  const reserved = new Set([...metadata, ...sizeHeadings, ...presenceHeadings,
     ...rules.columns.flatMap(({ label }) => [`Evidence · ${label}`, `Source · ${label}`])].map(canonical));
   const conflict = rules.columns.find(({ label }) => reserved.has(canonical(label)));
   if (conflict) throw new Error(`Choose a different export heading for “${conflict.label}”. The register already uses it.`);
@@ -165,17 +166,16 @@ function registerRows(rows, rules) {
   }
   const auditFields = rules.columnsConfigured ? rules.columns : fields;
   const automaticCustom = rules.columnsConfigured ? new Map() : custom;
-  const keyPlans = rows.some(row => row.template?.keyPlans?.length);
+  const presenceColumns = presenceFields.filter(({ id }) => rows.some(row => row.template?.boxes?.[id]));
   return [[...rules.columns.map(column => column.label), ...metadata,
     ...sizeHeadings,
     ...auditFields.flatMap(field => [`Evidence · ${field.label}`, `Source · ${field.label}`]),
     ...[...automaticCustom.values()].flatMap(label => [`Custom · ${label}`, `Evidence · Custom · ${label}`, `Source · Custom · ${label}`]),
-    ...(keyPlans ? keyPlanHeadings : [])],
+    ...presenceColumns.map(({ label }) => `${label} presence`)],
   ...rows.map(row => {
     const customFields = new Map(reviewFields(row.template).filter(field => isCustomField(field.id))
       .map(field => [ruleFieldKey(field), field.id]));
     const rowField = id => customFields.get(id) ?? id;
-    const review = row.keyPlanReview;
     return [
       ...rules.columns.map(({ id }) => valueOf(row, rowField(id))), row.input.name, row.number, row.template?.name ?? '',
       reviewOutcome(row), row.confirmed?.at ?? '', row.comparison, row.previous?.revision ?? '',
@@ -192,8 +192,8 @@ function registerRows(rows, rules) {
         const id = customFields.get(`custom:${label}`);
         return [valueOf(row, id), row.values[id]?.value ?? '', row.values[id]?.source ?? ''];
       }),
-      ...(keyPlans ? [row.template?.keyPlans?.find(plan => plan.id === review?.typeId)?.label ?? '',
-        keyPlanOutcomes[review?.outcome] ?? '', review?.note ?? ''] : []),
+      ...presenceColumns.map(({ id }) => row.template?.boxes?.[id] ?
+        presenceLabel(row.presence?.[id] ?? { status: 'untested' }) : ''),
     ];
   })];
 }
@@ -217,11 +217,11 @@ export async function exportRegister(format, rows, rules, missing) {
   const workbook = new ExcelJS.Workbook();
   addSheet(workbook, 'Register', values, [...rules.columns.map(({ id }) => id === 'title' ? 42 : 26), 36, 8]);
   addSheet(workbook, 'Exceptions', [
-    ['Source PDF', 'Page', 'Drawing number', 'Field', 'Check', 'Review outcome', 'Decision', 'Reason', 'Decision time'],
+    ['Source PDF', 'Page', 'Drawing number', 'Field', 'Check', 'Review outcome', 'Decision', 'Reason', 'Decision time', 'Check group'],
     ...rows.flatMap(row => row.issues.map(issue => [row.input.name, row.number, valueOf(row, 'number'),
-      [...reviewFields(row.template), ...(row.template?.keyPlans ?? [])].find(field => field.id === issue.field)?.label ??
-        (issue.field === 'keyPlan' ? 'Key plan' : issue.field === 'sheetSize' ? 'Printed sheet size' : issue.field), issue.text, reviewOutcome(row),
-      decisionFor(row, issue)?.outcome ?? '', decisionFor(row, issue)?.reason ?? '', decisionFor(row, issue)?.at ?? ''])),
+      [...reviewFields(row.template), ...presenceFields].find(field => field.id === issue.field)?.label ??
+        (issue.field === 'sheetSize' ? 'Printed sheet size' : issue.field), issue.text, reviewOutcome(row),
+      decisionFor(row, issue)?.outcome ?? '', decisionFor(row, issue)?.reason ?? '', decisionFor(row, issue)?.at ?? '', issue.group ?? ''])),
 
     ...missing.map(row => ['', '', row.number, '', 'Missing from current register', 'Previous issue']),
   ], [36, 8, 28, 22, 82, 20]);
@@ -242,9 +242,9 @@ export function saveSession({ inputs, rows, rules, templates, baseline, expected
   };
   return {
     version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected, snapshots,
-    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, keyPlanReview, keyPlanSuggestion, decisions, sheetSize }) => ({
+    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize }) => ({
       inputKey: input.key, number, templateIndex: indexTemplate(template), values, history, confirmed,
-      error, templateWarning, keyPlanReview, keyPlanSuggestion, decisions, sheetSize,
+      error, templateWarning, presence, decisions, sheetSize,
     })),
   };
 }
@@ -289,16 +289,9 @@ export function parseSession(data) {
     return {
       input, number, values, history, template, sheetSize: parseSheetSizeEvidence(item.sheetSize),
       decisions: Object.fromEntries(Object.entries(item.decisions ?? {}).slice(0, 300)
-        .filter(([key, decision]) => key.startsWith('[') && key.length < 12_000 && ['approve', 'reject'].includes(decision?.outcome))
+        .filter(([key, decision]) => key.startsWith('[') && key.length < 12_000 && ['approve', 'reject', 'ignore'].includes(decision?.outcome))
         .map(([key, decision]) => [key, { outcome: decision.outcome, reason: short(decision.reason, 1000), at: short(decision.at, 40) }])),
-      keyPlanSuggestion: ['uncertain', 'unavailable', 'suggested'].includes(item.keyPlanSuggestion?.status) ? {
-        status: item.keyPlanSuggestion.status, typeId: short(item.keyPlanSuggestion.typeId, 80),
-        score: Math.max(0, Math.min(100, Number(item.keyPlanSuggestion.score) || 0)),
-      } : null,
-      keyPlanReview: Object.hasOwn(keyPlanOutcomes, item.keyPlanReview?.outcome) ? {
-        typeId: template?.keyPlans?.some(plan => plan.id === item.keyPlanReview.typeId) ? item.keyPlanReview.typeId : '',
-        outcome: item.keyPlanReview.outcome, note: short(item.keyPlanReview.note, 1000),
-      } : null,
+      presence: checkedPresence(item.presence),
       confirmed: item.confirmed ? { at: short(item.confirmed.at), issueKey: short(item.confirmed.issueKey, 40_000) } : null,
       error: short(item.error), templateWarning: short(item.templateWarning),
     };
