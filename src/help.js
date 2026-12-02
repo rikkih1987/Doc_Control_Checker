@@ -1,98 +1,131 @@
-const guidance = {
-  'step-template': 'Pick a saved project profile or configure its templates, checks and key plans.',
-  'step-files': 'Load individual PDFs or pick a folder. Subfolders are included.',
-  'step-review': 'See extracted fields, source locations and the reasons checks were flagged.',
-  'saved-profiles': 'Apply a locally saved set of templates and project rules.',
-  'save-profile': 'Save this profile in the current browser. Export a JSON copy to share it.',
+const guidance = new Map(Object.entries({
+  'step-template': 'Choose a saved project profile or configure its templates, checks and key plans.',
+  'step-files': 'Load individual PDFs or pick a folder, including its subfolders.',
+  'step-review': 'See extracted fields, source locations and review decisions.',
   'new-profile': 'Start with a blank profile and the standard checks.',
-  'pdf-folder': 'Select a folder to load its PDFs, including PDFs in subfolders.',
-  'template-name': 'Give this drawing layout a recognisable name.',
-  'set-title-block': 'Draw around the whole title block. This area is used for fitting and title-block text searches.',
-  'add-match': 'Add a phrase that identifies this layout. Required phrases must match on the same page when text is available.',
+  'save-profile': 'Save this profile in this browser. Export a copy to share it.',
+  'export-profile': 'Download the templates and rules as a reusable profile.',
+  'import-profile': 'Load a project profile from a DumbleDoc export.',
+  'new-template': 'Start a layout for a different drawing type or title block.',
+  'save-template': 'Save these capture areas to the current profile draft.',
+  'use-sheet-size': 'Match this layout only to sheets of the previewed size.',
+  'set-title-block': 'Draw around the entire title block. This area is used for fitting and scoped text searches.',
+  'add-capture-field': 'Choose a standard field or add a custom one, then map where it appears on the sheet.',
+  'matching-text': 'Identify the layout with phrases found on the same page.',
+  'add-match': 'Add a phrase that identifies the layout. Required phrases must match when the page has readable text.',
+  'key-plan-types': 'Configure the outline and hatch examples used to identify key plans.',
   'map-key-outline': 'Draw around a key plan with the building outline and no hatch.',
-  'capture-key-outline': 'Save the current crop as the unhatched baseline. Use consistent framing for each variant.',
-  'add-key-plan': 'Create a named hatch pattern. Treat a combined hatch, such as East + West, as its own type.',
-  'quick-review': 'Cycle through outstanding checks. Each check opens its sheet and zooms to mapped evidence.',
-  'fit-title-block': 'Fit the mapped title block inside the viewer.',
-  'save-session': 'Save the drawing register, review decisions and templates as a local JSON file.',
-  'previous-register': 'Compare the current values with a previously issued CSV or Excel register.',
-  'previous-pdfs': 'Load PDFs from the previous issue to compare the two title blocks.',
-  'zoom-in': 'Magnify the sheet. Scroll over the PDF to zoom around the pointer.',
-  'zoom-out': 'Reduce magnification. Scroll over the PDF to zoom around the pointer.',
-  'pan-mode': 'Drag to move the sheet. You can also hold the mouse wheel down and drag.',
-  'matching-text': 'Identify the template per page. Search the whole page, title block or a drawn area.',
-  'key-plan-types': 'Capture an empty outline and a separate reference for each hatch pattern.',
+  'capture-key-outline': 'Save the selected crop as the empty outline. Keep the same framing for each hatch example.',
+  'add-key-plan': 'Add a named hatch pattern. Save each combined hatch as its own type.',
+  'next-files': 'Continue to the PDF picker with these settings.',
+  files: 'Choose or drop PDFs here. Each page becomes a separate register row.',
+  'pdf-folder': 'Load PDFs from this folder and its subfolders.',
+  scan: 'Read mapped fields from your PDFs, with OCR when needed, and apply the profile rules.',
+  'quick-review': 'Go through outstanding checks one at a time, with the source sheet open.',
+  'previous-register': 'Compare drawing values with a previous CSV or Excel register.',
+  'previous-pdfs': 'Load a previous PDF issue to compare the title blocks side by side.',
+  'bulk-extract': 'Apply the chosen template to the selected sheets and read their fields again.',
+  'bulk-confirm': 'Confirm the selected, connected sheets with no open checks.',
+  'export-excel': 'Export the register, exceptions and review decisions to an Excel workbook.',
+  'export-csv': 'Export the register as a CSV file.',
+  'fit-sheet': 'Fit the entire sheet in the viewer.',
+  'fit-title-block': 'Zoom to the mapped title block.',
+  'zoom-in': 'Magnify the sheet. You can also scroll over the PDF to zoom at the pointer.',
+  'zoom-out': 'Reduce magnification. You can also scroll over the PDF to zoom at the pointer.',
+  'pan-mode': 'Drag to move around the sheet. Holding the mouse wheel and dragging also works.',
+  'save-session': 'Download the register, templates and decisions. Keep the original PDFs to reconnect the evidence.',
+  'open-session': 'Restore a previously saved review session.',
+}));
 
-  filenameMasks: 'Check the whole filename stem. Use # for digits, @ for letters and ? for either. A trailing * accepts any suffix.',
-  filename: 'Cross-check drawing numbers and revisions against the filename on single-sheet PDFs.',
-  masks: 'Check the extracted drawing number using masks such as RX-HDR-@@-##-DR-S-####.',
-  statuses: 'Enter the allowed suitability codes, separated by commas.',
-  revisions: 'Enter the allowed revision codes, separated by commas.',
-};
-
-function describe(control, label) {
-  const explicit = control.dataset.help ?? guidance[control.id] ?? guidance[control.name];
-  if (explicit) return explicit;
-  if (control.matches('.check-link')) return 'Open this check, jump to its evidence and record a decision.';
-  if (control.matches('.capture-select')) return 'Select this capture field and draw or replace its area on the PDF.';
-  if (/^Approve$/.test(label)) return 'Record approval. A blocking exception needs a reason.';
-  if (/^Reject$/.test(label)) return 'Record rejection and keep this check blocking until resolved.';
-  if (control.type === 'file') return `Choose a local file for ${label.toLowerCase()}. The tool runs in the browser.`;
-  if (control.type === 'checkbox') return `Toggle ${label.toLowerCase()} in this view.`;
-  if (control.matches('select')) return `Choose an option for ${label.toLowerCase()}.`;
-  if (control.matches('input, textarea')) return `Enter ${label.toLowerCase()} for the current setting.`;
-  return `Use this control to ${label.toLowerCase()}.`;
+function helpFor(target) {
+  const control = target.matches('.file-button, .drop-zone') ? target.querySelector('input') : target;
+  const text = control?.dataset.help || guidance.get(control?.id);
+  if (text) return text;
+  if (target.matches('.check-link')) return 'Open this check and inspect its evidence before recording a decision.';
+  if (target.matches('.capture-select')) return 'Select this field and draw or replace its capture area on the PDF.';
+  return '';
 }
 
+const triggerSelector = 'button, summary, .file-button, .drop-zone';
+const showDelay = 350;
+const leaveDelay = 160;
+
 export function installHelp() {
+  const main = document.querySelector('main');
   const tip = document.getElementById('help-tip');
-  const handled = new WeakSet();
-  let active, timer;
-  function hide() {
-    if (tip.matches(':popover-open')) tip.hidePopover();
-    tip.hidden = true;
-    active?.removeAttribute('aria-describedby');
+  let active, showTimer, leaveTimer;
+
+  function dismiss() {
+    clearTimeout(showTimer);
+    clearTimeout(leaveTimer);
+    if (!active) return;
+    const references = (active.description.getAttribute('aria-describedby') ?? '').split(/\s+/)
+      .filter(id => id && id !== tip.id);
+    if (references.length) active.description.setAttribute('aria-describedby', references.join(' '));
+    else active.description.removeAttribute('aria-describedby');
     active = undefined;
+    if (!tip.hidden) tip.hidePopover?.();
+    tip.hidden = true;
   }
-  function attach() {
-    for (const control of document.querySelectorAll('main button, main select, main input, main textarea, main summary[id]')) {
-      if (handled.has(control) || control.matches('.help-icon')) continue;
-      handled.add(control);
-      const wrapper = control.closest('label');
-      const label = (control.getAttribute('aria-label') || wrapper?.textContent.trim() ||
-        (control.matches('button, summary') ? control.textContent : control.name || control.id || 'this setting')).trim();
-      if (!label) continue;
-      const icon = document.createElement('button');
-      icon.type = 'button';
-      icon.textContent = '?';
-      icon.className = 'help-icon';
-      icon.setAttribute('aria-label', `Help for ${label}`);
-      const show = () => {
-        hide();
-        active = icon;
-        tip.textContent = describe(control, label);
-        tip.hidden = false;
-        tip.showPopover();
-        icon.setAttribute('aria-describedby', 'help-tip');
-        const bounds = icon.getBoundingClientRect();
-        tip.style.left = Math.max(8, Math.min(bounds.left, window.innerWidth - tip.offsetWidth - 8)) + 'px';
-        const bottom = bounds.bottom + 5;
-        tip.style.top = (bottom + tip.offsetHeight < window.innerHeight ? bottom : bounds.top - tip.offsetHeight - 5) + 'px';
-      };
-      icon.addEventListener('mouseenter', show);
-      icon.addEventListener('mouseleave', () => { if (document.activeElement !== icon) hide(); });
-      icon.addEventListener('focus', show);
-      icon.addEventListener('blur', hide);
-      icon.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); show(); });
-      if (control.matches('summary')) control.append(icon);
-      else (wrapper || control).after(icon);
+
+  function show(target, immediate) {
+    clearTimeout(leaveTimer);
+    if (active?.target === target && (!immediate || !tip.hidden)) return;
+    dismiss();
+    const text = target && helpFor(target);
+    if (!text) return;
+    const description = target.querySelector('input[type=file]') ?? target;
+    active = { target, description };
+    tip.textContent = text;
+    const ids = new Set((description.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean));
+    ids.add(tip.id);
+    description.setAttribute('aria-describedby', [...ids].join(' '));
+    function reveal() {
+      if (!target.getClientRects().length) { dismiss(); return; }
+      tip.hidden = false;
+      tip.showPopover?.();
+      const rect = target.getBoundingClientRect();
+      const left = Math.max(8, Math.min(rect.left, document.documentElement.clientWidth - tip.offsetWidth - 8));
+      const below = rect.bottom + 6;
+      const top = below + tip.offsetHeight + 8 <= window.innerHeight ? below : Math.max(8, rect.top - tip.offsetHeight - 6);
+      tip.style.left = left + 'px';
+      tip.style.top = top + 'px';
     }
+    if (immediate) reveal();
+    else showTimer = setTimeout(reveal, showDelay);
   }
+
+  main.addEventListener('pointerover', event => {
+    if (event.pointerType === 'touch') return;
+    const target = event.target.closest(triggerSelector);
+    if (target && !target.contains(event.relatedTarget)) show(target, false);
+  });
+  main.addEventListener('pointerout', event => {
+    const target = active?.target;
+    if (!target?.contains(event.target) || target.contains(event.relatedTarget) ||
+        target.querySelector(':focus-visible') || target.matches(':focus-visible')) return;
+    clearTimeout(showTimer);
+    leaveTimer = setTimeout(dismiss, leaveDelay);
+  });
+  tip.addEventListener('pointerenter', () => clearTimeout(leaveTimer));
+  tip.addEventListener('pointerleave', event => {
+    if (!active?.target.contains(event.relatedTarget) && !active?.description.matches(':focus-visible')) dismiss();
+  });
+  main.addEventListener('focusin', event => {
+    if (event.target.matches(':focus-visible')) show(event.target.closest(triggerSelector), true);
+  });
+  main.addEventListener('focusout', event => {
+    if (active?.target.contains(event.target)) dismiss();
+  });
+  main.addEventListener('click', event => {
+    const info = event.target.closest('.context-help');
+    if (info) show(info, true);
+    else dismiss();
+  }, true);
+  window.addEventListener('scroll', dismiss, true);
+  window.addEventListener('resize', dismiss);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') dismiss(); });
   new MutationObserver(() => {
-    if (!timer) timer = requestAnimationFrame(() => { timer = 0; if (active && !active.isConnected) hide(); attach(); });
-  }).observe(document.querySelector('main'), { childList: true, subtree: true });
-  window.addEventListener('scroll', hide, true);
-  window.addEventListener('resize', hide);
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
-  attach();
+    if (active && !active.target.isConnected) dismiss();
+  }).observe(main, { childList: true, subtree: true });
 }

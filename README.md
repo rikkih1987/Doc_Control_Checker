@@ -41,6 +41,8 @@ Deploy the contents of `dist/` on an internal static web server. Serve it over H
 
 ## Review a drawing pack
 
+Hover over workflow controls or focus them with the keyboard for help. Select the question marks beside the filename settings for details.
+
 1. Open **1. Set up profile**. Choose a saved profile or select **New profile**. Map the title block and its fields with a representative drawing. Use **2. Pick PDFs** to load a sample and return to setup if needed. A profile can hold several templates, project checks and export headings.
 2. Use **Matching text** to add multiple phrases that identify a template. Each phrase can look at the whole page, the mapped title block or a region you draw. Required phrases must match for automatic selection when the page has readable text. Optional phrases help rank candidates. A scanned page may need manual template selection.
 3. Under **Project checks and export columns**, set required fields, drawing number masks, revision and suitability codes, and PDF filename masks. In a mask, use `#` for a digit, `@` for a letter, `?` for either and an optional final `*` for the rest. For example, `RX-HDR-@@-##-DR-S-####_P##` checks the entire filename without `.pdf`. The separate title-block cross-check applies to single-sheet files. Use **Apply project rules**, then **Save profile**.

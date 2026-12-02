@@ -92,7 +92,7 @@ function button(label, onClick, attributes = {}) {
 function updateControls() {
   const mapped = Object.keys(template.boxes).length > 0;
   for (const control of document.querySelectorAll('.setup input, .setup select, .setup button, .workflow input, .workflow button')) {
-    if (control.matches('.help-icon') || control.closest('#fields, #key-plan-fields, #documents, #column-settings')) continue;
+    if (control.matches('.context-help') || control.closest('#fields, #key-plan-fields, #documents, #column-settings')) continue;
     control.disabled = busy;
   }
   ui['map-key-outline'].disabled = busy || !activeDocument;
@@ -118,7 +118,7 @@ function updateControls() {
   ui['export-csv'].disabled = ui['export-excel'].disabled = busy || !results.length;
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = busy;
   [...ui['column-settings'].children].forEach((row, index, columns) => {
-    const [up, down] = row.querySelectorAll('button:not(.help-icon)');
+    const [up, down] = row.querySelectorAll('button');
     row.querySelector('input').disabled = busy;
     up.disabled = busy || index === 0;
     down.disabled = busy || index === columns.length - 1;
@@ -1910,8 +1910,12 @@ function drawCheckReview() {
   reason.value = decision?.reason ?? '';
   label.append(reason);
   const actions = cell('div', '', 'actions');
-  const approve = button('Approve', () => decide('approve'));
-  const reject = button('Reject', () => decide('reject'));
+  const approve = button('Approve', () => decide('approve'), {
+    'data-help': 'Record approval. A blocking exception requires a reason.',
+  });
+  const reject = button('Reject', () => decide('reject'), {
+    'data-help': 'Record rejection and keep the check open until it is resolved.',
+  });
   const close = button('Close check', () => { currentCheck = undefined; quick = false; drawCheckReview(); });
   const reopen = button('Clear decision', () => {
     saveDecision(row, issue, '', '');
