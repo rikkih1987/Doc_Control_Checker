@@ -41,6 +41,8 @@ let referenceBook;
 let referenceColumns = new Map();
 let referenceName = '';
 let referenceSelectionReady = false;
+let referenceDraftPending = false;
+let referenceDraftError = '';
 let profileHandle;
 const newProfileOption = '__dumbledoc_new_profile__';
 let missing = [];
@@ -152,7 +154,8 @@ function updateControls() {
   ui['export-csv'].disabled = ui['export-excel'].disabled = busy || !results.length;
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = ui['clear-previous-pdfs'].disabled = busy;
   ui['clear-reference-mapping'].disabled = busy || !rules.referenceMapping;
-  ui['apply-reference'].disabled = busy || !referenceBook || !referenceSelectionReady;
+  ui['review-reference-mapping'].disabled = busy;
+  ui['apply-reference'].disabled = busy || !referenceDraftPending || !referenceSelectionReady;
   ui['pack-count'].textContent = documents.size ? `${documents.size} PDFs connected · ${pendingSheets()} sheets awaiting extraction` : 'Choose individual PDFs or a folder to begin.';
   updateRuleControls();
   const hasPage = !!previewPage && !ui.sheet.hidden;
@@ -1124,6 +1127,9 @@ const cell = (tag, label, className) => {
 };
 
 function setStep(next) {
+  if (!busy && (next === 'compare' || (step === 'template' && profileTab === 'verification' && next !== 'verification'))) {
+    applyReferenceDraft();
+  }
   const current = next;
   if (next === 'verification') next = 'template';
   step = next;
@@ -1280,7 +1286,6 @@ function drawRegister() {
   drawBulkControls(activeRows);
   drawCheckGroups();
   drawReadiness();
-  ui['clear-baseline'].hidden = !baseline;
   ui['clear-previous-pdfs'].hidden = !previousPack && !previousInputs.length;
   const priorStatus = ui['prior-pack-status'];
   priorStatus.hidden = !previousPack;
@@ -1489,13 +1494,22 @@ function comparisonResults() {
 }
 
 function drawComparisonResults() {
-  ui['compare-source'].textContent = baseline ?
-    `${comparisonSource || 'Saved reference register'} · ${baseline.length} expected drawings` : 'Load the register for this drawing pack.';
-  const { entries, pending, unidentified } = baseline && results.length ? comparisonResults() : { entries: [], pending: 0, unidentified: 0 };
+  const ready = baseline && !referenceDraftPending;
+  ui['comparison-reference-picker'].hidden = referenceDraftPending;
+  const pickerLabel = ready ? 'Replace reference register' : 'Choose reference register';
+  ui['comparison-reference-label'].textContent = pickerLabel;
+  ui['previous-register'].setAttribute('aria-label', pickerLabel);
+  ui['review-reference-mapping'].hidden = !referenceDraftPending;
+  ui['clear-baseline'].hidden = !ready;
+  ui['compare-source'].textContent = referenceDraftPending ? `${referenceName} · Mapping needs attention` :
+    ready ? `${comparisonSource || 'Saved reference register'} · ${baseline.length} expected drawings` : 'Load the register for this drawing pack.';
+  const { entries, pending, unidentified } = ready && results.length ? comparisonResults() : { entries: [], pending: 0, unidentified: 0 };
   const counts = new Map();
   for (const { kind } of entries) counts.set(kind, (counts.get(kind) ?? 0) + 1);
   ui['compare-summary'].textContent = entries.length ? [...counts]
-    .map(([kind, count]) => `${comparisonLabels[kind]}: ${count}`).join(' · ') : 'Extract the pack and choose a reference register to compare.';
+    .map(([kind, count]) => `${comparisonLabels[kind]}: ${count}`).join(' · ') :
+    referenceDraftPending ? referenceDraftError || 'Review the worksheet, row range and column mapping in Step 2.' :
+    ready ? 'Extract the drawing pack to compare it with this register.' : 'Choose a reference register for this pack.';
   const selector = ui['compare-filter'];
   selector.replaceChildren(new Option('Discrepancies and unresolved', 'issues'), new Option('All results', 'all'),
     ...[...counts].map(([kind, count]) => new Option(`${comparisonLabels[kind]} (${count})`, kind)));
@@ -1526,6 +1540,12 @@ function drawComparisonResults() {
   }));
 }
 
+ui['review-reference-mapping'].addEventListener('click', () => {
+  setStep('verification');
+  ui['reference-section'].open = true;
+  ui['reference-section'].scrollIntoView({ block: 'start' });
+});
+
 ui['compare-filter'].addEventListener('change', () => {
   comparisonFilter = ui['compare-filter'].value;
   drawComparisonResults();
@@ -1539,8 +1559,11 @@ ui['export-comparison'].addEventListener('click', () => {
 
 function drawReferenceStatus() {
   const mapping = rules.referenceMapping;
-  ui['reference-status'].textContent = mapping ?
-    `Saved mapping · ${mapping.sheet} · Header row ${mapping.header} · Data rows ${mapping.first}–${mapping.last ?? 'end'}` :
+  const saved = mapping ? ` · Saved mapping for ${mapping.sheet} · Header row ${mapping.header} · Data rows ${mapping.first}–${mapping.last ?? 'end'}` : '';
+  ui['reference-status'].textContent = referenceDraftPending ?
+    `${referenceName} · ${referenceDraftError || 'Check the preview. DumbleDoc will use this mapping when you continue.'}` :
+    baseline ? `${comparisonSource || 'Saved reference register'} · ${baseline.length} expected drawings · Ready for Step 5${saved}` :
+    mapping ? `Choose a workbook to use the saved mapping${saved}.` :
     'Choose a register to map the worksheet, headers and rows used for comparison.';
 }
 
@@ -1584,7 +1607,7 @@ function drawReferencePreview() {
     table.append(thead, body);
     preview.replaceChildren(cell('p', 'First selected rows', 'hint'), table);
     referenceSelectionReady = true;
-    ui['apply-reference'].disabled = busy;
+    ui['apply-reference'].disabled = busy || !referenceDraftPending;
   } catch (error) {
     referenceSelectionReady = false;
     preview.replaceChildren(cell('p', error.message, 'review'));
@@ -1611,7 +1634,10 @@ function drawReferenceColumns(mapping) {
     if (saved && headings.some(([index, heading]) => saved.index === index && canonical(saved.heading) === canonical(heading))) {
       select.value = String(saved.index);
     }
-    select.addEventListener('change', drawReferencePreview);
+    select.addEventListener('change', () => {
+      markReferenceDraft();
+      drawReferencePreview();
+    });
     return [id, select];
   }));
   ui['reference-columns'].replaceChildren(...fields.map(({ id, label }) => {
@@ -1622,9 +1648,27 @@ function drawReferenceColumns(mapping) {
   drawReferencePreview();
 }
 
+function markReferenceDraft() {
+  referenceDraftPending = true;
+  referenceDraftError = '';
+  drawReferenceStatus();
+}
+
+function closeReferenceEditor() {
+  referenceBook = undefined;
+  referenceName = '';
+  referenceSelectionReady = false;
+  referenceDraftPending = false;
+  referenceDraftError = '';
+  ui['reference-editor'].hidden = true;
+  ui['reference-preview'].replaceChildren();
+  referenceColumns.clear();
+}
+
 function editReferenceBook(book, name) {
   referenceBook = book;
   referenceName = name;
+  markReferenceDraft();
   const saved = rules.referenceMapping;
   const sheet = book.sheets.find(item => item.name === saved?.sheet) ?? book.sheets.find(item => item.name === 'Register') ?? book.sheets[0];
   const mapping = sheet.name === saved?.sheet ? saved : null;
@@ -1642,31 +1686,52 @@ onFile('reference-file', async file => {
   busy = true;
   updateControls();
   try {
-    editReferenceBook(await openReferenceRegister(file), file.name);
-    message(`Loaded “${file.name}”. Check the row range and column mapping.`);
+    const book = await openReferenceRegister(file);
+    editReferenceBook(book, file.name);
+    if (step === 'template' && profileTab === 'verification') {
+      message(`Loaded “${file.name}”. Check the row range and column mapping.`);
+    } else if (!applyReferenceDraft()) {
+      message(`Check the reference mapping in Step 2. ${referenceDraftError}`);
+    }
   } finally {
     busy = false;
-    updateControls();
+    refresh();
   }
 });
 for (const id of ['reference-sheet', 'reference-header']) ui[id].addEventListener('change', () => {
   const header = ui['reference-header'].valueAsNumber;
   if (header >= ui['reference-first'].valueAsNumber) ui['reference-first'].value = header + 1;
+  markReferenceDraft();
   drawReferenceColumns();
 });
-for (const id of ['reference-first', 'reference-last']) ui[id].addEventListener('input', drawReferencePreview);
-ui['apply-reference'].addEventListener('click', () => {
+for (const id of ['reference-first', 'reference-last']) ui[id].addEventListener('input', () => {
+  markReferenceDraft();
+  drawReferencePreview();
+});
+
+function applyReferenceDraft() {
+  if (!referenceDraftPending) return true;
   try {
     const mapping = referenceSelection();
     const rows = validateReferenceRows(mappedReferenceRows(referenceBook, mapping));
     baseline = rows;
     comparisonSource = referenceName;
     rules.referenceMapping = mapping;
+    referenceDraftPending = false;
+    referenceDraftError = '';
     storeSettings();
-    drawReferenceStatus();
-    refresh();
-    message(`Reference ready for step 5 · ${rows.length} drawings from “${referenceName}”. Save profile to reuse the mapping.`);
-  } catch (error) { message(error.message); }
+  } catch (error) {
+    referenceDraftError = error.message;
+  }
+  drawReferenceStatus();
+  return !referenceDraftPending;
+}
+
+ui['apply-reference'].addEventListener('click', () => {
+  const ready = applyReferenceDraft();
+  refresh();
+  message(ready ? `Reference ready for Step 5 · ${baseline.length} drawings from “${referenceName}”. Save profile to reuse the mapping.` :
+    referenceDraftError);
 });
 ui['clear-reference-mapping'].addEventListener('click', () => {
   rules.referenceMapping = null;
@@ -1685,11 +1750,14 @@ onFile('previous-register', async file => {
       const imported = baselineFromBook(book, rules);
       baseline = imported;
       comparisonSource = file.name;
+      closeReferenceEditor();
       message(`Comparison ready against ${baseline.length} reference drawings.`);
     } catch (error) {
       if (profileName) {
         setStep('verification');
         editReferenceBook(book, file.name);
+        referenceDraftError = error.message;
+        drawReferenceStatus();
       }
       message(error.message);
     }
@@ -1702,6 +1770,8 @@ onFile('previous-register', async file => {
 ui['clear-baseline'].addEventListener('click', () => {
   baseline = null;
   comparisonSource = '';
+  closeReferenceEditor();
+  drawReferenceStatus();
   refresh();
   message('Reference comparison cleared.');
 });
@@ -1749,14 +1819,13 @@ async function restoreWorkspace(data) {
   results = saved.rows;
   templates = saved.templates;
   rules = saved.rules;
-  referenceBook = undefined;
-  ui['reference-editor'].hidden = true;
-  drawReferenceStatus();
+  closeReferenceEditor();
   expected = saved.expected;
   ui['expected-pdfs'].value = expected.join('\n');
   setProfileName(data.profileName);
   baseline = previous && !data.separateReference ? null : saved.baseline;
   comparisonSource = baseline && typeof data.comparisonSource === 'string' ? data.comparisonSource.slice(0, 255) : '';
+  drawReferenceStatus();
   if (previous) {
     previousRows = previous.rows;
     previousInputs = previous.inputs;
@@ -2322,8 +2391,7 @@ function applyProfile(profile, confirmed = false) {
   clearPreviousPack();
   baseline = null;
   comparisonSource = '';
-  referenceBook = undefined;
-  ui['reference-editor'].hidden = true;
+  closeReferenceEditor();
   drawReferenceStatus();
   setProfileName(profile.name);
   profileHandle = profile.handle;
@@ -2389,6 +2457,7 @@ ui['save-profile'].addEventListener('click', async () => {
     const name = profileName;
     if (!name) throw new Error('Enter a project profile name.');
     const layouts = availableTemplates();
+    const mappingNote = applyReferenceDraft() ? '' : ` Check the reference mapping in Step 2. ${referenceDraftError}`;
     const projectRules = readRuleForm();
     const draft = Object.keys(template.boxes).length ? layouts.at(-1) : null;
     const profile = { version: 1, type: 'hdr-doc-control-profile', name, rules: projectRules, templates: layouts };
@@ -2407,9 +2476,9 @@ ui['save-profile'].addEventListener('click', async () => {
     scheduleCheckpoint();
     try {
       await rememberProfile(profile);
-      message(saved.message);
+      message(saved.message + mappingNote);
     } catch {
-      message(`${saved.message} Import the JSON to reopen the profile if browser storage is unavailable.`);
+      message(`${saved.message} Import the JSON to reopen the profile if browser storage is unavailable.${mappingNote}`);
     }
   } catch (error) { message(`Could not save the profile. ${error.message}`); }
   finally {
