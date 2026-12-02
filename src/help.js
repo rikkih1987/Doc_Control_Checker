@@ -162,7 +162,7 @@ const stepHelp = {
   ]],
   compare: ['Compare with the plan', [
     'Step 5 uses the workbook selected in Drawing checks & verification. Choose a register here if you need to load or replace it.',
-    'The comparison lists the expected and extracted values, drawing numbers missing from the pack, and unexpected drawings.',
+    'Drawing numbers pair the reference rows with the PDFs. Each mapped field shows both values. Use Matches, Not found or Inconsistent to filter the results.',
     'Resolve duplicate or unidentified drawings before relying on the missing list. Select a drawing to inspect its PDF evidence.',
   ]],
   sheet: ['Review this sheet', [

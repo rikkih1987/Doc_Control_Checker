@@ -237,14 +237,20 @@
           <div class="register-controls">
             <p id="compare-summary" class="hint" aria-live="polite"></p>
             <div class="actions">
-              <label>Show <select id="compare-filter"><option value="issues">Discrepancies</option><option value="all">All results</option></select></label>
               <button type="button" id="export-comparison">Export comparison CSV</button>
             </div>
+          </div>
+          <div id="compare-filters" class="register-controls" role="group" aria-label="Filter comparison results" hidden>
+            <button type="button" data-outcome="all" aria-pressed="true">All <span>0</span></button>
+            <button type="button" data-outcome="matches" aria-pressed="false">Matches <span>0</span></button>
+            <button type="button" data-outcome="not-found" aria-pressed="false">Not found <span>0</span></button>
+            <button type="button" data-outcome="inconsistent" aria-pressed="false">Inconsistent <span>0</span></button>
+            <button type="button" data-outcome="review" aria-pressed="false">Needs review <span>0</span></button>
           </div>
           <p id="compare-note" class="register-note" hidden></p>
           <div class="table-wrap">
             <table id="comparison-results" hidden>
-              <thead><tr><th>Drawing</th><th>Result</th><th>Field</th><th>Expected</th><th>Extracted</th></tr></thead>
+              <thead><tr><th>Drawing</th><th>Result</th><th>Field</th><th>Reference value</th><th>Extracted value</th></tr></thead>
               <tbody id="comparison-rows"></tbody>
             </table>
           </div>

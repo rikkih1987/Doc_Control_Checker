@@ -1,4 +1,4 @@
-import { compareAgainstReference, comparisonLabels } from './reference-comparison.js';
+import { compareAgainstReference, comparisonOutcomes } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, verifyMatchingText } from './extraction.js';
 import { canonical, captureFields, checkKinds, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
@@ -36,7 +36,7 @@ let templates = [];
 let rules = parseRules(defaultRules);
 let baseline = null;
 let comparisonSource = '';
-let comparisonFilter = 'issues';
+let comparisonFilter = 'all';
 let referenceBook;
 let referenceColumns = new Map();
 let referenceName = '';
@@ -1504,37 +1504,44 @@ function drawComparisonResults() {
   ui['compare-source'].textContent = referenceDraftPending ? `${referenceName} · Mapping needs attention` :
     ready ? `${comparisonSource || 'Saved reference register'} · ${baseline.length} expected drawings` : 'Load the register for this drawing pack.';
   const { entries, pending, unidentified } = ready && results.length ? comparisonResults() : { entries: [], pending: 0, unidentified: 0 };
-  const counts = new Map();
-  for (const { kind } of entries) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-  ui['compare-summary'].textContent = entries.length ? [...counts]
-    .map(([kind, count]) => `${comparisonLabels[kind]}: ${count}`).join(' · ') :
+  const counts = new Map([['all', entries.length]]);
+  for (const { kind } of entries) {
+    const { group } = comparisonOutcomes[kind];
+    counts.set(group, (counts.get(group) ?? 0) + 1);
+  }
+  ui['compare-summary'].textContent = entries.length ? '' :
     referenceDraftPending ? referenceDraftError || 'Review the worksheet, row range and column mapping in Step 2.' :
     ready ? 'Extract the drawing pack to compare it with this register.' : 'Choose a reference register for this pack.';
-  const selector = ui['compare-filter'];
-  selector.replaceChildren(new Option('Discrepancies and unresolved', 'issues'), new Option('All results', 'all'),
-    ...[...counts].map(([kind, count]) => new Option(`${comparisonLabels[kind]} (${count})`, kind)));
-  if (![...selector.options].some(option => option.value === comparisonFilter)) comparisonFilter = 'issues';
-  selector.value = comparisonFilter;
-  const visible = entries.filter(item => comparisonFilter === 'all' ||
-    (comparisonFilter === 'issues' ? item.kind !== 'matched' : item.kind === comparisonFilter));
+  ui['compare-summary'].hidden = !ui['compare-summary'].textContent;
+  ui['compare-filters'].hidden = !entries.length;
+  for (const filter of ui['compare-filters'].querySelectorAll('button')) {
+    const group = filter.dataset.outcome;
+    filter.querySelector('span').textContent = counts.get(group) ?? 0;
+    filter.setAttribute('aria-pressed', String(group === comparisonFilter));
+    filter.disabled = busy;
+  }
+  const visible = entries.filter(item => comparisonFilter === 'all' || comparisonOutcomes[item.kind].group === comparisonFilter);
   ui['comparison-results'].hidden = !visible.length;
   ui['export-comparison'].disabled = busy || !entries.length;
-  selector.disabled = busy || !entries.length;
   const note = ui['compare-note'];
   note.textContent = pending || unidentified ?
     `${pending} pages awaiting extraction · ${unidentified} unidentified sheets. Expected drawings without a match are provisional until these are resolved.` :
-    entries.length && !visible.length ? 'No discrepancies in this view. Choose All results to see the matches.' : '';
+    entries.length && !visible.length ? 'No results in this group.' : '';
   note.hidden = !note.textContent;
   ui['comparison-rows'].replaceChildren(...visible.map(entry => {
     const tr = cell('tr');
     tr.dataset.kind = entry.kind;
+    const outcome = comparisonOutcomes[entry.kind];
+    tr.dataset.outcome = outcome.group;
     const drawing = cell('td', entry.number || 'Unidentified sheet');
     if (entry.row) {
       const link = button(entry.number || 'Open sheet', () => pickRow(entry.row, entry.field), { class: 'value-link' });
       link.disabled = busy;
       drawing.replaceChildren(link, cell('p', `${entry.row.input.name} · Page ${entry.row.number}`, 'hint'));
     }
-    tr.append(drawing, cell('td', comparisonLabels[entry.kind]), cell('td', entry.label || '—'),
+    const result = cell('td');
+    result.append(cell('span', outcome.label, 'comparison-badge'));
+    tr.append(drawing, result, cell('td', entry.label),
       cell('td', entry.expected || '—', 'compare-value'), cell('td', entry.extracted || '—', 'compare-value'));
     return tr;
   }));
@@ -1546,12 +1553,14 @@ ui['review-reference-mapping'].addEventListener('click', () => {
   ui['reference-section'].scrollIntoView({ block: 'start' });
 });
 
-ui['compare-filter'].addEventListener('change', () => {
-  comparisonFilter = ui['compare-filter'].value;
-  drawComparisonResults();
-});
+for (const filter of ui['compare-filters'].querySelectorAll('button')) {
+  filter.addEventListener('click', () => {
+    comparisonFilter = filter.dataset.outcome;
+    drawComparisonResults();
+  });
+}
 ui['export-comparison'].addEventListener('click', () => {
-  const rows = comparisonResults().entries.map(entry => [entry.number, comparisonLabels[entry.kind], entry.label,
+  const rows = comparisonResults().entries.map(entry => [entry.number, comparisonOutcomes[entry.kind].label, entry.label,
     entry.expected, entry.extracted, entry.row?.input.name ?? '', entry.row?.number ?? '']);
   download('drawing-register-comparison.csv',
     toCsv([['Drawing number', 'Result', 'Field', 'Expected', 'Extracted', 'Source PDF', 'Page'], ...rows]), 'text/csv;charset=utf-8');
