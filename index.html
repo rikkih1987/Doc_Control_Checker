@@ -57,20 +57,27 @@
             <label class="stack">Choose profile<select id="saved-profiles" aria-label="Choose profile"></select></label>
             <div class="actions">
               <button id="new-profile" type="button">New profile</button>
-              <button id="save-profile" type="button">Save profile</button>
+              <button id="save-profile" type="button">Save profile locally</button>
             </div>
             <label class="stack">Profile name<input id="profile-name" maxlength="80" placeholder="e.g. Riverside Exchange"></label>
             <div class="actions">
-              <button id="export-profile" type="button">Export profile</button>
+              <button id="export-profile" type="button">Save profile as…</button>
               <label class="file-button">Import profile<input id="import-profile" type="file" accept=".json" aria-label="Import project profile"></label>
             </div>
             <hr>
+            <h2>Setup drawing</h2>
+            <div class="actions">
+              <label class="file-button">Choose setup PDF<input id="setup-pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose setup PDF"></label>
+            </div>
+            <p class="hint setup-drawing-note" id="setup-pdf-status">Choose a representative drawing to map your capture areas.</p>
+            <hr>
             <h2>Title-block templates</h2>
-            <label class="stack">Saved templates<select id="saved-templates"></select></label>
+            <label class="stack">Saved templates and examples<select id="saved-templates"></select></label>
+            <p class="hint">A1 and A0 are landscape size presets. Name the layout and map fields to your drawing.</p>
             <div class="actions">
               <button type="button" id="new-template">New template</button>
               <button type="button" id="delete-template">Remove saved template</button>
-              <label class="file-button">Import JSON<input id="import-template" type="file" accept=".json" aria-label="Import template JSON"></label>
+              <label class="file-button">Import template<input id="import-template" type="file" accept=".json" aria-label="Import template JSON"></label>
             </div>
             <label class="stack">Template name<input id="template-name" maxlength="80" value="HDR title block"></label>
             <details>
@@ -105,7 +112,7 @@
             <label class="stack">Latest row in revision history<select id="history-order"><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
             <div class="actions">
               <button type="button" id="save-template">Save template</button>
-              <button type="button" id="export-template">Export JSON</button>
+              <button type="button" id="export-template">Save template as…</button>
             </div>
             <details id="rules-panel">
               <summary>Project checks and export columns</summary>

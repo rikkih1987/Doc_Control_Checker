@@ -20,6 +20,7 @@ main { width: min(100%, 1640px); margin: auto; padding: 1.1rem clamp(.75rem, 3vw
 .workspace { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 1rem; align-items: start; }
 .panel { background: white; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .setup { padding: 1rem; }
+.setup-drawing-note { margin-top: .35rem; overflow-wrap: anywhere; }
 .drop-zone, .file-button { position: relative; cursor: pointer; }
 .drop-zone { display: grid; gap: .2rem; text-align: center; padding: .9rem .4rem; margin-top: .65rem; background: #edf8f5; border: 1px dashed #558e83; border-radius: 7px; color: var(--accent); }
 .drop-zone span, .hint, .page-number, .status { font-size: .82rem; color: var(--muted); }

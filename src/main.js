@@ -1,6 +1,6 @@
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, renderPreview, renderRegionPreview } from './extraction.js';
 import { canonical, captureFields, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, reviewFields, valueOf } from './checks.js';
-import { download, matchTemplate, parseTemplate, storageKey, workspaceKey } from './templates.js';
+import { download, matchTemplate, parseTemplate, saveJson, storageKey, workspaceKey } from './templates.js';
 import { exportRegister, importBaseline, parseSession, saveSession } from './register-files.js';
 
 import { expectedPdfNames, indexPreviousPack, issueReadiness, titleBlockBounds } from './issue-pack.js';
@@ -15,11 +15,16 @@ const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element
 const resultsPanel = document.querySelector('.results');
 const setupPanel = document.querySelector('.setup');
 
-const newTemplate = () => ({
-  version: 4, name: 'HDR title block', boxes: {}, fields: structuredClone(captureFields),
-  keyPlans: [], keyOutline: null, criteria: [], size: null, historyOrder: 'top',
+const newTemplate = (name = 'HDR title block', size = null) => ({
+  version: 4, name, boxes: {}, fields: structuredClone(captureFields),
+  keyPlans: [], keyOutline: null, criteria: [], size, historyOrder: 'top',
 });
+const exampleSizes = {
+  A1: { width: 841 * 72 / 25.4, height: 594 * 72 / 25.4 },
+  A0: { width: 1189 * 72 / 25.4, height: 841 * 72 / 25.4 },
+};
 let template = newTemplate();
+let templateSource = '';
 let templates = [];
 let rules = parseRules(defaultRules);
 let baseline = null;
@@ -27,6 +32,8 @@ let missing = [];
 let inputs = [];
 const documents = new Map();
 let activeDocument;
+let setupDocument;
+let setupPage = 1;
 let pageNumber = 1;
 let zoom = 1;
 let activeField = fields[0].id;
@@ -95,17 +102,18 @@ function updateControls() {
     if (control.matches('.context-help') || control.closest('#fields, #key-plan-fields, #documents, #column-settings')) continue;
     control.disabled = busy;
   }
-  ui['map-key-outline'].disabled = busy || !activeDocument;
+  const setupReady = !!setupDocument && activeDocument === setupDocument && !!previewPage && !ui.sheet.hidden;
+  ui['map-key-outline'].disabled = busy || !setupReady;
   ui['capture-key-outline'].disabled = busy || grabbingReference || !previewPage || ui.sheet.hidden || !template.boxes.keyOutline;
   ui['outline-status'].textContent = template.keyOutline?.reference ? 'Empty outline saved in the draft.' :
     'Capture the building outline without hatching to enable recognition.';
-  ui['set-title-block'].disabled = busy || !activeDocument;
+  ui['set-title-block'].disabled = busy || !setupReady;
   ui['set-title-block'].textContent = template.boxes.titleBlock ? 'Redraw title block area' : 'Set title block area';
   ui['set-title-block'].setAttribute('aria-pressed', String(activeField === titleBlockField.id));
   ui['clear-title-block'].disabled = busy || !template.boxes.titleBlock;
   ui['save-template'].disabled = ui['export-template'].disabled = busy || !mapped;
-  ui['delete-template'].disabled = busy || !templates.some(item => item.name === ui['saved-templates'].value);
-  ui['use-sheet-size'].disabled = busy || !activeDocument;
+  ui['delete-template'].disabled = busy || !templateSource.startsWith('saved:');
+  ui['use-sheet-size'].disabled = busy || !setupReady;
   ui['clear-sheet-size'].disabled = busy || !template.size;
   ui.scan.disabled = busy || !(mapped || templates.length) || !documents.size || pendingSheets() === 0;
   const reviewing = step === 'review' || step === 'sheet';
@@ -130,7 +138,7 @@ function updateControls() {
   ui['pan-mode'].disabled = busy || !hasPage;
   ui['pan-mode'].setAttribute('aria-pressed', String(panMode));
   ui.preview.classList.toggle('pannable', hasPage && canPan);
-  ui.regions.classList.toggle('editing', Boolean(step === 'template' && activeField && !busy && !panMode));
+  ui.regions.classList.toggle('editing', Boolean(step === 'template' && setupReady && activeField && !busy && !panMode));
   for (const control of ui['key-plan-fields'].querySelectorAll('[data-capture-reference]')) {
     control.disabled = busy || grabbingReference || !hasPage;
   }
@@ -139,6 +147,9 @@ function updateControls() {
 }
 
 function drawSetup() {
+  ui['setup-pdf-status'].textContent = setupDocument
+    ? `${setupDocument.file.name} · setup only`
+    : 'Choose a representative drawing to map your capture areas.';
   ui.documents.replaceChildren(...inputs.map(input => {
     const item = document.createElement('li');
     const entry = documents.get(input.key);
@@ -300,11 +311,12 @@ async function showPage(entry, number, result) {
   ui.preview.classList.remove('panning');
   activeDocument = entry;
   pageNumber = number;
+  if (entry && entry === setupDocument) setupPage = number;
   selectedResult = result;
   ui.sheet.hidden = true;
   ui['page-canvas'].width = ui['page-canvas'].height = 0;
   ui['preview-empty'].hidden = false;
-  ui['preview-empty'].textContent = entry ? 'Rendering sheet…' : result ? 'Reconnect this PDF from Add PDFs to preview it.' : 'Open a PDF to preview its sheets.';
+  ui['preview-empty'].textContent = entry ? 'Rendering sheet…' : result ? 'Reconnect this PDF from Add PDFs to preview it.' : step === 'template' ? 'Choose a setup PDF to map the layout.' : 'Open a PDF to preview its sheets.';
   ui['preview-name'].textContent = entry?.file.name ?? result?.row.input.name ?? '';
   ui['page-number'].textContent = entry ? `${number} / ${entry.pdf.numPages}` : '';
   drawSetup();
@@ -353,7 +365,7 @@ async function addFiles(files) {
     }
   } finally {
     busy = false;
-    if (!activeDocument && documents.size) void showPage(documents.values().next().value, 1);
+    if (step === 'files' && !activeDocument && documents.size) void showPage(documents.values().next().value, 1);
     refresh();
     message([`${connected} PDF${connected === 1 ? '' : 's'} connected.`, ...failures].join(' '));
   }
@@ -368,7 +380,7 @@ async function removeDocument(input) {
   results = results.filter(row => row.input !== input);
   if (selectedRow?.input === input) selectedRow = undefined;
   for (const row of bulkSelection) if (row.input === input) bulkSelection.delete(row);
-  if (activeDocument === entry) void showPage(documents.values().next().value, 1);
+  if (entry && activeDocument === entry) void showPage(documents.values().next().value, 1);
   refresh();
   if (entry) await entry.pdf.destroy().catch(() => {});
 }
@@ -381,7 +393,8 @@ function position(event) {
 }
 
 ui.regions.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || !event.isPrimary || !activeField || busy || step !== 'template' || panMode) return;
+  if (event.button !== 0 || !event.isPrimary || !activeField || busy || step !== 'template' ||
+      !setupDocument || activeDocument !== setupDocument || panMode) return;
   ui.regions.setPointerCapture(event.pointerId);
   const start = position(event);
   drawing = { id: activeField, pointerId: event.pointerId, start, box: { ...start, width: 0, height: 0 } };
@@ -427,16 +440,20 @@ function currentTemplate() {
 }
 
 function updateTemplateList() {
-  const selected = templates.find(item => item.name === template.name)?.name ?? '';
+  const examples = document.createElement('optgroup');
+  examples.label = 'Size examples';
+  examples.append(...Object.keys(exampleSizes).map(name => new Option(`${name} example`, `example:${name}`)));
   ui['saved-templates'].replaceChildren(
-    new Option('Choose a saved layout', ''),
-    ...templates.map(item => new Option(item.name, item.name)),
+    new Option('Choose a saved layout or example', ''),
+    ...templates.map(item => new Option(item.name, `saved:${item.name}`)),
+    examples,
   );
-  ui['saved-templates'].value = selected;
+  ui['saved-templates'].value = templateSource;
 }
 
-function loadTemplate(loaded) {
+function loadTemplate(loaded, source = templates.includes(loaded) ? `saved:${loaded.name}` : '') {
   template = structuredClone(loaded);
+  templateSource = source;
   activeField = template.fields[0]?.id ?? titleBlockField.id;
   ui['template-name'].value = loaded.name;
   drawMatchingCriteria();
@@ -455,8 +472,8 @@ function storeSettings() {
   }
 }
 
-function rememberTemplate(saved) {
-  const index = templates.findIndex(item => item.name === saved.name);
+function rememberTemplate(saved, replaceName = saved.name) {
+  const index = templates.findIndex(item => item.name === replaceName);
   if (index >= 0) templates[index] = saved;
   else templates.push(saved);
   loadTemplate(saved);
@@ -464,13 +481,20 @@ function rememberTemplate(saved) {
 }
 
 ui['saved-templates'].addEventListener('change', event => {
-  const saved = templates.find(item => item.name === event.target.value);
-  if (saved) loadTemplate(saved);
+  const selection = event.target.value;
+  if (selection.startsWith('example:')) {
+    const name = selection.slice(8);
+    loadTemplate(newTemplate(`${name} title block`, { ...exampleSizes[name] }), selection);
+    if (!setupDocument) message('Choose a setup PDF to map this example to your drawing.');
+  } else {
+    const saved = templates.find(item => `saved:${item.name}` === selection);
+    if (saved) loadTemplate(saved);
+  }
 });
 ui['new-template'].addEventListener('click', () => loadTemplate(newTemplate()));
 ui['delete-template'].addEventListener('click', () => {
-  const name = ui['saved-templates'].value;
-  if (!name || !window.confirm(`Remove the saved template “${name}”?`)) return;
+  const name = templateSource.slice(6);
+  if (!templateSource.startsWith('saved:') || !name || !window.confirm(`Remove the saved template “${name}”?`)) return;
   templates = templates.filter(item => item.name !== name);
   loadTemplate(newTemplate());
   storeSettings();
@@ -492,14 +516,14 @@ ui['use-sheet-size'].addEventListener('click', async () => {
 ui['clear-sheet-size'].addEventListener('click', () => { template.size = null; drawSetup(); });
 ui['save-template'].addEventListener('click', () => {
   try {
-    const saved = currentTemplate();
-    const persistent = rememberTemplate(saved);
+    const saved = checkedDraft();
+    const persistent = rememberTemplate(saved, templateSource.startsWith('saved:') ? template.name : saved.name);
     message(persistent ? `Saved “${saved.name}”.` : 'Template is available for this session. Export its JSON to keep it.');
   } catch (error) { message(error.message); }
 });
-ui['export-template'].addEventListener('click', () => {
-  try { download('title-block-template.json', JSON.stringify(currentTemplate(), null, 2), 'application/json'); }
-  catch (error) { message(error.message); }
+ui['export-template'].addEventListener('click', async () => {
+  try { message(await saveJson(currentTemplate(), 'template')); }
+  catch (error) { message(`Could not save the template. ${error.message}`); }
 });
 
 function onFile(id, handler) {
@@ -512,12 +536,35 @@ function onFile(id, handler) {
   });
 }
 
+onFile('setup-pdf', async file => {
+  if (!/\.pdf$/i.test(file.name)) throw new Error('Choose a PDF for the setup drawing.');
+  busy = true;
+  drawSetup();
+  message(`Opening setup drawing “${file.name}”…`);
+  try {
+    const { pdf } = await openPdf(file);
+    const previous = setupDocument;
+    setupDocument = { pdf, file };
+    zoom = 1;
+    await showPage(setupDocument, 1);
+    if (previous) await previous.pdf.destroy().catch(() => {});
+    message(!ui.sheet.hidden ? 'Setup drawing loaded. Choose a template and map the capture areas.' :
+      'This setup drawing could not be previewed. Choose another page or PDF.');
+  } catch (error) {
+    throw new Error(error.name === 'PasswordException' ? 'Choose an unlocked PDF for setup.' :
+      'This setup PDF could not be opened.');
+  } finally {
+    busy = false;
+    drawSetup();
+  }
+});
+
 onFile('import-template', async file => {
   const parsed = parseTemplate(JSON.parse(await file.text()));
   if (busy) return;
-  if (templates.some(item => item.name === parsed.name) &&
-      !window.confirm(`Replace saved template “${parsed.name}” with the imported version?`)) return;
-  rememberTemplate(parsed);
+  const existing = templates.find(item => canonical(item.name) === canonical(parsed.name));
+  if (existing && !window.confirm(`Replace saved template “${existing.name}” with the imported version?`)) return;
+  rememberTemplate(parsed, existing?.name);
   message(`Loaded “${parsed.name}”.`);
 });
 for (const [id, folder] of [['files', false], ['pdf-folder', true]]) {
@@ -698,10 +745,20 @@ async function readSheet(entry, target, candidates, chosen, getOcr) {
   return row;
 }
 
+function checkedDraft() {
+  const draft = currentTemplate();
+  const source = templateSource.startsWith('saved:') ? template.name : '';
+  if (templates.some(item => item.name !== source && canonical(item.name) === canonical(draft.name))) {
+    throw new Error('Use a different name for this template. A saved layout already uses that name.');
+  }
+  return draft;
+}
+
 function availableTemplates() {
   if (!Object.keys(template.boxes).length) return templates;
-  const draft = currentTemplate();
-  return [...templates.filter(item => item.name !== draft.name), draft];
+  const draft = checkedDraft();
+  const source = templateSource.startsWith('saved:') ? template.name : '';
+  return [...templates.filter(item => item.name !== source), draft];
 }
 
 async function runExtraction(queue, candidates, chosen) {
@@ -769,8 +826,11 @@ function setStep(next) {
   if (next === 'review' || next === 'sheet') {
     if (selectedRow || results.length) pickRow(selectedRow ?? results[0]);
     else void showPage(undefined, 1);
+  } else if (next === 'template') {
+    void showPage(setupDocument, setupPage);
   } else {
-    void showPage(activeDocument ?? documents.values().next().value, activeDocument ? pageNumber : 1);
+    const packDocument = activeDocument?.input ? activeDocument : null;
+    void showPage(packDocument ?? documents.values().next().value, packDocument ? pageNumber : 1);
   }
   refresh();
 }
@@ -1248,15 +1308,15 @@ ui['profile-name'].addEventListener('change', () => {
   scheduleCheckpoint();
 });
 
-ui['export-profile'].addEventListener('click', () => {
+ui['export-profile'].addEventListener('click', async () => {
   try {
     const name = ui['profile-name'].value.trim();
     const layouts = availableTemplates();
     if (!name || !layouts.length) throw new Error('Enter a profile name and set up at least one template.');
-    download('drawing-project-profile.json', JSON.stringify({
+    message(await saveJson({
       version: 1, type: 'hdr-doc-control-profile', name, rules, templates: layouts,
-    }, null, 2), 'application/json');
-  } catch (error) { message(error.message); }
+    }, 'profile'));
+  } catch (error) { message(`Could not save the profile. ${error.message}`); }
 });
 
 onFile('import-profile', async file => {
@@ -1266,7 +1326,7 @@ onFile('import-profile', async file => {
     throw new Error('Choose an exported DumbleDoc project profile.');
   }
   const layouts = data.templates.map(parseTemplate);
-  if (new Set(layouts.map(layout => layout.name)).size !== layouts.length) {
+  if (new Set(layouts.map(layout => canonical(layout.name))).size !== layouts.length) {
     throw new Error('The profile contains templates with duplicate names.');
   }
   const importedRules = parseRules(data.rules);
@@ -1835,9 +1895,11 @@ ui['save-profile'].addEventListener('click', async () => {
     if (profiles.some(item => canonical(item.name) === canonical(name)) &&
         !window.confirm(`Replace saved profile “${name}”?`)) return;
     await rememberProfile({ name, rules, templates: layouts });
+    const draft = Object.keys(template.boxes).length ? layouts.at(-1) : null;
     templates = layouts;
     setProfileName(name);
-    updateTemplateList();
+    if (draft) loadTemplate(draft);
+    else updateTemplateList();
     drawProfiles();
     storeSettings();
     scheduleCheckpoint();
