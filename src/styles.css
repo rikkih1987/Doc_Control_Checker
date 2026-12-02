@@ -118,3 +118,20 @@ legend { padding: 0 .25rem; }
 .workflow button[aria-current=step] { background: #e1f3ed; color: #005246; border-color: var(--accent); font-weight: 650; }
 .register-note .actions { margin-top: .5rem; }
 .inspection-checks button { text-align: left; }
+.build-info { margin-left: auto; color: #dae9e7; font-size: .78rem; }
+.recovery { margin: .65rem 0; background: #fff4dc; border: 1px solid #ead4aa; border-radius: 8px; }
+.readiness { margin: 0; border-bottom: 1px solid var(--border); }
+.readiness.ready { background: #e6f4ef; }
+#readiness-list ul { padding-left: 1.2rem; margin: .45rem 0 0; }
+#readiness-list .hint { display: block; margin-top: .35rem; }
+textarea { min-width: 0; padding: .4rem; font: inherit; border: 1px solid var(--border); border-radius: 4px; }
+#bulk-tools select { width: auto; max-width: 14rem; font-size: .8rem; }
+.preview.pannable .regions { cursor: grab; }
+.preview.panning .regions { cursor: grabbing; }
+#pdf-comparison { padding: 0; width: min(1100px, 94vw); max-height: 92vh; border: 1px solid var(--border); border-radius: 9px; }
+#pdf-comparison::backdrop { background: #102a2b9e; }
+.comparison-pair { display: grid; gap: 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 1rem; background: #eef2f2; }
+.comparison-pair section { padding: .65rem; background: white; border: 1px solid var(--border); border-radius: 6px; overflow-wrap: anywhere; }
+.comparison-pair canvas { display: block; height: auto; max-width: 100%; margin-top: .65rem; }
+@media (max-width: 600px) { .comparison-pair { grid-template-columns: 1fr; } }
+.results td.select-cell { min-width: auto; width: 2rem; }

@@ -103,7 +103,7 @@ function filenameIssues(row, rules) {
   return [];
 }
 
-export function checkRegister(rows, rules, baseline) {
+export function checkRegister(rows, rules, baseline, previousPack) {
   const counts = new Map();
   const prior = new Map((baseline ?? []).map(row => [canonical(row.number), row]));
   const seen = new Set();
@@ -113,7 +113,7 @@ export function checkRegister(rows, rules, baseline) {
   }
   for (const row of rows) {
     const issues = [];
-    const flag = (field, text) => issues.push({ field, text });
+    const flag = (field, text, blocking = true) => issues.push(blocking ? { field, text } : { field, text, blocking });
     if (row.error) flag('', row.error);
     if (row.templateWarning) flag('', row.templateWarning);
     for (const { id, label } of fields) {
@@ -121,7 +121,7 @@ export function checkRegister(rows, rules, baseline) {
       const source = row.values[id];
       if (!current.trim() && rules.required.includes(id)) flag(id, `${label} is required.`);
       else if (current.trim() && !validFormat(current, id, rules)) flag(id, `${label} does not match the project rules.`);
-      if (source?.review && source.override === undefined) flag(id, `Check ${label.toLowerCase()} from ${source.source}.`);
+      if (source?.review && source.override === undefined) flag(id, `Check ${label.toLowerCase()} from ${source.source}.`, false);
     }
     const number = canonical(valueOf(row, 'number'));
     if (counts.get(number) > 1) flag('number', `Duplicate drawing number “${valueOf(row, 'number')}”.`);
@@ -131,11 +131,11 @@ export function checkRegister(rows, rules, baseline) {
     if (history?.revision && canonical(history.revision) !== canonical(valueOf(row, 'revision'))) {
       flag('history', `Revision history shows “${history.revision}”; title block shows “${valueOf(row, 'revision') || 'blank'}”.`);
     }
-    if (history?.source?.startsWith('OCR')) flag('history', 'Check the revision history read by OCR.');
+    if (history?.source?.startsWith('OCR')) flag('history', 'Check the revision history read by OCR.', false);
     const previous = prior.get(number);
     const changes = previous ? ['revision', 'title', 'status'].filter(id => previous[id] !== undefined &&
       canonical(previous[id]) !== canonical(valueOf(row, id))) : [];
-    row.comparison = !baseline || !number ? '' : !previous ? 'New' : changes.includes('revision') ? 'Revised'
+    row.comparison = !baseline || !number ? '' : !previous ? (previousPack?.ambiguous.has(number) || previousPack?.unread ? 'Prior match uncertain' : 'New') : changes.includes('revision') ? 'Revised'
       : changes.length ? (previous.revision === undefined ? 'Changed' : 'Changed without revision') : 'Unchanged';
     if (number) seen.add(number);
     if (row.comparison === 'Changed without revision') {
@@ -144,7 +144,7 @@ export function checkRegister(rows, rules, baseline) {
     row.previous = previous;
     row.issues = issues;
     // A confirmation covers the checks visible at the time, including any duplicates or baseline findings.
-    row.issueKey = JSON.stringify(issues);
+    row.issueKey = JSON.stringify(issues.map(({ field, text }) => ({ field, text })));
     if (row.confirmed && row.confirmed.issueKey !== row.issueKey) row.confirmed = null;
   }
   return [...prior].filter(([number]) => !seen.has(number)).map(([, row]) => row);

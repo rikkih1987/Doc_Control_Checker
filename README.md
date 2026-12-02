@@ -58,3 +58,20 @@ Password-protected PDFs require an unlocked copy. Scans and layouts with ambiguo
 The drawing register and template workflow were implemented for this project. [Solvey Image to Text](https://github.com/SolveyOfficial/image-to-text) and [pdfextract](https://github.com/tobilg/pdfextract) informed the browser PDF and OCR approach. [PDF Text Extraction Tool](https://github.com/qsmaincontractor-tech/pdf-indetification) was a reference for capture boxes and batch review.
 
 The app uses [PDF.js](https://github.com/mozilla/pdf.js), [Tesseract.js](https://github.com/naptha/tesseract.js) [ExcelJS](https://github.com/exceljs/exceljs) and the [English OCR model](https://github.com/naptha/tessdata). The build includes third-party notices in `dist/engines/notices/`, plus the notices shipped with PDF.js assets.
+
+## Issue readiness and batch review
+
+- In **Add PDFs**, paste your expected PDF filenames, one per line, and select **Apply expected list**. The register shows missing files, disconnected PDFs, sheets awaiting extraction, unresolved templates, blocking checks and review progress. Without an expected list, the checker can assess the loaded sheets and cannot verify pack completeness.
+- In the register, tick individual sheets or use **Select visible**. Choose a template to assign and re-extract the selection, or select **Confirm clean** to confirm the selected, connected sheets that have no checks. A manual confirmation acknowledges OCR evidence and leaves blocking checks visible until resolved.
+- **Fit sheet** and **Fit title block** set the preview scale. Select a flagged field to zoom to its evidence. Use **Pan** to drag the drawing in the template editor. Dragging also pans the drawing in review.
+- Select **Compare previous PDFs** in the register to extract the earlier pack with your templates. Match by drawing number and select **Compare title blocks** on a matched sheet. Unidentified or duplicate prior drawing numbers may make the comparison incomplete. After restoring a saved session, use **Compare previous PDFs** again to reconnect the original prior pack for the visual comparison.
+
+## Profiles and checkpoints
+
+Name and export a **Project profile** from the template step to share its templates, project rules and Excel headings. Importing a profile applies those settings to the workspace. Profile exports contain no drawing files or review results.
+
+The app saves a local browser checkpoint after changes and periodically during extraction. On reopening the same HTML at the same path in the same browser profile, select **Resume last review** and reconnect the original PDFs. Keep using **Save session** if you need to move the review to another PC or browser. Checkpoints and session files contain drawing references and extracted values. PDFs remain in their original files.
+
+## Download a GitHub Actions build
+
+Open [Actions → Build standalone HTML](https://github.com/rikkih1987/Doc_Control_Checker/actions/workflows/standalone-html.yml) and choose the latest successful run on `main`. Download the **HDR_Doc_Control_Checker** artifact, unzip it and open `HDR_Doc_Control_Checker.html` in Edge. Select **Run workflow** to queue a fresh build. The app header shows the build date and commit.

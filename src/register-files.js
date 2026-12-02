@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { canonical, fields, parseRules, valueOf } from './checks.js';
 import { download, parseTemplate, toCsv } from './templates.js';
+import { expectedPdfNames } from './issue-pack.js';
 
 const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const metadata = ['Source PDF', 'Page', 'Template', 'Review outcome', 'Confirmed at', 'Issue comparison',
@@ -75,7 +76,8 @@ export async function importBaseline(file, rules) {
 }
 
 function reviewOutcome(row) {
-  return row.confirmed ? 'Reviewed' : row.issues.length ? 'Needs review' : 'No flags';
+  return row.confirmed && row.issues.some(issue => issue.blocking !== false) ? 'Reviewed · blocking checks'
+    : row.confirmed ? 'Reviewed' : row.issues.length ? 'Needs review' : 'No flags';
 }
 
 function registerRows(rows, rules) {
@@ -118,9 +120,9 @@ export async function exportRegister(format, rows, rules, missing) {
   download('drawing-register.xlsx', await workbook.xlsx.writeBuffer(), xlsxType);
 }
 
-export function saveSession({ inputs, rows, rules, templates, baseline }) {
+export function saveSession({ inputs, rows, rules, templates, baseline, expected = [] }) {
   return {
-    version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline,
+    version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected,
     rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning }) => ({
       inputKey: input.key, number, template, values, history, confirmed, error, templateWarning,
     })),
@@ -168,5 +170,6 @@ export function parseSession(data) {
     };
   });
   const baseline = Array.isArray(data.baseline) ? data.baseline.map(rowFields).filter(row => row.number) : null;
-  return { inputs: [...inputs.values()], rows, rules: parseRules(data.rules), templates: data.templates.map(parseTemplate), baseline };
+  return { inputs: [...inputs.values()], rows, rules: parseRules(data.rules), templates: data.templates.map(parseTemplate), baseline,
+    expected: expectedPdfNames(Array.isArray(data.expected) ? data.expected.join('\n') : '') };
 }

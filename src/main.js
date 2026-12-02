@@ -1,7 +1,10 @@
-import { createOcr, extractPage, openPdf, readPageEvidence, renderPreview } from './extraction.js';
-import { captureFields, checkRegister, defaultRules, fields, ocrSuggestion, parseRules, valueOf } from './checks.js';
+import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, renderPreview, renderRegionPreview } from './extraction.js';
+import { canonical, captureFields, checkRegister, defaultRules, fields, ocrSuggestion, parseRules, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, storageKey, workspaceKey } from './templates.js';
 import { exportRegister, importBaseline, parseSession, saveSession } from './register-files.js';
+
+import { expectedPdfNames, indexPreviousPack, issueReadiness, titleBlockBounds } from './issue-pack.js';
+import { clearCheckpoint, readCheckpoint, writeCheckpoint } from './checkpoint.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
 const resultsPanel = document.querySelector('.results');
@@ -23,12 +26,40 @@ let selectedResult;
 let drawing;
 let previewRevision = 0;
 let previewTask;
+let previewPage;
+let previewTimer;
 let results = [];
 let busy = false;
 let step = 'files';
 let filter = 'all';
 let selectedRow;
 let columnDraft = [];
+let expected = [];
+let profileName = '';
+let panMode = false;
+let dragPan;
+let checkpoint;
+let checkpointTimer;
+let checkpointAvailable = false;
+let checkpointWarning = false;
+let lastCheckpointAt = 0;
+let checkpointVersion = 0;
+const bulkSelection = new Set();
+const previousDocuments = new Map();
+let previousInputs = [];
+let previousRows = [];
+let previousPack;
+let previousReadFailures = 0;
+let comparisonRevision = 0;
+const minZoom = .15;
+const maxZoom = 8;
+
+const { date: buildDate, commit: buildCommit } = __BUILD_INFO__;
+if (buildDate) {
+  ui['build-info'].hidden = false;
+  ui['build-info'].textContent = `Build ${buildDate} · ${buildCommit.slice(0, 8) || 'local'}`;
+  ui['build-info'].title = buildCommit;
+}
 
 function message(text) {
   ui.status.textContent = text;
@@ -58,8 +89,8 @@ function updateControls() {
   const adjacent = offset => results.some(row => row.input === selectedRow?.input && row.number === pageNumber + offset);
   ui.prev.disabled = busy || (reviewing ? !adjacent(-1) : pageNumber <= 1 || !activeDocument);
   ui.next.disabled = busy || (reviewing ? !adjacent(1) : !activeDocument || pageNumber >= activeDocument.pdf.numPages);
-  ui['zoom-out'].disabled = busy || !activeDocument || zoom <= 1;
-  ui['zoom-in'].disabled = busy || !activeDocument || zoom >= 3;
+  ui['zoom-out'].disabled = busy || !activeDocument || zoom <= minZoom;
+  ui['zoom-in'].disabled = busy || !activeDocument || zoom >= maxZoom;
   ui['save-session'].disabled = busy || (!inputs.length && !templates.length);
   ui['export-csv'].disabled = ui['export-excel'].disabled = busy || !results.length;
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = busy;
@@ -69,7 +100,16 @@ function updateControls() {
     up.disabled = busy || index === 0;
     down.disabled = busy || index === columns.length - 1;
   });
-  ui.regions.classList.toggle('editing', Boolean(step === 'template' && activeField && !busy));
+  const hasPage = !!previewPage && !ui.sheet.hidden;
+  const canPan = panMode || step !== 'template';
+  ui['fit-sheet'].disabled = busy || !hasPage;
+  ui['fit-title-block'].disabled = busy || !hasPage || !titleBlockBounds(currentBoxes());
+  ui['pan-mode'].disabled = busy || !hasPage;
+  ui['pan-mode'].setAttribute('aria-pressed', String(panMode));
+  ui.preview.classList.toggle('pannable', hasPage && canPan);
+  ui.regions.classList.toggle('editing', Boolean(step === 'template' && activeField && !busy && !panMode));
+  ui['previous-pdfs'].disabled = busy || (!previousInputs.length && !templates.length && !Object.keys(template.boxes).length);
+  ui['restore-checkpoint'].disabled = ui['clear-checkpoint'].disabled = busy;
 }
 
 function drawSetup() {
@@ -123,9 +163,34 @@ function focusRegion() {
   }
 }
 
+function currentBoxes() {
+  return selectedResult ? selectedResult.row.template?.boxes : template.boxes;
+}
+
+function previewSpace() {
+  const style = getComputedStyle(ui.preview);
+  return {
+    width: ui.preview.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+    height: ui.preview.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
+  };
+}
+
+function fitPreview(box = { x: 0, y: 0, width: 1, height: 1 }) {
+  if (!previewPage || ui.sheet.hidden || !box) return;
+  const { width, height } = previewPage.getViewport({ scale: 1 });
+  const frame = previewSpace();
+  zoom = Math.max(minZoom, Math.min(maxZoom, .97 / box.width,
+    .97 * frame.height * width / (box.height * frame.width * height)));
+  resizeSheet();
+  const view = ui.preview.getBoundingClientRect();
+  const sheet = ui.sheet.getBoundingClientRect();
+  ui.preview.scrollLeft += sheet.left - view.left + (box.x + box.width / 2) * sheet.width - view.width / 2;
+  ui.preview.scrollTop += sheet.top - view.top + (box.y + box.height / 2) * sheet.height - view.height / 2;
+}
+
 function drawRegions() {
   ui.regions.replaceChildren();
-  const boxes = selectedResult ? selectedResult.row.template?.boxes ?? {} : template.boxes;
+  const boxes = currentBoxes() ?? {};
   for (const { id, label } of captureFields) {
     const box = drawing?.id === id ? drawing.box : boxes[id];
     if (!box) continue;
@@ -142,43 +207,91 @@ function drawRegions() {
 function resizeSheet() {
   ui.sheet.style.setProperty('--sheet-width', `${zoom * 100}%`);
   updateControls();
+  schedulePreview();
+}
+
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  if (previewPage) previewTimer = setTimeout(() => void refreshPreview(), 90);
+}
+
+new ResizeObserver(schedulePreview).observe(ui.preview);
+window.addEventListener('resize', schedulePreview);
+
+async function refreshPreview() {
+  const page = previewPage;
+  if (!page) return;
+
+  const contentWidth = previewSpace().width;
+  const displayWidth = ui.sheet.hidden ? contentWidth * zoom : ui.sheet.getBoundingClientRect().width;
+  const viewport = previewViewport(page, Math.max(1, displayWidth), window.devicePixelRatio);
+  const width = Math.max(1, Math.floor(viewport.width));
+  const height = Math.max(1, Math.floor(viewport.height));
+  const currentCanvas = ui['page-canvas'];
+
+  if (previewTask?.width === width && previewTask.height === height) return;
+  previewTask?.render.cancel();
+  previewTask = undefined;
+  if (!ui.sheet.hidden && currentCanvas.width === width && currentCanvas.height === height) return;
+
+  const canvas = document.createElement('canvas');
+  canvas.id = currentCanvas.id;
+  const request = { width, height };
+  try {
+    request.render = renderPreview(page, canvas, viewport);
+    previewTask = request;
+    await request.render.promise;
+    if (previewTask !== request) return;
+
+    const firstPaint = ui.sheet.hidden;
+    currentCanvas.replaceWith(canvas);
+    currentCanvas.width = currentCanvas.height = 0;
+    ui['page-canvas'] = canvas;
+    ui.sheet.hidden = false;
+    ui['preview-empty'].hidden = true;
+    if (firstPaint) {
+      drawRegions();
+      if (selectedResult?.field) fitPreview(currentBoxes()?.[selectedResult.field]);
+      updateControls();
+    }
+  } catch {
+    if (previewPage === page && ui.sheet.hidden && (!previewTask || previewTask === request)) {
+      ui['preview-empty'].textContent = 'This sheet could not be rendered.';
+    }
+  } finally {
+    if (previewTask === request) previewTask = undefined;
+    if (ui['page-canvas'] !== canvas) canvas.width = canvas.height = 0;
+  }
 }
 
 async function showPage(entry, number, result) {
   const revision = ++previewRevision;
-  previewTask?.cancel();
+  clearTimeout(previewTimer);
+  previewTask?.render.cancel();
+  previewTask = undefined;
+  previewPage = undefined;
   drawing = undefined;
+  dragPan = undefined;
+  ui.preview.classList.remove('panning');
   activeDocument = entry;
   pageNumber = number;
   selectedResult = result;
   ui.sheet.hidden = true;
+  ui['page-canvas'].width = ui['page-canvas'].height = 0;
   ui['preview-empty'].hidden = false;
   ui['preview-empty'].textContent = entry ? 'Rendering sheet…' : result ? 'Reconnect this PDF from Add PDFs to preview it.' : 'Open a PDF to preview its sheets.';
   ui['preview-name'].textContent = entry?.file.name ?? result?.row.input.name ?? '';
   ui['page-number'].textContent = entry ? `${number} / ${entry.pdf.numPages}` : '';
   drawSetup();
+  resizeSheet();
   if (!entry) return;
   try {
     const page = await entry.pdf.getPage(number);
     if (revision !== previewRevision) return;
-    const canvas = document.createElement('canvas');
-    previewTask = renderPreview(page, canvas, 2400);
-    await previewTask.promise;
-    if (revision !== previewRevision) return;
-    const target = ui['page-canvas'];
-    target.width = canvas.width;
-    target.height = canvas.height;
-    target.getContext('2d').drawImage(canvas, 0, 0);
-    canvas.width = canvas.height = 0;
-    ui.sheet.hidden = false;
-    ui['preview-empty'].hidden = true;
-    resizeSheet();
-    drawRegions();
-    if (result?.field) focusRegion();
+    previewPage = page;
+    await refreshPreview();
   } catch {
     if (revision === previewRevision) ui['preview-empty'].textContent = 'This sheet could not be rendered.';
-  } finally {
-    if (revision === previewRevision) previewTask = undefined;
   }
 }
 
@@ -228,6 +341,7 @@ async function removeDocument(input) {
   documents.delete(input.key);
   results = results.filter(row => row.input !== input);
   if (selectedRow?.input === input) selectedRow = undefined;
+  for (const row of bulkSelection) if (row.input === input) bulkSelection.delete(row);
   if (activeDocument === entry) void showPage(documents.values().next().value, 1);
   refresh();
   if (entry) await entry.pdf.destroy().catch(() => {});
@@ -241,7 +355,7 @@ function position(event) {
 }
 
 ui.regions.addEventListener('pointerdown', event => {
-  if (event.button !== 0 || !event.isPrimary || !activeField || busy || step !== 'template') return;
+  if (event.button !== 0 || !event.isPrimary || !activeField || busy || step !== 'template' || panMode) return;
   ui.regions.setPointerCapture(event.pointerId);
   const start = position(event);
   drawing = { id: activeField, pointerId: event.pointerId, start, box: { ...start, width: 0, height: 0 } };
@@ -271,6 +385,7 @@ ui.regions.addEventListener('pointerup', event => {
   drawing = undefined;
   drawSetup();
   drawRegions();
+  scheduleCheckpoint();
 });
 ui.regions.addEventListener('pointercancel', () => {
   drawing = undefined;
@@ -305,7 +420,7 @@ function loadTemplate(loaded) {
 
 function storeSettings() {
   try {
-    localStorage.setItem(workspaceKey, JSON.stringify({ templates, rules }));
+    localStorage.setItem(workspaceKey, JSON.stringify({ templates, rules, profileName }));
     return true;
   } catch {
     return false;
@@ -401,8 +516,34 @@ function navigatePage(offset) {
 
 ui.prev.addEventListener('click', () => navigatePage(-1));
 ui.next.addEventListener('click', () => navigatePage(1));
-ui['zoom-out'].addEventListener('click', () => { zoom = Math.max(1, zoom - .5); resizeSheet(); focusRegion(); });
-ui['zoom-in'].addEventListener('click', () => { zoom = Math.min(3, zoom + .5); resizeSheet(); focusRegion(); });
+ui['zoom-out'].addEventListener('click', () => { zoom = Math.max(minZoom, zoom / 1.35); resizeSheet(); focusRegion(); });
+ui['zoom-in'].addEventListener('click', () => { zoom = Math.min(maxZoom, zoom * 1.35); resizeSheet(); focusRegion(); });
+ui['fit-sheet'].addEventListener('click', () => fitPreview());
+ui['fit-title-block'].addEventListener('click', () => fitPreview(titleBlockBounds(currentBoxes())));
+ui['pan-mode'].addEventListener('click', () => {
+  panMode = !panMode;
+  updateControls();
+});
+
+ui.preview.addEventListener('pointerdown', event => {
+  if (busy || !event.isPrimary || event.button !== 0 || !event.target.closest('#sheet') ||
+      (step === 'template' && !panMode)) return;
+  event.preventDefault();
+  ui.preview.setPointerCapture(event.pointerId);
+  dragPan = { id: event.pointerId, x: event.clientX + ui.preview.scrollLeft,
+    y: event.clientY + ui.preview.scrollTop };
+  ui.preview.classList.add('panning');
+});
+ui.preview.addEventListener('pointermove', event => {
+  if (dragPan?.id !== event.pointerId) return;
+  ui.preview.scrollLeft = dragPan.x - event.clientX;
+  ui.preview.scrollTop = dragPan.y - event.clientY;
+});
+ui.preview.addEventListener('lostpointercapture', event => {
+  if (dragPan?.id !== event.pointerId) return;
+  dragPan = undefined;
+  ui.preview.classList.remove('panning');
+});
 
 function drawRuleColumns() {
   ui['column-settings'].replaceChildren(...columnDraft.map(({ id, label }, index) => {
@@ -479,6 +620,39 @@ function pendingSheets() {
     results.filter(row => documents.has(row.input.key)).length;
 }
 
+async function readSheet(entry, target, candidates, chosen, getOcr) {
+  const { input, number } = target;
+  const row = { input, number, template: null, values: {}, history: null, confirmed: null };
+  let page;
+  try {
+    page = await entry.pdf.getPage(number);
+    const evidence = await readPageEvidence(page);
+    const matched = chosen ? { template: chosen } : matchTemplate(candidates, evidence);
+    row.template = matched.template ?? null;
+    row.templateWarning = matched.warning ?? '';
+    if (row.template) {
+      Object.assign(row, await extractPage(page, evidence, row.template, rules, getOcr));
+      for (const { id } of fields) {
+        const override = target.values?.[id]?.override;
+        if (override === undefined) continue;
+        row.values[id] ??= { value: '', source: 'Not mapped' };
+        if (override !== row.values[id].value) row.values[id].override = override;
+      }
+    }
+  } catch {
+    row.error = 'Could not read this sheet.';
+  } finally {
+    page?.cleanup();
+  }
+  return row;
+}
+
+function availableTemplates() {
+  if (!Object.keys(template.boxes).length) return templates;
+  const draft = currentTemplate();
+  return [...templates.filter(item => item.name !== draft.name), draft];
+}
+
 async function runExtraction(queue, candidates, chosen) {
   if (busy || !queue.length) return;
   busy = true;
@@ -493,36 +667,16 @@ async function runExtraction(queue, candidates, chosen) {
       const entry = documents.get(input.key);
       if (!entry) continue;
       message(`Extracting sheet ${index + 1} of ${queue.length} · ${input.name}`);
-      const row = { input, number, template: null, values: {}, history: null, confirmed: null };
-      let page;
-      try {
-        page = await entry.pdf.getPage(number);
-        const evidence = await readPageEvidence(page);
-        const matched = chosen ? { template: chosen } : matchTemplate(candidates, evidence);
-        row.template = matched.template ?? null;
-        row.templateWarning = matched.warning ?? '';
-        if (row.template) {
-          Object.assign(row, await extractPage(page, evidence, row.template, rules, () => worker ??= createOcr()));
-          for (const { id } of fields) {
-            const override = target.values?.[id]?.override;
-            if (override !== undefined) {
-              row.values[id] ??= { value: '', source: 'Not mapped' };
-              if (override !== row.values[id].value) row.values[id].override = override;
-            }
-          }
-        }
-      } catch {
-        row.error = 'Could not read this sheet.';
-      } finally {
-        page?.cleanup();
-      }
+      const row = await readSheet(entry, target, candidates, chosen, () => worker ??= createOcr());
       if (results.includes(target)) {
         results[results.indexOf(target)] = row;
+        if (bulkSelection.delete(target)) bulkSelection.add(row);
         if (selectedRow === target) selectedRow = row;
       } else {
         results.push(row);
       }
       ui.progress.value = index + 1;
+      if (Date.now() - lastCheckpointAt > 1800) await persistCheckpoint();
     }
   } finally {
     if (worker) await worker.then(instance => instance.terminate()).catch(() => {});
@@ -537,17 +691,11 @@ async function runExtraction(queue, candidates, chosen) {
 }
 
 ui.scan.addEventListener('click', () => {
-  let candidates = templates;
-  try {
-    if (Object.keys(template.boxes).length) {
-      const draft = currentTemplate();
-      candidates = [...templates.filter(item => item.name !== draft.name), draft];
-    }
-    void runExtraction(rowsPending(), candidates);
-  } catch (error) { message(error.message); }
+  try { void runExtraction(rowsPending(), availableTemplates()); }
+  catch (error) { message(error.message); }
 });
 
-const isFlagged = row => row.issues?.length > 0 && !row.confirmed;
+const isFlagged = row => row.issues?.some(issue => issue.blocking !== false || !row.confirmed) ?? false;
 const cell = (tag, label, className) => {
   const item = document.createElement(tag);
   item.textContent = label ?? '';
@@ -582,7 +730,7 @@ function pickRow(row, field) {
   if (selectedResult?.row === row && entry === activeDocument && !ui.sheet.hidden) {
     selectedResult = { row, field };
     drawRegions();
-    if (field) focusRegion();
+    if (field) fitPreview(currentBoxes()?.[field]);
   } else {
     zoom = 1;
     void showPage(entry, row.number, { row, field });
@@ -608,11 +756,11 @@ function drawRegister() {
     control.disabled = busy;
   }
   const disconnected = inputs.filter(input => !documents.has(input.key)).length;
-  ui['results-summary'].textContent = `${results.length} sheets` + (disconnected ? ` · ${disconnected} PDFs to reconnect` : '');
+  ui['results-summary'].textContent = `${results.length} sheet${results.length === 1 ? '' : 's'}` + (disconnected ? ` · ${disconnected} PDFs to reconnect` : '');
   ui['results-table'].hidden = !activeRows.length;
   ui['register-empty'].hidden = !!activeRows.length;
   ui['register-empty'].textContent = results.length ? 'No sheets match this filter.' : 'Add PDFs and extract drawing data to start the register.';
-  ui['result-headers'].replaceChildren(...['Drawing number', 'Title', 'Rev.', 'Status', 'Review', ...(baseline ? ['Change'] : [])].map(label => cell('th', label)));
+  ui['result-headers'].replaceChildren(...['Select', 'Drawing number', 'Title', 'Rev.', 'Status', 'Review', ...(baseline ? ['Change'] : [])].map(label => cell('th', label)));
   ui['result-rows'].replaceChildren(...activeRows.map(row => {
     const tr = document.createElement('tr');
     if (row === selectedRow) tr.className = 'result-selected';
@@ -621,13 +769,36 @@ function drawRegister() {
     link.disabled = busy;
     const reference = cell('td');
     reference.append(link, cell('p', `Page ${row.number} · ${row.input.name}`, 'hint'));
-    tr.append(reference, cell('td', valueOf(row, 'title'), 'title-cell'),
+    const selection = document.createElement('input');
+    selection.type = 'checkbox';
+    selection.setAttribute('aria-label', `Select ${valueOf(row, 'number') || row.input.name} page ${row.number}`);
+    selection.disabled = busy;
+    selection.checked = bulkSelection.has(row);
+    selection.addEventListener('change', () => {
+      if (selection.checked) bulkSelection.add(row);
+      else bulkSelection.delete(row);
+      drawBulkControls(activeRows);
+    });
+    const selectCell = cell('td', '', 'select-cell');
+    selectCell.append(selection);
+    tr.append(selectCell, reference, cell('td', valueOf(row, 'title'), 'title-cell'),
       cell('td', valueOf(row, 'revision')), cell('td', valueOf(row, 'status')),
-      cell('td', row.confirmed ? 'Reviewed' : isFlagged(row) ? 'Needs review' : 'No flags', isFlagged(row) ? 'review' : ''));
+      cell('td', row.confirmed ? isFlagged(row) ? 'Blocking checks' : 'Reviewed' : isFlagged(row) ? 'Needs review' : 'No flags', isFlagged(row) ? 'review' : ''));
     if (baseline) tr.append(cell('td', row.comparison));
     return tr;
   }));
-  ui['clear-baseline'].hidden = !baseline;
+  drawBulkControls(activeRows);
+  drawReadiness();
+  ui['clear-baseline'].hidden = !baseline && !previousInputs.length;
+  const priorStatus = ui['prior-pack-status'];
+  priorStatus.hidden = !previousPack;
+  if (previousPack) {
+    const disconnected = previousInputs.filter(input => !previousDocuments.has(input.key)).length;
+    priorStatus.textContent = `Previous PDFs · ${previousPack.matches.size} identified sheets` +
+      (previousPack.unread ? ` · ${previousPack.unread} could not be identified` : '') +
+      (previousPack.ambiguous.size ? ` · ${previousPack.ambiguous.size} ambiguous drawing numbers` : '') +
+      (disconnected ? ` · ${disconnected} PDFs to reconnect for the visual comparison` : '');
+  }
   const previous = ui['missing-previous'];
   previous.hidden = !missing.length;
   if (missing.length) {
@@ -647,6 +818,8 @@ function drawRegister() {
     open.disabled = busy;
     const actions = cell('div', '', 'actions');
     actions.append(open);
+    const compare = comparisonButton(row);
+    if (compare) actions.append(compare);
     for (const { id, label } of captureFields) {
       if (!row.template?.boxes[id]) continue;
       const source = button(label, () => pickRow(row, id));
@@ -682,11 +855,10 @@ function fillInspectionChecks(container, row) {
 
 function showEvidence(row, id) {
   if (!documents.has(row.input.key)) return;
-  if (step === 'sheet' && zoom < 1.5) { zoom = 1.5; resizeSheet(); }
   if (selectedResult?.row === row && !ui.sheet.hidden) {
     selectedResult = { row, field: id };
     drawRegions();
-    focusRegion();
+    fitPreview(currentBoxes()?.[id]);
   } else {
     void showPage(documents.get(row.input.key), row.number, { row, field: id });
   }
@@ -732,6 +904,8 @@ function drawInspector() {
   updateExtract();
   selectorLabel.append(selector);
   const elements = [cell('p', row.input.name, 'hint'), checks, selectorLabel, extract];
+  const comparison = comparisonButton(row);
+  if (comparison) elements.push(comparison);
   if (row.comparison) {
     const previous = row.previous && fields.filter(({ id }) => id !== 'number' && row.previous[id] !== undefined)
       .map(({ label, id }) => `${label}: ${row.previous[id] || 'blank'}`).join(' · ');
@@ -794,24 +968,32 @@ function drawInspector() {
 }
 
 function refresh(inspect = true) {
-  missing = checkRegister(results, rules, baseline);
+  missing = checkRegister(results, rules, baseline, previousPack);
   drawSetup();
   drawRegister();
   if (inspect && step === 'sheet') drawInspector();
+  scheduleCheckpoint();
 }
 
 onFile('previous-register', async file => {
   busy = true;
   refresh();
   try {
-    baseline = await importBaseline(file, rules);
+    const imported = await importBaseline(file, rules);
+    clearPreviousPack();
+    baseline = imported;
     message(`Comparing with ${baseline.length} drawings from the previous issue.`);
   } finally {
     busy = false;
     refresh();
   }
 });
-ui['clear-baseline'].addEventListener('click', () => { baseline = null; refresh(); message('Previous issue comparison cleared.'); });
+ui['clear-baseline'].addEventListener('click', () => {
+  clearPreviousPack();
+  baseline = null;
+  refresh();
+  message('Previous issue comparison cleared.');
+});
 
 for (const [id, format] of [['export-csv', 'csv'], ['export-excel', 'xlsx']]) ui[id].addEventListener('click', async () => {
   busy = true;
@@ -821,45 +1003,356 @@ for (const [id, format] of [['export-csv', 'csv'], ['export-excel', 'xlsx']]) ui
   finally { busy = false; refresh(); }
 });
 
-ui['save-session'].addEventListener('click', () => {
+function snapshot() {
   let layouts = templates;
-  try {
-    if (Object.keys(template.boxes).length) {
-      const draft = currentTemplate();
-      layouts = [...templates.filter(item => item.name !== draft.name), draft];
-    }
-    const data = saveSession({ inputs, rows: results, rules, templates: layouts, baseline });
-    download('drawing-review-session.json', JSON.stringify(data, null, 2), 'application/json');
-    message('Session saved. Keep the original PDFs to reconnect them later.');
-  } catch (error) { message(error.message); }
+  try { layouts = availableTemplates(); } catch { /* Saved layouts remain usable while the draft is being edited. */ }
+  const session = saveSession({ inputs, rows: results, rules, templates: layouts, baseline, expected });
+  session.profileName = profileName;
+  if (previousPack) {
+    session.previousPdfPack = {
+      ...saveSession({ inputs: previousInputs, rows: previousRows, rules, templates: layouts, baseline: null }),
+      failures: previousReadFailures,
+    };
+  }
+  return session;
+}
+
+ui['save-session'].addEventListener('click', () => {
+  download('drawing-review-session.json', JSON.stringify(snapshot(), null, 2), 'application/json');
+  message('Session saved. Keep the original PDFs to reconnect them later.');
 });
 
-onFile('open-session', async file => {
-  const saved = parseSession(JSON.parse(await file.text()));
-  if (busy || ((inputs.length || results.length) && !window.confirm('Replace the open workspace with this saved session?'))) return;
+async function restoreWorkspace(data) {
+  const saved = parseSession(data);
+  const previous = data.previousPdfPack ? parseSession(data.previousPdfPack) : null;
   const loaded = [...documents.values()];
+  closeComparison();
+  clearPreviousPack();
   documents.clear();
+  bulkSelection.clear();
   inputs = saved.inputs;
   results = saved.rows;
   templates = saved.templates;
   rules = saved.rules;
+  expected = saved.expected;
+  ui['expected-pdfs'].value = expected.join('\n');
+  setProfileName(data.profileName);
   baseline = saved.baseline;
+  if (previous) {
+    previousRows = previous.rows;
+    previousInputs = previous.inputs;
+    previousReadFailures = Number.isSafeInteger(data.previousPdfPack.failures)
+      ? Math.max(0, data.previousPdfPack.failures) : 0;
+    previousPack = indexPreviousPack(previousRows, previousReadFailures);
+  }
   selectedRow = undefined;
   activeDocument = undefined;
   pageNumber = 1;
   filter = 'all';
   loadTemplate(templates[0] ?? newTemplate());
   drawRuleForm();
+  missing = checkRegister(results, rules, baseline, previousPack);
   setStep(results.length ? 'review' : 'files');
-  message('Session restored. Reconnect its PDFs from Add PDFs to preview or extract sheets.');
+  message('Review restored. Reconnect the original PDFs to see the drawing evidence.');
   await Promise.allSettled(loaded.map(entry => entry.pdf.destroy()));
+}
+
+onFile('open-session', async file => {
+  const data = JSON.parse(await file.text());
+  if (busy || ((inputs.length || results.length) && !window.confirm('Replace the open workspace with this saved session?'))) return;
+  await restoreWorkspace(data);
+  checkpoint = undefined;
+  ui.recovery.hidden = true;
+  scheduleCheckpoint();
 });
 
+function drawReadiness() {
+  const status = issueReadiness(inputs, results, documents, expected);
+  const title = !inputs.length ? 'Issue readiness · add PDFs' : status.ready
+    ? expected.length ? 'Issue readiness · ready' : 'Issue readiness · checks complete, no expected list'
+    : 'Issue readiness · outstanding';
+  ui['readiness-title'].textContent = title;
+  ui['issue-readiness'].classList.toggle('ready', status.ready);
+  const checks = [];
+  if (status.missingPdfs.length) checks.push(`Missing expected PDFs · ${status.missingPdfs.join(', ')}`);
+  if (status.disconnected) checks.push(`PDFs to reconnect · ${status.disconnected}`);
+  if (status.pending) checks.push(`Sheets awaiting extraction · ${status.pending}`);
+  if (status.unassigned) checks.push(`Sheets with no confirmed layout match · ${status.unassigned}`);
+  if (status.blocked) checks.push(`Sheets with blocking checks · ${status.blocked}`);
+  if (status.unreviewed) checks.push(`Sheets awaiting review · ${status.unreviewed}`);
+  const list = cell('ul');
+  list.append(...checks.map(check => cell('li', check)));
+  list.hidden = !checks.length;
+  const checklist = button(expected.length ? 'Edit expected PDFs' : 'Set expected PDFs', () => {
+    setStep('files');
+    ui['expected-pdfs'].closest('details').open = true;
+    ui['expected-pdfs'].focus();
+  });
+  checklist.disabled = busy;
+  const note = !expected.length ? 'Add an expected list to check pack completeness.' :
+    `Expected PDFs matched · ${expected.length - status.missingPdfs.length} / ${expected.length}`;
+  ui['readiness-list'].replaceChildren(cell('p', note, 'hint'), list, checklist);
+}
+
+ui['save-expected'].addEventListener('click', () => {
+  try {
+    expected = expectedPdfNames(ui['expected-pdfs'].value);
+    ui['expected-pdfs'].value = expected.join('\n');
+    refresh();
+    message(expected.length ? `${expected.length} expected PDFs saved.` : 'Expected PDF list cleared.');
+  } catch (error) { message(error.message); }
+});
+
+function drawBulkControls(activeRows) {
+  const selected = ui['bulk-template'].value;
+  let layouts = templates;
+  try { layouts = availableTemplates(); } catch { /* Use the saved layouts while editing an incomplete draft. */ }
+  ui['bulk-template'].replaceChildren(new Option('Choose template', ''),
+    ...layouts.map(layout => new Option(layout.name, layout.name)));
+  ui['bulk-template'].value = layouts.some(layout => layout.name === selected) ? selected : '';
+  ui['bulk-count'].textContent = `${bulkSelection.size} selected`;
+  ui['select-visible'].disabled = busy || !activeRows.length || activeRows.every(row => bulkSelection.has(row));
+  ui['clear-selection'].disabled = busy || !bulkSelection.size;
+  ui['bulk-template'].disabled = busy || !bulkSelection.size;
+  updateBulkActions();
+}
+
+function updateBulkActions() {
+  ui['bulk-extract'].disabled = busy || !bulkSelection.size || !ui['bulk-template'].value ||
+    [...bulkSelection].some(row => !documents.has(row.input.key));
+  ui['bulk-confirm'].disabled = busy || ![...bulkSelection].some(row => !row.issues.length && !row.confirmed &&
+    row.template && documents.has(row.input.key));
+}
+
+ui['bulk-template'].addEventListener('change', updateBulkActions);
+ui['select-visible'].addEventListener('click', () => {
+  for (const row of results) {
+    if (filter === 'all' || (filter === 'flagged' && isFlagged(row)) || (filter === 'reviewed' && row.confirmed)) {
+      bulkSelection.add(row);
+    }
+  }
+  drawRegister();
+});
+ui['clear-selection'].addEventListener('click', () => { bulkSelection.clear(); drawRegister(); });
+ui['bulk-extract'].addEventListener('click', () => {
+  try {
+    const chosen = availableTemplates().find(item => item.name === ui['bulk-template'].value);
+    if (chosen) void runExtraction(results.filter(row => bulkSelection.has(row)), [], chosen);
+  } catch (error) { message(error.message); }
+});
+ui['bulk-confirm'].addEventListener('click', () => {
+  const clean = [...bulkSelection].filter(row => !row.issues.length && !row.confirmed &&
+    row.template && documents.has(row.input.key));
+  const at = new Date().toISOString();
+  for (const row of clean) row.confirmed = { at, issueKey: row.issueKey };
+  refresh();
+  message(`${clean.length} clean sheets confirmed. ${bulkSelection.size - clean.length} selected sheets left as they were.`);
+});
+
+function setProfileName(value) {
+  profileName = typeof value === 'string' ? value.trim().slice(0, 80) : '';
+  ui['profile-name'].value = profileName;
+}
+
+ui['profile-name'].addEventListener('change', () => {
+  setProfileName(ui['profile-name'].value);
+  storeSettings();
+  scheduleCheckpoint();
+});
+
+ui['export-profile'].addEventListener('click', () => {
+  try {
+    const name = ui['profile-name'].value.trim();
+    const layouts = availableTemplates();
+    if (!name || !layouts.length) throw new Error('Enter a profile name and set up at least one template.');
+    download('drawing-project-profile.json', JSON.stringify({
+      version: 1, type: 'hdr-doc-control-profile', name, rules, templates: layouts,
+    }, null, 2), 'application/json');
+  } catch (error) { message(error.message); }
+});
+
+onFile('import-profile', async file => {
+  const data = JSON.parse(await file.text());
+  if (data?.type !== 'hdr-doc-control-profile' || data.version !== 1 || typeof data.name !== 'string' ||
+      !data.name.trim() || !Array.isArray(data.templates) || !data.templates.length) {
+    throw new Error('Choose an exported Doc Control Checker project profile.');
+  }
+  const layouts = data.templates.map(parseTemplate);
+  if (new Set(layouts.map(layout => layout.name)).size !== layouts.length) {
+    throw new Error('The profile contains templates with duplicate names.');
+  }
+  const importedRules = parseRules(data.rules);
+  if (busy || !window.confirm(`Apply “${data.name}” to this workspace? This replaces its project rules and saved templates.`)) return;
+  templates = layouts;
+  rules = importedRules;
+  setProfileName(data.name);
+  loadTemplate(layouts[0]);
+  drawRuleForm();
+  storeSettings();
+  refresh();
+  message(`Project profile “${profileName}” applied.`);
+});
+
+function scheduleCheckpoint() {
+  clearTimeout(checkpointTimer);
+  if (!checkpointAvailable || checkpoint) return;
+  checkpointTimer = setTimeout(() => void persistCheckpoint(), 400);
+}
+
+async function persistCheckpoint() {
+  if (!checkpointAvailable || checkpoint) return;
+  lastCheckpointAt = Date.now();
+  const version = checkpointVersion;
+  try {
+    if (inputs.length || results.length || expected.length || previousInputs.length) await writeCheckpoint(snapshot());
+    else await clearCheckpoint();
+  } catch {
+    if (!checkpointWarning && version === checkpointVersion) {
+      checkpointWarning = true;
+      message('Automatic checkpoint unavailable. Use Save session to keep this review.');
+    }
+  }
+}
+
+ui['restore-checkpoint'].addEventListener('click', async () => {
+  if (!checkpoint || ((inputs.length || results.length) && !window.confirm('Replace the open workspace with the saved checkpoint?'))) return;
+  try {
+    await restoreWorkspace(checkpoint);
+    checkpoint = undefined;
+    ui.recovery.hidden = true;
+    scheduleCheckpoint();
+  } catch (error) { message(error.message); }
+});
+
+ui['clear-checkpoint'].addEventListener('click', async () => {
+  if (!window.confirm('Discard the saved checkpoint?')) return;
+  try {
+    await clearCheckpoint();
+    checkpointVersion++;
+    checkpoint = undefined;
+    ui.recovery.hidden = true;
+    scheduleCheckpoint();
+  } catch (error) { message(error.message); }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') void persistCheckpoint();
+});
+
+function clearPreviousPack() {
+  closeComparison();
+  for (const entry of previousDocuments.values()) void entry.pdf.destroy().catch(() => {});
+  previousDocuments.clear();
+  previousRows = [];
+  previousInputs = [];
+  previousPack = undefined;
+  previousReadFailures = 0;
+}
+
+ui['previous-pdfs'].addEventListener('change', async event => {
+  const files = [...event.target.files];
+  event.target.value = '';
+  if (busy || !files.length) return;
+  let candidates;
+  const reconnecting = previousInputs.length > 0;
+  try {
+    candidates = reconnecting ? [] : availableTemplates();
+    if (!reconnecting && !candidates.length) throw new Error('Set up a template before comparing previous PDFs.');
+  } catch (error) { message(error.message); return; }
+  busy = true;
+  refresh();
+  let worker;
+  const failures = [];
+  try {
+    for (const file of files) {
+      message(`${reconnecting ? 'Reconnecting' : 'Reading previous PDF'} · ${file.name}`);
+      let entry;
+      try {
+        const { pdf, hash } = await openPdf(file);
+        const matching = previousInputs.filter(input => input.hash === hash && input.pages === pdf.numPages);
+        const saved = matching.find(input => input.name === file.name) ?? (matching.length === 1 ? matching[0] : null);
+        if ((reconnecting && !saved) || (saved && previousDocuments.has(saved.key))) {
+          await pdf.destroy();
+          if (!saved) failures.push(file.name);
+          continue;
+        }
+        const input = saved ?? { key: JSON.stringify([hash, file.name]), name: file.name, hash, pages: pdf.numPages };
+        entry = { input, file, pdf };
+        if (!saved) previousInputs.push(input);
+        previousDocuments.set(input.key, entry);
+      } catch {
+        failures.push(file.name);
+        if (!reconnecting) previousReadFailures++;
+      }
+      if (!entry || reconnecting) continue;
+      for (let number = 1; number <= entry.input.pages; number++) {
+        previousRows.push(await readSheet(entry, { input: entry.input, number }, candidates, null,
+          () => worker ??= createOcr()));
+      }
+    }
+    previousPack = indexPreviousPack(previousRows, previousReadFailures);
+    baseline = previousPack.baseline;
+    message(`${previousPack.matches.size} previous drawing numbers matched to their PDFs.` +
+      (failures.length ? ` Could not use ${failures.join(', ')}.` : ''));
+  } finally {
+    if (worker) await worker.then(instance => instance.terminate()).catch(() => {});
+    busy = false;
+    refresh();
+  }
+});
+
+function comparisonButton(row) {
+  const previous = previousPack?.matches.get(canonical(valueOf(row, 'number')));
+  if (!previous) return null;
+  const connected = previousDocuments.has(previous.input.key) && documents.has(row.input.key);
+  const control = button(connected ? 'Compare title blocks' : 'Reconnect PDFs to compare title blocks',
+    () => void openComparison(previous, row));
+  control.disabled = !connected || busy;
+  return control;
+}
+
+function closeComparison() {
+  comparisonRevision++;
+  if (ui['pdf-comparison'].open) ui['pdf-comparison'].close();
+  ui['comparison-pair'].replaceChildren();
+}
+ui['close-comparison'].addEventListener('click', closeComparison);
+ui['pdf-comparison'].addEventListener('cancel', event => { event.preventDefault(); closeComparison(); });
+
+async function openComparison(previous, row) {
+  closeComparison();
+  const revision = comparisonRevision;
+  ui['comparison-title'].textContent = `Compare title blocks · ${valueOf(row, 'number')}`;
+  ui['pdf-comparison'].showModal();
+  const sides = [
+    { label: 'Previous issue', row: previous, entry: previousDocuments.get(previous.input.key) },
+    { label: 'Current issue', row, entry: documents.get(row.input.key) },
+  ];
+  await Promise.all(sides.map(async side => {
+    const panel = cell('section');
+    const note = cell('p', 'Rendering title block…', 'hint');
+    panel.append(cell('h2', side.label), cell('p', `${side.row.input.name} · Page ${side.row.number}`, 'hint'), note);
+    const box = titleBlockBounds(side.row.template?.boxes);
+    ui['comparison-pair'].append(panel);
+    if (!side.entry || !box) { note.textContent = 'No title-block capture is available for this sheet.'; return; }
+    const canvas = document.createElement('canvas');
+    try {
+      const page = await side.entry.pdf.getPage(side.row.number);
+      await renderRegionPreview(page, canvas, box).promise;
+      if (revision === comparisonRevision) note.replaceWith(canvas);
+    } catch {
+      if (revision === comparisonRevision) note.textContent = 'The title block could not be rendered.';
+    } finally {
+      if (!canvas.isConnected) canvas.width = canvas.height = 0;
+    }
+  }));
+}
 try {
   const saved = localStorage.getItem(workspaceKey);
   if (saved) {
     const settings = JSON.parse(saved);
     rules = parseRules(settings.rules);
+    setProfileName(settings.profileName);
     templates = settings.templates.map(parseTemplate);
   } else {
     const legacy = localStorage.getItem(storageKey);
@@ -871,3 +1364,12 @@ try {
 loadTemplate(templates[0] ?? newTemplate());
 drawRuleForm();
 setStep('files');
+
+readCheckpoint().then(saved => {
+  checkpointAvailable = true;
+  checkpoint = saved;
+  ui.recovery.hidden = !checkpoint;
+  if (!checkpoint) scheduleCheckpoint();
+}).catch(() => {
+  message('Automatic checkpoints are unavailable in this browser. You can save a session manually.');
+});
