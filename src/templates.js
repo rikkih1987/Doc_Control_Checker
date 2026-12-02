@@ -1,6 +1,6 @@
 import { paperSizes, pdfPaperSize, pdfSizeLabel, sheetSizeField } from './sheet-size.js';
 import { canonical, captureFields } from './checks.js';
-import { colours, fieldColour, isCustomField, isKeyPlan, titleBlockField } from './layout-fields.js';
+import { colours, fieldColour, isCustomField, isKeyPlan, normaliseReadMode, titleBlockField } from './layout-fields.js';
 
 export const storageKey = 'hdr.doc-control.template.v1';
 export const workspaceKey = 'hdr.doc-control.settings.v2';
@@ -31,6 +31,7 @@ export function parseTemplate(value) {
     isCustomField(id), 'capture fields').map((field, index) => ({
     ...field,
     required: isCustomField(field.id) && configured[index].required === true,
+    readMode: normaliseReadMode(configured[index].readMode),
     format: isCustomField(field.id) && configured[index].format === 'line' ? 'line' : 'text',
   }));
   const plans = value.version >= 3 ? value.keyPlans ?? [] : [];
@@ -78,6 +79,7 @@ export function parseTemplate(value) {
     version: 4, name: value.name.trim(), boxes, fields, keyPlans, keyOutline, criteria,
     size: size && Number.isFinite(size.width) && Number.isFinite(size.height) &&
       size.width > 0 && size.height > 0 ? { width: size.width, height: size.height } : null,
+    sheetSizeReadMode: normaliseReadMode(value.sheetSizeReadMode),
     sheetFormat: Object.hasOwn(paperSizes, value.sheetFormat) ? value.sheetFormat : '',
     historyOrder: value.historyOrder === 'bottom' ? 'bottom' : 'top',
   };
@@ -92,12 +94,20 @@ export function download(name, content, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function saveJson(value, kind) {
+export async function saveJson(value, kind, target) {
   const stem = value.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/[. ]+$/g, '') || 'DumbleDoc';
   const filename = `${stem}.${kind}.json`;
   const content = JSON.stringify(value, null, 2);
   let handle;
-  if (typeof window.showSaveFilePicker === 'function') {
+  if (target?.kind === 'file') {
+    const permission = { mode: 'readwrite' };
+    try {
+      if (await target.queryPermission(permission) === 'granted' || await target.requestPermission(permission) === 'granted') {
+        handle = target;
+      }
+    } catch { /* A browser can require a new save location after access is revoked. */ }
+  }
+  if (!handle && typeof window.showSaveFilePicker === 'function') {
     try {
       handle = await window.showSaveFilePicker({
         id: `dumbledoc-${kind}`,
@@ -121,7 +131,7 @@ export async function saveJson(value, kind) {
     await file.abort().catch(() => {});
     throw error;
   }
-  return { message: `Saved “${handle.name}”.` };
+  return { handle, message: `Saved “${handle.name}”.` };
 }
 
 export function toCsv(rows) {

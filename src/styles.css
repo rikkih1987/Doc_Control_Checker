@@ -222,3 +222,22 @@ button.save-action:enabled:hover { background: #004f44; }
 @media (min-width: 961px) {
   .workspace[data-step=template][data-profile-tab=verification] { grid-template-columns: minmax(345px, .7fr) minmax(0, 1fr); }
 }
+
+.workflow-steps { gap: .45rem; }
+.workflow-steps button { border-radius: 6px; }
+.workflow button[aria-current="step"] { background: #00584c; border-color: #00584c; color: #fff; }
+.screen-heading { background: #123b3b; color: #fff; border-radius: 6px; padding: .65rem .75rem; font-size: 1.15rem; margin: 0 0 .7rem; }
+.section-heading { padding: .5rem .6rem; margin: .8rem 0 .45rem; color: #16433e; background: #e2f0eb; border-left: 3px solid #4b8b7f; border-radius: 4px; font-size: .95rem; font-weight: 700; }
+.section-card { border: 1px solid var(--border); padding: 0 .65rem .65rem; border-radius: 8px; margin: .65rem 0; }
+details.section-card:not([open]) { padding-bottom: 0; }
+.section-card > .section-heading { margin: 0 -.65rem .55rem; }
+.reference-rows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; }
+.reference-preview { overflow: auto; font-size: .8rem; margin: .55rem 0; }
+.reference-preview table { width: 100%; }
+.reference-preview th, .reference-preview td { min-width: auto; padding: .3rem; }
+#new-profile-dialog { border: 1px solid var(--border); border-radius: 10px; width: min(390px, calc(100vw - 2rem)); padding: 1rem; }
+#new-profile-dialog::backdrop { background: #142b2b8c; }
+#profile-file { margin-bottom: .4rem; overflow-wrap: anywhere; }
+
+.capture-mode { margin-left: auto; color: var(--muted); font-size: .68rem; flex: 0 0 auto; text-align: right; }
+.results .panel-header h2 { color: #16433e; font-size: 1.12rem; }

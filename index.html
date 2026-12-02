@@ -15,10 +15,11 @@
     </header>
     <main>
       <nav class="workflow" aria-label="Workflow">
-        <div class="actions">
-          <button type="button" id="step-template">1. Set up profile</button>
-          <button type="button" id="step-files">2. Pick PDFs</button>
-          <button type="button" id="step-review">3. Review register</button>
+        <div class="actions workflow-steps">
+          <button type="button" id="step-template">1. Profile set up</button>
+          <button type="button" id="step-verification">2. Drawing checks &amp; verification</button>
+          <button type="button" id="step-files">3. Pick PDFs</button>
+          <button type="button" id="step-review">4. Review register</button>
         </div>
         <div class="actions">
           <label class="file-button">Open session<input id="open-session" type="file" accept=".json" aria-label="Open session"></label>
@@ -40,7 +41,8 @@
         </aside>
         <aside class="setup panel">
           <section id="files-panel">
-            <h2>Drawing PDFs</h2>
+            <h2 class="screen-heading">Pick PDFs</h2>
+            <h3 class="section-heading">Drawing pack</h3>
             <label class="drop-zone" id="drop-zone">
               <strong>Choose PDFs</strong><span>or drop them here</span>
               <input id="files" type="file" accept=".pdf,application/pdf" multiple aria-label="Choose drawing PDFs">
@@ -49,36 +51,34 @@
               <label class="file-button">Pick folder<input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder"></label>
             </div>
             <ul id="documents" class="documents"></ul>
-            <details><summary>Expected PDFs</summary>
+            <details class="section-card"><summary class="section-heading">Expected PDFs</summary>
               <label class="stack">One filename per line<textarea id="expected-pdfs" rows="4" placeholder="RX-HDR-001_P01.pdf"></textarea></label>
               <button id="save-expected" type="button">Apply expected list</button>
             </details>
+            <h3 class="section-heading">Ready to extract</h3>
+            <p class="hint" id="pack-count"></p>
             <button type="button" class="primary run-button" id="scan">Extract drawing data</button>
             <button type="button" class="run-button" id="rescan" hidden>Re-extract loaded sheets</button>
           </section>
           <section id="template-panel" hidden>
-            <h2>Project profile</h2>
-            <label class="stack">Choose profile<select id="saved-profiles" aria-label="Choose profile"></select></label>
-            <div class="actions">
-              <button id="new-profile" type="button">New profile</button>
-            </div>
-            <label class="stack">Profile name<input id="profile-name" maxlength="80" placeholder="e.g. Riverside Exchange"></label>
-            <div class="actions">
-              <button id="save-profile" class="save-action" type="button">Save profile…</button>
-              <label class="file-button">Import profile<input id="import-profile" type="file" accept=".json" aria-label="Import project profile"></label>
-            </div>
-            <div class="profile-tabs" role="tablist" aria-label="Profile setup">
-              <button id="extraction-tab" role="tab" aria-controls="extraction-settings" aria-selected="true" type="button">Data extraction &amp; setup</button>
-              <button id="verification-tab" role="tab" aria-controls="verification-settings" aria-selected="false" tabindex="-1" type="button">Drawing checks &amp; verification</button>
-            </div>
-            <section id="extraction-settings" role="tabpanel" aria-labelledby="extraction-tab">
-              <h2>Setup drawing</h2>
+            <h2 class="screen-heading" id="setup-heading">Profile set up</h2>
+            <section class="section-card" aria-labelledby="profile-heading">
+              <h3 id="profile-heading" class="section-heading">Project profile</h3>
+              <label class="stack">Choose profile<select id="saved-profiles" aria-label="Choose profile"></select></label>
+              <p class="hint" id="profile-file"></p>
+              <div class="actions">
+                <button id="save-profile" class="save-action" type="button">Save profile</button>
+                <label class="file-button">Import profile<input id="import-profile" type="file" accept=".json" aria-label="Import project profile"></label>
+              </div>
+            </section>
+            <section id="extraction-settings" aria-labelledby="step-template">
+              <h3 class="section-heading">Set up drawing</h3>
               <div class="actions">
                 <label class="file-button">Choose setup PDF<input id="setup-pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose setup PDF"></label>
               </div>
               <p class="hint setup-drawing-note" id="setup-pdf-status">Choose a representative drawing to map your capture areas.</p>
               <hr>
-              <h2>Title-block templates</h2>
+              <h3 class="section-heading">Title block templates</h3>
               <label class="stack">Saved templates and examples<select id="saved-templates"></select></label>
               <p class="hint">A1 and A0 are landscape size presets. Name the layout and map fields to your drawing.</p>
               <div class="actions">
@@ -106,7 +106,12 @@
               </div>
               <p class="hint">Select an area or field, then drag a box on the sheet.</p>
               <div class="actions"><button type="button" id="add-capture-field">Add field</button></div>
-              <div id="fields" class="fields"></div>
+              <label class="stack">Printed size reading mode<select id="sheet-size-read-mode"></select></label>
+              <details class="section-card" open>
+                <summary class="section-heading">Mapped fields &amp; OCR</summary>
+                <p class="hint">Use Edit to select Auto, PDF text only or OCR only for each field.</p>
+                <div id="fields" class="fields"></div>
+              </details>
               <details>
                 <summary id="key-plan-types">Key plan types</summary>
                 <p class="hint">Add one type per expected hatch pattern. Draw its crop and save a reference from a representative sheet.</p>
@@ -126,14 +131,41 @@
               <button type="button" class="run-button" id="test-template">Test setup drawing</button>
               <div id="setup-test" class="register-note" aria-live="polite" hidden></div>
             </section>
-            <section id="verification-settings" role="tabpanel" aria-labelledby="verification-tab" hidden>
+            <section id="verification-settings" aria-labelledby="step-verification" hidden>
               <form id="project-form">
+                <h3 class="section-heading">Drawing checks</h3>
                 <fieldset><legend>Required drawing fields</legend><div id="required-fields"></div></fieldset>
                 <fieldset><legend>Additional checks</legend>
                   <div id="extra-checks"></div>
                   <button type="button" id="add-check">Add check</button>
                 </fieldset>
-                <details class="advanced-layout"><summary>Advanced options</summary>
+                  <p class="hint" id="matching-template"></p>
+                  <details class="section-card">
+                    <summary id="matching-text" class="section-heading">Matching text</summary>
+                    <p class="hint">Add phrases that identify this layout. Matching is tested per PDF page.</p>
+                    <button id="add-match" type="button">Add matching phrase</button>
+                    <div id="match-fields"></div>
+                  </details>
+                <details class="section-card" id="reference-section">
+                  <summary class="section-heading">Compare against register</summary>
+                  <p id="reference-status" class="hint" aria-live="polite"></p>
+                  <div class="actions">
+                    <label class="file-button">Choose reference register<input id="reference-file" type="file" accept=".xlsx,.csv" aria-label="Choose reference register"></label>
+                    <button type="button" id="clear-reference-mapping">Clear saved mapping</button>
+                  </div>
+                  <div id="reference-editor" hidden>
+                    <label class="stack">Worksheet<select id="reference-sheet"></select></label>
+                    <div class="reference-rows">
+                      <label class="stack">Header row<input id="reference-header" type="number" min="1"></label>
+                      <label class="stack">First data row<input id="reference-first" type="number" min="1"></label>
+                      <label class="stack">Last data row<input id="reference-last" type="number" min="1" placeholder="End"></label>
+                    </div>
+                    <div id="reference-columns"></div>
+                    <div id="reference-preview" class="reference-preview" aria-live="polite"></div>
+                    <button type="button" id="apply-reference" class="save-action">Use mapped register</button>
+                  </div>
+                </details>
+                <details class="section-card"><summary class="section-heading">Advanced options</summary>
                   <label class="stack">Drawing number masks <input name="masks" placeholder="e.g. RX-HDR-@@-##-DR-S-####"></label>
                   <p class="hint">Optional format check for the extracted drawing number. Leave blank if numbers vary. Use # for a digit, @ for a letter, ? for either and a trailing * for any suffix. Separate alternatives with commas.</p>
                   <label class="stack">Allowed revisions <input name="revisions" placeholder="e.g. P01, P02, C01"></label>
@@ -152,13 +184,6 @@
                     </div>
                     <select id="filename-check" name="filename"><option value="number">Drawing number and recognisable revision suffix</option><option value="both">Require drawing number and revision</option><option value="off">Off</option></select>
                   </div>
-                  <p class="hint" id="matching-template"></p>
-                  <details>
-                    <summary id="matching-text">Matching text</summary>
-                    <p class="hint">Add phrases that identify this layout. Matching is tested per PDF page.</p>
-                    <button id="add-match" type="button">Add matching phrase</button>
-                    <div id="match-fields"></div>
-                  </details>
                 </details>
                 <fieldset><legend>Drawing field export columns</legend>
                   <p class="hint">Choose the fields, headings and order for Excel and CSV. Register metadata and check results are included separately.</p>
@@ -168,7 +193,8 @@
                 <button type="submit" class="save-action">Apply project rules</button>
               </form>
             </section>
-            <button type="button" class="primary run-button" id="next-files">Pick PDFs</button>
+            <button type="button" class="primary run-button" id="next-verification">Continue to drawing checks</button>
+            <button type="button" class="primary run-button" id="next-files" hidden>Continue to Pick PDFs</button>
           </section>
         </aside>
         <section class="panel results" aria-labelledby="results-title" hidden>
@@ -233,6 +259,18 @@
           <div id="inspection-body"></div>
         </aside>
       </section>
+      <dialog id="new-profile-dialog" aria-labelledby="new-profile-title">
+        <form id="new-profile-form">
+          <h2 id="new-profile-title">New profile</h2>
+          <label class="stack">Profile name<input id="new-profile-name" maxlength="80" required></label>
+          <p class="hint">Choose a local or shared folder for the profile file.</p>
+          <p id="new-profile-error" class="review" role="alert" hidden></p>
+          <div class="actions editor-actions">
+            <button type="submit" class="save-action" id="create-profile">Choose save location</button>
+            <button type="button" id="cancel-new-profile">Cancel</button>
+          </div>
+        </form>
+      </dialog>
       <dialog id="capture-editor" aria-labelledby="capture-editor-title">
         <form id="capture-editor-form">
           <h2 id="capture-editor-title">Edit field</h2>
@@ -242,6 +280,7 @@
           <label id="capture-format-label" class="stack">Text layout<select id="capture-format" aria-label="Text layout">
             <option value="text">Text or multiple lines</option><option value="line">Single line</option>
           </select></label>
+          <label id="capture-read-mode-label" class="stack">Reading mode<select id="capture-read-mode"></select></label>
           <label id="capture-required-label"><input type="checkbox" id="capture-required"> Required on this layout</label>
           <p id="capture-editor-error" class="review" role="alert" hidden></p>
           <div class="actions editor-actions">
@@ -253,4 +292,13 @@
       </dialog>
       <dialog id="key-plan-comparison" aria-labelledby="key-plan-title">
         <div class="panel-header"><h2 id="key-plan-title">Review key plan</h2><button type="button" id="close-key-plan">Close</button></div>
-        <div class="comparison-pair" id="key-plan
+        <div class="comparison-pair" id="key-plan-pair"></div>
+      </dialog>
+      <dialog id="pdf-comparison" aria-labelledby="comparison-title">
+        <div class="panel-header"><h2 id="comparison-title">Compare title blocks</h2><button type="button" id="close-comparison">Close</button></div>
+        <div class="comparison-pair" id="comparison-pair"></div>
+      </dialog>
+      <div class="help-tip" id="help-tip" role="tooltip" popover="manual" hidden></div>
+    </main>
+  </body>
+</html>

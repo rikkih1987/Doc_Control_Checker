@@ -1,3 +1,4 @@
+import { parseReferenceMapping } from './reference-mapping.js';
 import { sizeCheck } from './sheet-size.js';
 import { fieldColour, isCustomField, keyPlanOutcomes } from './layout-fields.js';
 
@@ -61,7 +62,7 @@ export function parseRules(value = {}) {
     required: list(value.required ?? defaultRules.required).map(id => id.toLowerCase()).filter(id => fields.some(field => field.id === id)),
     masks, filenameMasks, revisions: list(value.revisions), statuses: list(value.statuses),
     filename: ['off', 'number', 'both'].includes(value.filename) ? value.filename : defaultRules.filename,
-    columns, columnsConfigured, extraChecks,
+    columns, columnsConfigured, extraChecks, referenceMapping: parseReferenceMapping(value.referenceMapping),
   };
 }
 

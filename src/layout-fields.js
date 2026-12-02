@@ -17,3 +17,6 @@ export const keyPlanOutcomes = {
 export function fieldColour(index) {
   return colours[index % colours.length][1];
 }
+
+export const readModes = { auto: 'Auto', text: 'PDF text only', ocr: 'OCR only' };
+export const normaliseReadMode = mode => Object.hasOwn(readModes, mode) ? mode : 'auto';

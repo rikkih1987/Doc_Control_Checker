@@ -1,11 +1,12 @@
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview } from './extraction.js';
 import { canonical, captureFields, checkKinds, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, storageKey, workspaceKey } from './templates.js';
-import { exportRegister, importBaseline, parseSession, saveSession, validateExportHeadings } from './register-files.js';
+import { baselineFromBook, exportRegister, mappedReferenceRows, openReferenceRegister, parseSession, saveSession, suggestedReferenceColumns, validateExportHeadings, validateReferenceRows } from './register-files.js';
 
+import { parseReferenceMapping } from './reference-mapping.js';
 import { expectedPdfNames, indexPreviousPack, issueReadiness, titleBlockBounds } from './issue-pack.js';
 import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles } from './checkpoint.js';
-import { colours, fieldColour, isCustomField, isKeyPlan, keyPlanOutcomes, titleBlockField } from './layout-fields.js';
+import { colours, fieldColour, isCustomField, isKeyPlan, keyPlanOutcomes, readModes, titleBlockField } from './layout-fields.js';
 
 import { blockingIssues, decisionFor, issueKey, openIssues, saveDecision } from './review-decisions.js';
 import { recogniseKeyPlan } from './key-recognition.js';
@@ -13,6 +14,9 @@ import { installHelp, updateStepHelp } from './help.js';
 import { paperSizes, pdfSizeLabel, sheetSizeField, sizeCheck } from './sheet-size.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
+for (const id of ['capture-read-mode', 'sheet-size-read-mode']) {
+  ui[id].replaceChildren(...Object.entries(readModes).map(([mode, label]) => new Option(label, mode)));
+}
 ui['sheet-format'].append(...Object.keys(paperSizes).map(size => new Option(size, size)));
 const resultsPanel = document.querySelector('.results');
 const setupPanel = document.querySelector('.setup');
@@ -30,6 +34,12 @@ let templateSource = '';
 let templates = [];
 let rules = parseRules(defaultRules);
 let baseline = null;
+let referenceBook;
+let referenceColumns = new Map();
+let referenceName = '';
+let referenceSelectionReady = false;
+let profileHandle;
+const newProfileOption = '__dumbledoc_new_profile__';
 let missing = [];
 let inputs = [];
 const documents = new Map();
@@ -121,6 +131,7 @@ function updateControls() {
   ui['set-title-block'].textContent = template.boxes.titleBlock ? 'Redraw title block area' : 'Set title block area';
   ui['set-title-block'].setAttribute('aria-pressed', String(activeField === titleBlockField.id));
   ui['clear-title-block'].disabled = busy || !template.boxes.titleBlock;
+  ui['save-profile'].disabled = busy || !profileName;
   ui['save-template'].disabled = ui['export-template'].disabled = busy || !mapped;
   ui['delete-template'].disabled = busy || !templateSource.startsWith('saved:');
   ui['use-sheet-size'].disabled = busy || !setupReady;
@@ -137,6 +148,9 @@ function updateControls() {
   ui['save-session'].disabled = busy || (!inputs.length && !templates.length);
   ui['export-csv'].disabled = ui['export-excel'].disabled = busy || !results.length;
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = busy;
+  ui['clear-reference-mapping'].disabled = busy || !rules.referenceMapping;
+  ui['apply-reference'].disabled = busy || !referenceBook || !referenceSelectionReady;
+  ui['pack-count'].textContent = documents.size ? `${documents.size} PDFs connected · ${pendingSheets()} sheets awaiting extraction` : 'Choose individual PDFs or a folder to begin.';
   updateRuleControls();
   const hasPage = !!previewPage && !ui.sheet.hidden;
   const canPan = panMode || step !== 'template';
@@ -489,7 +503,7 @@ ui.regions.addEventListener('pointercancel', () => {
 function currentTemplate() {
   return parseTemplate({
     ...template, name: ui['template-name'].value,
-    historyOrder: ui['history-order'].value, sheetFormat: ui['sheet-format'].value,
+    historyOrder: ui['history-order'].value, sheetFormat: ui['sheet-format'].value, sheetSizeReadMode: ui['sheet-size-read-mode'].value,
   });
 }
 
@@ -514,6 +528,7 @@ function loadTemplate(loaded, source = templates.includes(loaded) ? `saved:${loa
   ui['history-order'].value = loaded.historyOrder;
   ui['matching-template'].textContent = `Matching phrases apply to the current template · ${loaded.name}`;
   ui['sheet-format'].value = loaded.sheetFormat ?? '';
+  ui['sheet-size-read-mode'].value = loaded.sheetSizeReadMode ?? 'auto';
   ui['setup-test'].hidden = true;
   updateTemplateList();
   drawSetup();
@@ -854,7 +869,7 @@ function readRuleForm() {
   const next = parseRules({
     required: data.getAll('required'), masks: split('masks'), filenameMasks: split('filenameMasks'), revisions: split('revisions'),
     statuses: split('statuses'), filename: data.get('filename'), columns: columnsEdited ? columnDraft : rules.columns,
-    columnsConfigured: columnsEdited || rules.columnsConfigured, extraChecks: checkDraft,
+    columnsConfigured: columnsEdited || rules.columnsConfigured, extraChecks: checkDraft, referenceMapping: rules.referenceMapping,
   });
   validateExportHeadings(next);
   return next;
@@ -870,7 +885,7 @@ ui['project-form'].addEventListener('submit', event => {
   } catch (error) { message(error.message); }
 });
 
-function setProfileTab(next, focus = false) {
+function setProfileTab(next) {
   if (next !== profileTab) {
     hideLoupe();
     profileTab = next;
@@ -879,29 +894,18 @@ function setProfileTab(next, focus = false) {
   }
   ui.workspace.dataset.profileTab = next;
   for (const tab of ['extraction', 'verification']) {
-    const selected = tab === next;
-    ui[`${tab}-tab`].setAttribute('aria-selected', String(selected));
-    ui[`${tab}-tab`].tabIndex = selected ? 0 : -1;
-    ui[`${tab}-settings`].hidden = !selected;
+    ui[`${tab}-settings`].hidden = !profileName || tab !== next;
   }
+  ui['setup-heading'].textContent = next === 'verification' ? 'Drawing checks & verification' : 'Profile set up';
+  ui['next-verification'].hidden = !profileName || next === 'verification';
+  ui['next-files'].hidden = !profileName || next !== 'verification';
   if (next === 'verification') {
+    drawReferenceStatus();
     drawRuleColumns();
     drawExtraChecks();
   }
   if (step === 'template') updateStepHelp(next === 'verification' ? 'verification' : 'template');
-  if (focus) ui[`${next}-tab`].focus();
   updateControls();
-}
-
-for (const tab of ['extraction', 'verification']) {
-  const control = ui[`${tab}-tab`];
-  control.addEventListener('click', () => setProfileTab(tab));
-  control.addEventListener('keydown', event => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    setProfileTab(event.key === 'Home' ? 'extraction' : event.key === 'End' ? 'verification' :
-      tab === 'extraction' ? 'verification' : 'extraction', true);
-  });
 }
 
 function rowsPending() {
@@ -932,8 +936,8 @@ async function readSheet(entry, target, candidates, chosen, getOcr) {
     for (const layout of chosen ? [chosen] : candidates) {
       const box = layout.boxes.sheetSize;
       if (!box) continue;
-      const key = [box.x, box.y, box.width, box.height].join(',');
-      if (!crops.has(key)) crops.set(key, await readPrintedSize(page, evidence, box, getOcr));
+      const key = [box.x, box.y, box.width, box.height, layout.sheetSizeReadMode].join(',');
+      if (!crops.has(key)) crops.set(key, await readPrintedSize(page, evidence, box, getOcr, layout.sheetSizeReadMode));
       sizes.set(layout, crops.get(key));
     }
     const matched = chosen ? { template: chosen } : matchTemplate(candidates, evidence, sizes);
@@ -1072,16 +1076,20 @@ const cell = (tag, label, className) => {
 };
 
 function setStep(next) {
+  const current = next;
+  if (next === 'verification') next = 'template';
   step = next;
-  updateStepHelp(next === 'template' && profileTab === 'verification' ? 'verification' : next);
+  if (next === 'template') setProfileTab(current === 'verification' ? 'verification' : 'extraction');
+  else updateStepHelp(next);
   ui.workspace.dataset.step = next;
   setupPanel.hidden = next === 'review' || next === 'sheet';
   ui['files-panel'].hidden = next !== 'files';
   ui['template-panel'].hidden = next !== 'template';
   resultsPanel.hidden = next !== 'review';
   ui.inspector.hidden = next !== 'sheet';
-  for (const id of ['files', 'template', 'review']) {
-    if (next === id || (next === 'sheet' && id === 'review')) ui[`step-${id}`].setAttribute('aria-current', 'step');
+  ui['preview-title'].textContent = next === 'review' || next === 'sheet' ? 'PDF evidence' : 'Sheet preview';
+  for (const id of ['files', 'template', 'verification', 'review']) {
+    if (current === id || (next === 'sheet' && id === 'review')) ui[`step-${id}`].setAttribute('aria-current', 'step');
     else ui[`step-${id}`].removeAttribute('aria-current');
   }
   if (next === 'review' || next === 'sheet') {
@@ -1120,13 +1128,14 @@ function goToFiles() {
     }
     setStep('files');
   } catch (error) {
-    setProfileTab('verification');
+    setStep('verification');
     message(error.message);
   }
 }
 ui['step-files'].addEventListener('click', goToFiles);
 ui['next-files'].addEventListener('click', goToFiles);
-for (const id of ['template', 'review']) ui[`step-${id}`].addEventListener('click', () => setStep(id));
+ui['next-verification'].addEventListener('click', () => setStep('verification'));
+for (const id of ['template', 'verification', 'review']) ui[`step-${id}`].addEventListener('click', () => setStep(id));
 ui['close-inspector'].addEventListener('click', () => setStep('review'));
 
 function drawRegister() {
@@ -1399,16 +1408,165 @@ function refresh(inspect = true) {
   scheduleCheckpoint();
 }
 
+function drawReferenceStatus() {
+  const mapping = rules.referenceMapping;
+  ui['reference-status'].textContent = mapping ?
+    `Saved mapping · ${mapping.sheet} · Header row ${mapping.header} · Data rows ${mapping.first}–${mapping.last ?? 'end'}` :
+    'Choose a register to map the worksheet, headers and rows used for comparison.';
+}
+
+function columnLetter(index) {
+  let label = '';
+  while (index > 0) {
+    index--;
+    label = String.fromCharCode(65 + index % 26) + label;
+    index = Math.floor(index / 26);
+  }
+  return label;
+}
+
+function referenceSelection() {
+  const end = ui['reference-last'].valueAsNumber;
+  const columns = Object.fromEntries([...referenceColumns].flatMap(([id, select]) => {
+    const option = select.selectedOptions[0];
+    return select.value ? [[id, { index: Number(select.value), heading: option.dataset.heading }]] : [];
+  }));
+  return parseReferenceMapping({ sheet: ui['reference-sheet'].value, header: ui['reference-header'].valueAsNumber,
+    first: ui['reference-first'].valueAsNumber, last: Number.isNaN(end) ? null : end, columns });
+}
+
+function drawReferencePreview() {
+  const preview = ui['reference-preview'];
+  try {
+    const mapping = referenceSelection();
+    const rows = mappedReferenceRows(referenceBook, mapping, 5);
+    const mapped = fields.filter(({ id }) => mapping.columns[id]);
+    const table = cell('table');
+    const head = cell('tr');
+    head.append(cell('th', 'Row'), ...mapped.map(field => cell('th', field.label)));
+    const thead = cell('thead');
+    thead.append(head);
+    const body = cell('tbody');
+    for (const row of rows) {
+      const tr = cell('tr');
+      tr.append(cell('td', row.sourceRow), ...mapped.map(({ id }) => cell('td', row[id] || '—')));
+      body.append(tr);
+    }
+    table.append(thead, body);
+    preview.replaceChildren(cell('p', 'First selected rows', 'hint'), table);
+    referenceSelectionReady = true;
+    ui['apply-reference'].disabled = busy;
+  } catch (error) {
+    referenceSelectionReady = false;
+    preview.replaceChildren(cell('p', error.message, 'review'));
+    ui['apply-reference'].disabled = true;
+  }
+}
+
+function drawReferenceColumns(mapping) {
+  const sheet = referenceBook.sheets.find(item => item.name === ui['reference-sheet'].value);
+  const header = ui['reference-header'].valueAsNumber;
+  const headings = header > 0 && header <= 1048576 ? sheet.headings(header) : [];
+  const suggested = mapping?.columns ?? suggestedReferenceColumns(sheet, header > 0 && header <= 1048576 ? header : 1,
+    referenceBook.headings.length ? referenceBook.headings : rules.columns);
+  referenceColumns = new Map(fields.map(({ id, label }) => {
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', `Reference column for ${label}`);
+    select.append(new Option(id === 'number' ? 'Choose a column' : 'Skip this field', ''));
+    for (const [index, name] of headings) {
+      const option = new Option(`${columnLetter(index)} · ${name}`, String(index));
+      option.dataset.heading = name;
+      select.append(option);
+    }
+    const saved = suggested[id];
+    if (saved && headings.some(([index, heading]) => saved.index === index && canonical(saved.heading) === canonical(heading))) {
+      select.value = String(saved.index);
+    }
+    select.addEventListener('change', drawReferencePreview);
+    return [id, select];
+  }));
+  ui['reference-columns'].replaceChildren(...fields.map(({ id, label }) => {
+    const item = cell('label', label, 'stack');
+    item.append(referenceColumns.get(id));
+    return item;
+  }));
+  drawReferencePreview();
+}
+
+function editReferenceBook(book, name) {
+  referenceBook = book;
+  referenceName = name;
+  const saved = rules.referenceMapping;
+  const sheet = book.sheets.find(item => item.name === saved?.sheet) ?? book.sheets.find(item => item.name === 'Register') ?? book.sheets[0];
+  const mapping = sheet.name === saved?.sheet ? saved : null;
+  ui['reference-sheet'].replaceChildren(...book.sheets.map(item => new Option(item.name, item.name)));
+  ui['reference-sheet'].value = sheet.name;
+  ui['reference-header'].value = mapping?.header ?? 1;
+  ui['reference-first'].value = mapping?.first ?? 2;
+  ui['reference-last'].value = mapping?.last ?? '';
+  ui['reference-editor'].hidden = false;
+  ui['reference-section'].open = true;
+  drawReferenceColumns(mapping);
+}
+
+onFile('reference-file', async file => {
+  busy = true;
+  updateControls();
+  try {
+    editReferenceBook(await openReferenceRegister(file), file.name);
+    message(`Loaded “${file.name}”. Check the row range and column mapping.`);
+  } finally {
+    busy = false;
+    updateControls();
+  }
+});
+for (const id of ['reference-sheet', 'reference-header']) ui[id].addEventListener('change', () => {
+  const header = ui['reference-header'].valueAsNumber;
+  if (header >= ui['reference-first'].valueAsNumber) ui['reference-first'].value = header + 1;
+  drawReferenceColumns();
+});
+for (const id of ['reference-first', 'reference-last']) ui[id].addEventListener('input', drawReferencePreview);
+ui['apply-reference'].addEventListener('click', () => {
+  try {
+    const mapping = referenceSelection();
+    const rows = validateReferenceRows(mappedReferenceRows(referenceBook, mapping));
+    clearPreviousPack();
+    baseline = rows;
+    rules.referenceMapping = mapping;
+    storeSettings();
+    drawReferenceStatus();
+    refresh();
+    message(`Comparing ${rows.length} drawings from “${referenceName}”. Save profile to reuse this mapping.`);
+  } catch (error) { message(error.message); }
+});
+ui['clear-reference-mapping'].addEventListener('click', () => {
+  rules.referenceMapping = null;
+  storeSettings();
+  drawReferenceStatus();
+  refresh();
+  message('Saved mapping cleared. Your current comparison stays open.');
+});
+
 onFile('previous-register', async file => {
   busy = true;
   refresh();
   try {
-    const imported = await importBaseline(file, rules);
-    clearPreviousPack();
-    baseline = imported;
-    message(`Comparing with ${baseline.length} drawings from the previous issue.`);
+    const book = await openReferenceRegister(file);
+    try {
+      const imported = baselineFromBook(book, rules);
+      clearPreviousPack();
+      baseline = imported;
+      message(`Comparing with ${baseline.length} drawings from the previous issue.`);
+    } catch (error) {
+      if (profileName) {
+        setStep('verification');
+        editReferenceBook(book, file.name);
+      }
+      message(error.message);
+    }
   } finally {
     busy = false;
+    if (referenceBook) drawReferencePreview();
     refresh();
   }
 });
@@ -1460,6 +1618,9 @@ async function restoreWorkspace(data) {
   results = saved.rows;
   templates = saved.templates;
   rules = saved.rules;
+  referenceBook = undefined;
+  ui['reference-editor'].hidden = true;
+  drawReferenceStatus();
   expected = saved.expected;
   ui['expected-pdfs'].value = expected.join('\n');
   setProfileName(data.profileName);
@@ -1576,15 +1737,10 @@ ui['bulk-confirm'].addEventListener('click', () => {
 });
 
 function setProfileName(value) {
-  profileName = typeof value === 'string' ? value.trim().slice(0, 80) : '';
-  ui['profile-name'].value = profileName;
+  const name = typeof value === 'string' ? value.trim().slice(0, 80) : '';
+  if (profileName !== name) profileHandle = undefined;
+  profileName = name;
 }
-
-ui['profile-name'].addEventListener('change', () => {
-  setProfileName(ui['profile-name'].value);
-  storeSettings();
-  scheduleCheckpoint();
-});
 
 onFile('import-profile', async file => {
   const data = JSON.parse(await file.text());
@@ -1781,6 +1937,7 @@ function captureControls(field) {
   const select = button(template.boxes[id] ? `${label} ✓` : label, () => activateCapture(id),
     { 'aria-pressed': String(id === activeField), class: 'capture-select' });
   select.prepend(swatch(colour));
+  if (!isKeyPlan(id)) select.append(cell('small', readModes[field.readMode ?? 'auto'], 'capture-mode'));
   const edit = button('Edit', () => openCaptureEditor(field, isKeyPlan(id)), { 'aria-label': `Edit ${label}` });
   const clear = button('×', () => clearCapture(id), { 'aria-label': `Clear ${label} capture box` });
   select.disabled = edit.disabled = busy;
@@ -1815,6 +1972,7 @@ function openCaptureEditor(field, keyPlan) {
   ui['capture-colour'].replaceChildren(...colours.map(([name, colour]) => new Option(name, colour)));
   ui['capture-colour'].value = field?.colour ?? fieldColour(template.fields.length + template.keyPlans.length);
   ui['capture-format'].value = field?.format ?? 'text';
+  ui['capture-read-mode'].value = field?.readMode ?? 'auto';
   ui['capture-required'].checked = field?.required ?? false;
   ui['remove-capture-field'].hidden = !field;
   ui['capture-editor-error'].hidden = true;
@@ -1828,6 +1986,7 @@ function updateCaptureEditor() {
   const custom = !keyPlan && (field ? isCustomField(field.id) : ui['capture-kind'].value === 'custom');
   ui['capture-format-label'].hidden = !custom;
   ui['capture-required-label'].hidden = !custom;
+  ui['capture-read-mode-label'].hidden = keyPlan;
 }
 
 ui['capture-kind'].addEventListener('change', () => {
@@ -1857,6 +2016,7 @@ ui['capture-editor-form'].addEventListener('submit', event => {
   const preset = keyPlan ? null : captureFields.find(item => item.id === ui['capture-kind'].value);
   const id = field?.id ?? preset?.id ?? `${keyPlan ? 'keyplan' : 'field'}-${crypto.randomUUID()}`;
   const updated = { ...field, id, label, colour: ui['capture-colour'].value };
+  if (!keyPlan) updated.readMode = ui['capture-read-mode'].value;
   if (isCustomField(id)) {
     updated.format = ui['capture-format'].value;
     updated.required = ui['capture-required'].checked;
@@ -2110,19 +2270,22 @@ ui['capture-key-outline'].addEventListener('click', async () => {
 function drawProfiles() {
   const selector = ui['saved-profiles'];
   selector.replaceChildren(new Option('Choose a saved profile', ''),
-    ...profiles.map(profile => new Option(profile.name, profile.name)));
+    ...profiles.map(profile => new Option(profile.name, profile.name)), new Option('New profile…', newProfileOption));
+  ui['profile-file'].textContent = profileHandle ? `Profile file · ${profileHandle.name}` :
+    profileName ? `Active profile · ${profileName}` : 'Choose an existing profile or create a new one.';
+  ui['save-profile'].disabled = busy || !profileName;
   selector.value = profiles.find(profile => profile.name === profileName)?.name ?? '';
 }
 
-async function rememberProfile(profile) {
-  const saved = profiles.filter(item => canonical(item.name) !== canonical(profile.name)).concat(profile);
-  await writeProfiles(saved);
+async function rememberProfile(profile, handle = profileHandle) {
+  const saved = profiles.filter(item => canonical(item.name) !== canonical(profile.name)).concat({ ...profile, handle });
   profiles = saved;
   drawProfiles();
+  await writeProfiles(saved);
 }
 
-function applyProfile(profile) {
-  if (results.length && !window.confirm('Apply this profile and clear the extracted register? The PDFs stay loaded.')) {
+function applyProfile(profile, confirmed = false) {
+  if (!confirmed && results.length && !window.confirm('Apply this profile and clear the extracted register? The PDFs stay loaded.')) {
     drawProfiles();
     return false;
   }
@@ -2133,31 +2296,73 @@ function applyProfile(profile) {
   bulkSelection.clear();
   templates = structuredClone(profile.templates);
   rules = parseRules(profile.rules);
+  clearPreviousPack();
+  baseline = null;
+  referenceBook = undefined;
+  ui['reference-editor'].hidden = true;
+  drawReferenceStatus();
   setProfileName(profile.name);
+  profileHandle = profile.handle;
   loadTemplate(templates[0] ?? newTemplate());
   drawRuleForm();
   drawProfiles();
+  setProfileTab(profileTab);
   storeSettings();
   refresh();
   return true;
 }
 
 ui['saved-profiles'].addEventListener('change', () => {
+  if (ui['saved-profiles'].value === newProfileOption) {
+    drawProfiles();
+    ui['new-profile-name'].value = '';
+    ui['new-profile-error'].hidden = true;
+    ui['new-profile-dialog'].showModal();
+    ui['new-profile-name'].focus();
+    return;
+  }
   const saved = profiles.find(item => item.name === ui['saved-profiles'].value);
   if (saved && applyProfile(saved)) message(`Project profile “${saved.name}” applied.`);
 });
-ui['new-profile'].addEventListener('click', () => {
-  if (!results.length && (templates.length || Object.keys(template.boxes).length) &&
-      !window.confirm('Start a new profile? Save the open profile first if you need it.')) return;
-  if (applyProfile({ name: '', rules: defaultRules, templates: [] })) {
-    ui['profile-name'].focus();
-    message('Name the new profile and add its templates and rules.');
+ui['cancel-new-profile'].addEventListener('click', () => ui['new-profile-dialog'].close());
+ui['new-profile-dialog'].addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+ui['new-profile-form'].addEventListener('submit', async event => {
+  event.preventDefault();
+  if (busy) return;
+  const name = ui['new-profile-name'].value.trim();
+  if (!name || name === newProfileOption || profiles.some(profile => canonical(profile.name) === canonical(name))) {
+    ui['new-profile-error'].hidden = false;
+    ui['new-profile-error'].textContent = 'Enter a unique profile name.';
+    return;
+  }
+  if (results.length && !window.confirm('Create this profile and clear the current register? The PDFs stay loaded.')) return;
+  busy = true;
+  ui['create-profile'].disabled = ui['cancel-new-profile'].disabled = true;
+  updateControls();
+  try {
+    const profile = { version: 1, type: 'hdr-doc-control-profile', name,
+      rules: profileName ? defaultRules : rules, templates: profileName ? [] : availableTemplates() };
+    const saved = await saveJson(profile, 'profile');
+    if (saved.cancelled) { message(saved.message); return; }
+    applyProfile({ ...profile, handle: saved.handle }, true);
+    setStep('template');
+    ui['new-profile-dialog'].close();
+    try { await rememberProfile(profile, saved.handle); } catch { /* The named file is already available. */ }
+    message(saved.message);
+  } catch (error) {
+    ui['new-profile-error'].hidden = false;
+    ui['new-profile-error'].textContent = error.message;
+  } finally {
+    busy = false;
+    ui['create-profile'].disabled = ui['cancel-new-profile'].disabled = false;
+    drawProfiles();
+    refresh();
   }
 });
 ui['save-profile'].addEventListener('click', async () => {
   if (busy) return;
   try {
-    const name = ui['profile-name'].value.trim();
+    const name = profileName;
     if (!name) throw new Error('Enter a project profile name.');
     const layouts = availableTemplates();
     const projectRules = readRuleForm();
@@ -2165,8 +2370,9 @@ ui['save-profile'].addEventListener('click', async () => {
     const profile = { version: 1, type: 'hdr-doc-control-profile', name, rules: projectRules, templates: layouts };
     busy = true;
     updateControls();
-    const saved = await saveJson(profile, 'profile');
+    const saved = await saveJson(profile, 'profile', profileHandle);
     if (saved.cancelled) { message(saved.message); return; }
+    profileHandle = saved.handle;
     templates = layouts;
     rules = projectRules;
     setProfileName(name);
@@ -2339,6 +2545,7 @@ readCheckpoint().then(saved => {
 
 readProfiles().then(saved => {
   profiles = Array.isArray(saved) ? saved : [];
+  profileHandle ??= profiles.find(profile => profile.name === profileName)?.handle;
   drawProfiles();
 }).catch(() => drawProfiles());
 installHelp();

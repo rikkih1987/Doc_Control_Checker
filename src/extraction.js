@@ -142,11 +142,13 @@ export async function readPageEvidence(page) {
   };
 }
 
-export async function readPrintedSize(page, evidence, box, getOcr) {
-  for (const [items, source] of [[evidence.items, 'PDF text'], [evidence.shxItems, 'SHX comment']]) {
+export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto') {
+  for (const [items, source] of mode === 'ocr' ? [] : mode === 'text' ? [[evidence.items, 'PDF text']] :
+    [[evidence.items, 'PDF text'], [evidence.shxItems, 'SHX comment']]) {
     const code = parsePaperSize(readRegion(items, box));
     if (code) return { code, source, confidence: 100 };
   }
+  if (mode === 'text') return undefined;
   try {
     const ocr = await readCrop(page, box, 'sheetSize', await getOcr(), parsePaperSize);
     const code = parsePaperSize(ocr.text);
@@ -159,10 +161,10 @@ export async function extractPage(page, evidence, template, rules, getOcr) {
   const { boxes, historyOrder } = template;
   const { items, shxItems } = evidence;
   const values = {};
-  for (const { id, format } of extractionFields(template)) {
+  for (const { id, format, readMode } of extractionFields(template)) {
     if (!boxes[id]) continue;
-    const native = cleanValue(readRegion(items, boxes[id]), id);
-    const shx = cleanValue(readRegion(shxItems, boxes[id]), id);
+    const native = readMode === 'ocr' ? '' : cleanValue(readRegion(items, boxes[id]), id);
+    const shx = ['ocr', 'text'].includes(readMode) ? '' : cleanValue(readRegion(shxItems, boxes[id]), id);
     const accepts = value => validValue(value, id) && validFormat(value, id, rules);
     if (accepts(native) || accepts(shx)) {
       values[id] = accepts(native) ? { value: native, source: 'PDF text' } : { value: shx, source: 'SHX comment' };
@@ -171,6 +173,10 @@ export async function extractPage(page, evidence, template, rules, getOcr) {
     // Preserve embedded text that fails project validation so OCR cannot overwrite a real discrepancy.
     if (validValue(native, id) || validValue(shx, id)) {
       values[id] = validValue(native, id) ? { value: native, source: 'PDF text' } : { value: shx, source: 'SHX comment' };
+      continue;
+    }
+    if (readMode === 'text') {
+      values[id] = { value: native, source: native ? 'Unverified PDF text' : 'PDF text missing', review: Boolean(native) };
       continue;
     }
     try {
@@ -187,10 +193,13 @@ export async function extractPage(page, evidence, template, rules, getOcr) {
   }
   let history = null;
   if (boxes.history) {
-    const native = parseRevisionHistory(readRegion(items, boxes.history), historyOrder);
-    const shx = parseRevisionHistory(readRegion(shxItems, boxes.history), historyOrder);
+    const mode = template.fields?.find(field => field.id === 'history')?.readMode;
+    const native = mode === 'ocr' ? null : parseRevisionHistory(readRegion(items, boxes.history), historyOrder);
+    const shx = ['ocr', 'text'].includes(mode) ? null : parseRevisionHistory(readRegion(shxItems, boxes.history), historyOrder);
     if (native || shx) {
       history = { ...(native ?? shx), source: native ? 'PDF text' : 'SHX comment' };
+    } else if (mode === 'text') {
+      history = { source: 'PDF text missing' };
     } else {
       try {
         const ocr = await readCrop(page, boxes.history, 'history', await getOcr(),

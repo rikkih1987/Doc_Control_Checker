@@ -1,3 +1,4 @@
+import { parseReferenceMapping } from './reference-mapping.js';
 import { parseSheetSizeEvidence, pdfSizeLabel, sizeCheck } from './sheet-size.js';
 import ExcelJS from 'exceljs';
 import { canonical, fields, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
@@ -54,40 +55,100 @@ function readCsv(text) {
   return rows;
 }
 
-export async function importBaseline(file, rules) {
-  const workbook = /\.xlsx$/i.test(file.name) ? new ExcelJS.Workbook() : null;
-  let values;
-  let headings = rules.columns;
-  if (workbook) {
+export async function openReferenceRegister(file) {
+  if (/\.xlsx$/i.test(file.name)) {
+    const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(await file.arrayBuffer());
-    const sheet = workbook.getWorksheet('Register') ?? workbook.worksheets[0];
-    if (!sheet) throw new Error('The workbook has no worksheet.');
-    const mapping = workbook.getWorksheet('Column map');
-    if (mapping) {
-      headings = [];
-      mapping.eachRow((row, index) => {
-        if (index > 1) headings.push({ id: row.getCell(1).text, label: row.getCell(2).text });
-      });
-    }
-    values = [];
-    sheet.eachRow(row => values.push(Array.from({ length: row.cellCount }, (_, index) =>
-      row.getCell(index + 1).text)));
-  } else {
-    values = readCsv(await file.text());
+    const sheets = workbook.worksheets.filter(sheet => sheet.state === 'visible' && sheet.name !== 'Column map')
+      .map(sheet => ({
+        name: sheet.name,
+        headings: number => {
+          const headers = [];
+          sheet.getRow(number).eachCell((cell, index) => { if (cell.text.trim()) headers.push([index, cell.text.trim().slice(0, 300)]); });
+          return headers;
+        },
+        rows: function* (first, last, limit = Infinity) {
+          // ExcelJS keeps existing row numbers even when the worksheet has gaps.
+          let emitted = 0;
+          for (let number = first; number <= Math.min(last ?? sheet.rowCount, sheet.rowCount) && emitted < limit; number++) {
+            const row = sheet.findRow(number);
+            if (row?.hasValues) {
+              yield { number, text: index => row.getCell(index).text };
+              emitted++;
+            }
+          }
+        },
+      }));
+    if (!sheets.length) throw new Error('This workbook has no visible reference worksheets.');
+    const headings = [];
+    workbook.getWorksheet('Column map')?.eachRow((row, index) => {
+      if (index > 1) headings.push({ id: row.getCell(1).text, label: row.getCell(2).text });
+    });
+    return { sheets, headings };
   }
-  const header = (values.shift() ?? []).map(canonical);
-  const indices = Object.fromEntries(fields.map(({ id }) => {
-    const label = canonical(headings.find(column => column.id === id)?.label);
-    return [id, header.findIndex(value => (label && value === label) || fieldAliases[id].includes(value))];
+  if (!/\.csv$/i.test(file.name)) throw new Error('Choose an Excel workbook (.xlsx) or CSV register.');
+  const values = readCsv(await file.text());
+  return { sheets: [{
+    name: 'CSV',
+    headings: number => (values[number - 1] ?? []).flatMap((value, index) => value.trim() ? [[index + 1, value.trim().slice(0, 300)]] : []),
+    rows: function* (first, last, limit = Infinity) {
+      const stop = Math.min(last ?? values.length, values.length);
+      let emitted = 0;
+      for (let number = first; number <= stop && emitted < limit; number++) {
+        const row = values[number - 1];
+        if (!row.some(value => value.trim())) continue;
+        yield { number, text: index => row[index - 1] ?? '' };
+        emitted++;
+      }
+    },
+  }], headings: [] };
+}
+
+export function suggestedReferenceColumns(sheet, header, labels = []) {
+  const headings = sheet.headings(header);
+  return Object.fromEntries(fields.flatMap(({ id }) => {
+    const label = canonical(labels.find(column => column.id === id)?.label);
+    const match = (label && headings.find(([, name]) => canonical(name) === label)) ||
+      headings.find(([, name]) => fieldAliases[id].includes(canonical(name)));
+    return match ? [[id, { index: match[0], heading: match[1] }]] : [];
   }));
-  if (indices.number < 0) throw new Error('The previous register needs a drawing number column.');
-  const rows = values.map(row => Object.fromEntries(fields.filter(({ id }) => indices[id] >= 0)
-    .map(({ id }) => [id, String(row[indices[id]] ?? '').trim()])))
-    .filter(row => row.number);
-  if (!rows.length) throw new Error('The previous register contains no drawings.');
-  const keys = rows.map(row => canonical(row.number));
-  if (new Set(keys).size !== keys.length) throw new Error('The previous register has duplicate drawing numbers.');
+}
+
+export function mappedReferenceRows(book, value, limit = Infinity) {
+  const mapping = parseReferenceMapping(value);
+  const sheet = book.sheets.find(item => item.name === mapping.sheet);
+  if (!sheet) throw new Error(`The register does not contain the mapped worksheet “${mapping.sheet}”. Choose a worksheet and remap it.`);
+  const headings = new Map(sheet.headings(mapping.header));
+  if (Object.values(mapping.columns).some(({ index, heading }) => canonical(headings.get(index)) !== canonical(heading))) {
+    throw new Error('The mapped column headings have changed. Check the header row and remap the columns.');
+  }
+  const rows = [];
+  for (const source of sheet.rows(mapping.first, mapping.last)) {
+    const row = Object.fromEntries(Object.entries(mapping.columns).map(([id, { index }]) => [id, source.text(index).trim()]));
+    if (row.number) rows.push({ sourceRow: source.number, ...row });
+    if (rows.length >= limit) break;
+  }
+  if (!rows.length) throw new Error('No drawing numbers were found in the selected rows.');
   return rows;
+}
+
+export function baselineFromBook(book, rules, mapping = rules.referenceMapping) {
+  if (!mapping) {
+    const sheet = book.sheets.find(item => item.name === 'Register') ?? book.sheets[0];
+    mapping = { sheet: sheet.name, header: 1, first: 2, columns: suggestedReferenceColumns(sheet, 1,
+      book.headings.length ? book.headings : rules.columns) };
+  }
+  return validateReferenceRows(mappedReferenceRows(book, mapping));
+}
+
+export function validateReferenceRows(rows) {
+  const firstRows = new Map();
+  for (const row of rows) {
+    const key = canonical(row.number);
+    if (firstRows.has(key)) throw new Error(`Drawing number “${row.number}” occurs in reference rows ${firstRows.get(key)} and ${row.sourceRow}.`);
+    firstRows.set(key, row.sourceRow);
+  }
+  return rows.map(({ sourceRow, ...row }) => row);
 }
 
 function reviewOutcome(row) {

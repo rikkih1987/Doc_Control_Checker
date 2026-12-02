@@ -1,9 +1,9 @@
 const guidance = new Map(Object.entries({
+  'step-verification': 'Configure drawing checks, matching phrases and reference-register mappings.',
   'step-template': 'Choose a saved project profile or configure its templates, checks and key plans.',
   'step-files': 'Load individual PDFs or pick a folder, including its subfolders.',
   'step-review': 'See extracted fields, source locations and review decisions.',
-  'new-profile': 'Start with a blank profile and the standard checks.',
-  'save-profile': 'Choose a local or shared folder for the profile JSON. DumbleDoc also remembers the profile in this browser.',
+  'save-profile': 'Update the active profile file. If file access is unavailable, choose the save location again.',
   'setup-pdf': 'Choose a representative drawing for mapping. It stays outside the issue pack.',
   'import-profile': 'Load a project profile from a DumbleDoc export.',
   'new-template': 'Start a layout for a different drawing type or title block.',
@@ -141,7 +141,8 @@ const stepHelp = {
   ]],
   verification: ['Configure drawing checks', [
     'Tick the required drawing fields. Add rules for other extracted fields, such as allowed initials or a required checker name.',
-    'Under Advanced options, set allowed revision and status codes, filename rules and matching phrases for the open template.',
+    'Set matching phrases for the open template and use Advanced options for revision, suitability and filename rules.',
+    'Choose the reference workbook, map its worksheet, rows and columns, then use the mapped register. Save the profile to reuse the mapping with another workbook.',
     'Drawing number masks are optional. S-MY#-####@-#.# matches S-MY2-2022A-6.1. Leave it blank if the project has no fixed format.',
   ]],
   files: ['Load and extract', [
