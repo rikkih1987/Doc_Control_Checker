@@ -52,6 +52,13 @@ const showDelay = 350;
 const leaveDelay = 160;
 
 export function installHelp() {
+  const about = document.getElementById('about-dialog');
+  document.getElementById('open-about').addEventListener('click', () => {
+    document.getElementById('about-build').textContent = document.getElementById('build-info').textContent;
+    if (!about.open) about.showModal();
+  });
+  document.getElementById('close-about').addEventListener('click', () => about.close());
+
   const main = document.querySelector('main');
   const tip = document.getElementById('help-tip');
   let active, showTimer, leaveTimer;

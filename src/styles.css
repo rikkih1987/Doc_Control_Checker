@@ -270,3 +270,11 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 @media (max-width: 960px) {
   .workspace[data-step=compare] { grid-template-columns: minmax(0, 1fr); }
 }
+
+#open-about { margin-top: .5rem; }
+#about-dialog { width: min(48rem, calc(100vw - 2rem)); max-height: 80vh; padding: 0; border: 1px solid var(--border); border-radius: 10px; }
+#about-dialog::backdrop { background: #142b2b8c; }
+#about-licences { padding: .8rem 1rem 1rem; }
+#about-licences > details { margin: 0; }
+#about-licences details details { margin-left: .7rem; }
+#about-licences pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }

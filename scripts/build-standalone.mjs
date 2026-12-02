@@ -98,11 +98,13 @@ const standalonePolicy = [
 const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const licences = '<details><summary>Third-party licences</summary>' + notices.map(([name, licence]) =>
   `<details><summary>${escapeHtml(name)}</summary><pre>${escapeHtml(licence)}</pre></details>`).join('') + '</details>';
+const licencesSlot = /<div id="about-licences">[\s\S]*?<\/div>/;
+if (!licencesSlot.test(html)) throw new Error('The About dialog is missing its licence section.');
 const standalone = html
   .replace(policy[0], () => `<meta http-equiv="Content-Security-Policy" content="${standalonePolicy}">`)
   .replace(script[0], () => `<script type="application/json" id="standalone-assets">${assets}</script>\n    <script type="module">${app}</script>`)
   .replace(style[0], () => `<style>${css}</style>`)
-  .replace('</main>', () => licences + '\n    </main>');
+  .replace(licencesSlot, () => `<div id="about-licences">${licences}</div>`);
 
 await mkdir(join(root, 'release'), { recursive: true });
 await writeFile(output, standalone);

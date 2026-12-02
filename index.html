@@ -39,7 +39,11 @@
       </div>
       <section class="workspace" id="workspace" data-step="template" aria-label="Drawing workspace">
         <aside class="panel step-help" aria-label="Contextual help">
-          <details id="step-help"><summary id="step-help-title">Help</summary><ul id="step-help-body"></ul></details>
+          <details id="step-help">
+            <summary id="step-help-title">Help</summary>
+            <ul id="step-help-body"></ul>
+            <button id="open-about" type="button">About DumbleDoc</button>
+          </details>
         </aside>
         <aside class="setup panel">
           <section id="files-panel">
@@ -270,6 +274,13 @@
           <div id="inspection-body"></div>
         </aside>
       </section>
+      <dialog id="about-dialog" aria-labelledby="about-title">
+        <div class="panel-header">
+          <div><h2 id="about-title">About DumbleDoc</h2><p id="about-build" class="hint"></p></div>
+          <button id="close-about" type="button" autofocus>Close</button>
+        </div>
+        <div id="about-licences"><p class="hint">Third-party licences are included in the standalone HTML build.</p></div>
+      </dialog>
       <dialog id="new-profile-dialog" aria-labelledby="new-profile-title">
         <form id="new-profile-form">
           <h2 id="new-profile-title">New profile</h2>
