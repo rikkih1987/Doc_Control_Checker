@@ -3,7 +3,7 @@ import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFWorker, Util } fro
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker, OEM, PSM } from 'tesseract.js';
 import { parsePaperSize } from './sheet-size.js';
-import { extractionFields, parseRevisionHistory, validFormat } from './checks.js';
+import { canonical, extractionFields, parseRevisionHistory, validFormat } from './checks.js';
 
 const standalone = document.getElementById('standalone-assets');
 GlobalWorkerOptions.workerSrc = pdfWorker;
@@ -156,6 +156,27 @@ export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto'
     if (code) return { code, source: 'OCR', confidence: Math.round(ocr.confidence), ocrAgreement: ocr.ocrAgreement };
   } catch { /* The missing size is reported with the other drawing checks. */ }
   return undefined;
+}
+
+export async function verifyMatchingText(page, evidence, template, getOcr) {
+  const results = [];
+  for (const [index, criterion] of (template.criteria ?? []).entries()) {
+    if (criterion.purpose !== 'verify' && criterion.purpose !== 'both') continue;
+    const field = criterion.scope === 'area' ? `match-${index}` : criterion.scope === 'titleBlock' ? 'titleBlock' : '';
+    const box = field ? template.boxes[field] : null;
+    const expected = canonical(criterion.text);
+    let text = canonical(box ? evidence.textIn(box) : evidence.text);
+    let source = text ? 'PDF text / SHX' : '';
+    if (!text && box) {
+      try {
+        const ocr = await readCrop(page, box, 'title', await getOcr(), value => canonical(value).includes(expected));
+        text = canonical(ocr.text);
+        if (text) source = `OCR · ${Math.round(ocr.confidence)}%`;
+      } catch { /* Report unreadable evidence through the matching-text check. */ }
+    }
+    results.push({ index, field, status: !text ? 'unread' : text.includes(expected) ? 'found' : 'missing', source });
+  }
+  return results;
 }
 
 export async function extractPage(page, evidence, template, rules, getOcr) {

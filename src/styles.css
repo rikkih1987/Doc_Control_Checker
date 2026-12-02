@@ -252,3 +252,21 @@ button.destructive-action:enabled:hover { background: #f9e2e0; }
 button.selection-action, .file-button.selection-action { border: 2px solid #587b75; }
 button.selection-action[aria-pressed=true] { border-color: #006456; background: #dcefe8; }
 .field-evidence { margin-top: .18rem; font-size: .7rem; color: #4c626a; }
+
+.workspace[data-step=compare] { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+#compare-panel .panel-header, #compare-panel .register-controls { flex-wrap: wrap; }
+#compare-filter { width: auto; }
+#comparison-results td { min-width: 7rem; }
+#comparison-results [data-kind=discrepancy] .compare-value,
+#comparison-results [data-kind=missing] td,
+#comparison-results [data-kind=unexpected] td { background: #fff4db; }
+#comparison-results [data-kind=duplicate] td,
+#comparison-results [data-kind=unidentified] td,
+#comparison-results [data-kind=pending] td { background: #f4f5fa; }
+#comparison-results .value-link { font-weight: 650; }
+@media (min-width: 961px) {
+  #compare-panel { grid-column: 1; grid-row: 2; }
+}
+@media (max-width: 960px) {
+  .workspace[data-step=compare] { grid-template-columns: minmax(0, 1fr); }
+}

@@ -49,7 +49,7 @@ export function parseTemplate(value) {
       if (typeof item?.text !== 'string' || !item.text.trim()) throw new Error('Enter text for each matching phrase or remove it.');
       return { text: item.text.trim().slice(0, 100),
         scope: ['page', 'titleBlock', 'area', 'legacy'].includes(item.scope) ? item.scope : 'page',
-        required: item.required !== false };
+        required: item.required !== false, purpose: ['verify', 'both'].includes(item.purpose) ? item.purpose : 'layout' };
     });
   const keyOutline = value.keyOutline && typeof value.keyOutline.reference === 'string' &&
     value.keyOutline.reference.length <= 450_000 &&
@@ -177,6 +177,7 @@ export function matchTemplate(candidates, evidence, sizes = new Map()) {
     const text = canonical(evidence.text);
     const criteria = template.criteria ?? [];
     for (const [index, criterion] of criteria.entries()) {
+      if (criterion.purpose === 'verify') continue;
       const box = criterion.scope === 'area' ? template.boxes[`match-${index}`] :
         ['titleBlock', 'legacy'].includes(criterion.scope) ? template.boxes.titleBlock : null;
       const scoped = canonical(box ? evidence.textIn(box) : '');
@@ -187,7 +188,7 @@ export function matchTemplate(candidates, evidence, sizes = new Map()) {
       if (found && criterion.scope === 'legacy' && scoped.includes(canonical(criterion.text))) points += 2;
     }
     let warning = '';
-    if (!text && criteria.some(item => item.required)) {
+    if (!text && criteria.some(item => item.required && item.purpose !== 'verify')) {
       warning = 'Required matching text could not be verified from this page.';
     } else if (template.size && !matchesSize && !matchesPrinted) {
       warning = `Used “${template.name}” provisionally. PDF page size is ${pdfSizeLabel(evidence.size)}. Check the layout and its saved dimensions.`;

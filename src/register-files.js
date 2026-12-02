@@ -14,12 +14,13 @@ const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sh
 const metadata = ['Source PDF', 'Page', 'Template', 'Review outcome', 'Confirmed at', 'Issue comparison',
   'Previous revision', 'Previous title', 'Previous status', 'History revision', 'History date',
   'History description', 'History source', 'Exceptions', 'Check decisions', 'Relative PDF path'];
+const matchingHeading = 'Matching text';
 const sizeHeadings = ['Printed sheet size', 'Printed size source', 'PDF page size', 'Sheet-size check'];
 const presenceHeadings = presenceFields.map(field => `${field.label} presence`);
 
 export function validateExportHeadings(rules) {
   if (!rules.columnsConfigured) return;
-  const reserved = new Set([...metadata, ...sizeHeadings, ...presenceHeadings,
+  const reserved = new Set([...metadata, ...sizeHeadings, ...presenceHeadings, matchingHeading,
     ...rules.columns.flatMap(({ label }) => [`Evidence · ${label}`, `Source · ${label}`])].map(canonical));
   const conflict = rules.columns.find(({ label }) => reserved.has(canonical(label)));
   if (conflict) throw new Error(`Choose a different export heading for “${conflict.label}”. The register already uses it.`);
@@ -169,7 +170,7 @@ function registerRows(rows, rules) {
   const automaticCustom = rules.columnsConfigured ? new Map() : custom;
   const presenceColumns = presenceFields.filter(({ id }) => rows.some(row => row.template?.boxes?.[id]));
   return [[...rules.columns.map(column => column.label), ...metadata,
-    ...sizeHeadings,
+    ...sizeHeadings, matchingHeading,
     ...auditFields.flatMap(field => [`Evidence · ${field.label}`, `Source · ${field.label}`]),
     ...[...automaticCustom.values()].flatMap(label => [`Custom · ${label}`, `Evidence · Custom · ${label}`, `Source · Custom · ${label}`]),
     ...presenceColumns.map(({ label }) => `${label} presence`)],
@@ -188,6 +189,7 @@ function registerRows(rows, rules) {
       }).join('\n'), row.input.path ?? '',
       row.sheetSize?.printed?.code ?? '', row.sheetSize?.printed?.source === 'OCR' ? describeReadSource({ ...row.sheetSize.printed, source: `OCR · ${row.sheetSize.printed.confidence}%` }) : row.sheetSize?.printed?.source ?? '', pdfSizeLabel(row.sheetSize?.pdf),
       sizeCheck(row.sheetSize) || (row.sheetSize?.printed ? 'Matches' : ''),
+      (row.matchingText ?? []).map(result => `${row.template?.criteria?.[result.index]?.text ?? ''} · ${result.status} · ${result.source}`).join('\n'),
       ...auditFields.flatMap(({ id }) => [row.values[rowField(id)]?.value ?? '', describeReadSource(row.values[rowField(id)])]),
       ...[...automaticCustom.keys()].flatMap(label => {
         const id = customFields.get(`custom:${label}`);
@@ -243,9 +245,9 @@ export function saveSession({ inputs, rows, rules, templates, baseline, expected
   };
   return {
     version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected, snapshots,
-    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize }) => ({
+    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize, matchingText }) => ({
       inputKey: input.key, number, templateIndex: indexTemplate(template), values, history, confirmed,
-      error, templateWarning, presence, decisions, sheetSize,
+      error, templateWarning, presence, decisions, sheetSize, matchingText,
     })),
   };
 }
@@ -296,6 +298,10 @@ export function parseSession(data) {
         .filter(([key, decision]) => key.startsWith('[') && key.length < 12_000 && ['approve', 'reject', 'ignore'].includes(decision?.outcome))
         .map(([key, decision]) => [key, { outcome: decision.outcome, reason: short(decision.reason, 1000), at: short(decision.at, 40) }])),
       presence: checkedPresence(item.presence),
+      matchingText: (Array.isArray(item.matchingText) ? item.matchingText : []).slice(0, 40)
+        .filter(result => Number.isInteger(result?.index) && template?.criteria?.[result.index] &&
+          ['found', 'missing', 'unread'].includes(result.status))
+        .map(result => ({ index: result.index, field: short(result.field, 40), status: result.status, source: short(result.source, 120) })),
       confirmed: item.confirmed ? { at: short(item.confirmed.at), issueKey: short(item.confirmed.issueKey, 40_000) } : null,
       error: short(item.error), templateWarning: short(item.templateWarning),
     };

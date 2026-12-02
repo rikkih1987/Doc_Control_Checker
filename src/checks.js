@@ -176,6 +176,13 @@ export function checkRegister(rows, rules, baseline, previousPack) {
         }
       }
     }
+    for (const result of row.matchingText ?? []) {
+      const criterion = row.template?.criteria?.[result.index];
+      if (!criterion?.required || result.status === 'found') continue;
+      const text = result.status === 'unread' ? `Could not read text to verify “${criterion.text}”.` :
+        `Required matching text “${criterion.text}” was not found.`;
+      flag(result.field, text, `Matching text · ${criterion.text}`);
+    }
     for (const { id, label } of presenceFields) {
       if (!row.template?.boxes?.[id] || row.error) continue;
       const result = row.presence?.[id];

@@ -20,6 +20,7 @@
           <button type="button" id="step-verification">2. Drawing checks &amp; verification</button>
           <button type="button" id="step-files">3. Pick PDFs</button>
           <button type="button" id="step-review">4. Review register</button>
+          <button type="button" id="step-compare">5. Compare against register</button>
         </div>
         <div class="actions">
           <label class="file-button">Open session<input id="open-session" type="file" accept=".json" aria-label="Open session"></label>
@@ -125,7 +126,7 @@
                   <p class="hint" id="matching-template"></p>
                   <details class="section-card">
                     <summary id="matching-text" class="section-heading">Matching text</summary>
-                    <p class="hint">Add phrases that identify this layout. Matching is tested per PDF page.</p>
+                    <p class="hint">Choose whether each phrase identifies the layout, verifies the extracted sheet or does both.</p>
                     <button id="add-match" type="button">Add matching phrase</button>
                     <div id="match-fields"></div>
                   </details>
@@ -201,9 +202,8 @@
               <button id="filter-reviewed" type="button">Reviewed</button>
             </div>
             <div class="actions">
-              <label class="file-button">Compare previous issue<input id="previous-register" type="file" accept=".csv,.xlsx" aria-label="Compare previous issue"></label>
               <label class="file-button" id="previous-pdfs-label">Compare previous PDFs<input id="previous-pdfs" type="file" accept=".pdf,application/pdf" multiple aria-label="Compare previous PDFs"></label>
-              <button id="clear-baseline" class="destructive-action" type="button" hidden>Clear comparison</button>
+              <button id="clear-previous-pdfs" class="destructive-action" type="button" hidden>Clear previous PDFs</button>
             </div>
           </div>
           <div class="register-controls" id="bulk-tools">
@@ -218,7 +218,30 @@
           <p id="register-empty" class="register-note" hidden></p>
           <div class="table-wrap"><table id="results-table"><thead><tr id="result-headers"></tr></thead><tbody id="result-rows"></tbody></table></div>
           <div id="selected-checks" class="register-note" hidden></div>
-          <div id="missing-previous" class="register-note" hidden></div>
+          <div class="register-controls"><button type="button" id="next-compare" class="primary">Continue to comparison</button></div>
+        </section>
+        <section id="compare-panel" class="panel" aria-labelledby="compare-title" hidden>
+          <div class="panel-header">
+            <div><h2 id="compare-title">Compare against register</h2><p id="compare-source" class="hint"></p></div>
+            <div class="actions">
+              <label class="file-button selection-action">Choose reference register<input id="previous-register" type="file" accept=".csv,.xlsx" aria-label="Choose comparison register"></label>
+              <button id="clear-baseline" class="destructive-action" type="button" hidden>Clear comparison</button>
+            </div>
+          </div>
+          <div class="register-controls">
+            <p id="compare-summary" class="hint" aria-live="polite"></p>
+            <div class="actions">
+              <label>Show <select id="compare-filter"><option value="issues">Discrepancies</option><option value="all">All results</option></select></label>
+              <button type="button" id="export-comparison">Export comparison CSV</button>
+            </div>
+          </div>
+          <p id="compare-note" class="register-note" hidden></p>
+          <div class="table-wrap">
+            <table id="comparison-results" hidden>
+              <thead><tr><th>Drawing</th><th>Result</th><th>Field</th><th>Expected</th><th>Extracted</th></tr></thead>
+              <tbody id="comparison-rows"></tbody>
+            </table>
+          </div>
         </section>
         <section class="panel viewer" aria-labelledby="preview-title">
           <div class="panel-header">

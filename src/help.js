@@ -1,4 +1,5 @@
 const guidance = new Map(Object.entries({
+  'step-compare': 'Compare extracted drawing values with the expected values in the reference register.',
   'step-verification': 'Configure drawing checks, matching phrases and reference-register mappings.',
   'step-template': 'Choose a saved project profile or configure its templates, checks and key plans.',
   'step-files': 'Load individual PDFs or pick a folder, including its subfolders.',
@@ -14,7 +15,7 @@ const guidance = new Map(Object.entries({
   'test-template': 'Read this setup page using the current layout and show the values and sources.',
   'set-title-block': 'Draw around the entire title block. This area is used for fitting and scoped text searches.',
   'add-capture-field': 'Choose a standard field or add a custom one, then map where it appears on the sheet.',
-  'matching-text': 'Identify the layout with phrases found on the same page.',
+  'matching-text': 'Use phrases to select a layout, verify a sheet, or do both.',
   'add-check': 'Build a rule for a standard field or a custom field from the profile’s layouts.',
   'add-match': 'Add a phrase that identifies the layout. Required phrases must match when the page has readable text.',
   'next-files': 'Continue to the PDF picker with these settings.',
@@ -151,6 +152,11 @@ const stepHelp = {
     'If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract.',
     'Use Group by check or Quick review to handle repeating checks together. Ignore all similar records the reason against the outstanding instances in this register.',
     'OCR confidence comes from the text reader. A reference-match percentage describes visual similarity for a key plan or north arrow.',
+  ]],
+  compare: ['Compare with the plan', [
+    'Choose the reference register. Set or change its row and column mapping in Drawing checks & verification.',
+    'The comparison lists the expected and extracted values, drawing numbers missing from the pack, and unexpected drawings.',
+    'Resolve duplicate or unidentified drawings before relying on the missing list. Select a drawing to inspect its PDF evidence.',
   ]],
   sheet: ['Review this sheet', [
     'Choose a title-block template and re-extract if the fields are empty or misaligned.',
