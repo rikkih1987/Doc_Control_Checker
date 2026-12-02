@@ -1,6 +1,7 @@
 import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFWorker, Util } from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker, OEM, PSM } from 'tesseract.js';
+import { parsePaperSize } from './sheet-size.js';
 import { extractionFields, parseRevisionHistory, validFormat } from './checks.js';
 
 const standalone = document.getElementById('standalone-assets');
@@ -139,6 +140,19 @@ export async function readPageEvidence(page) {
       readRegion(items, template.boxes[id]) || readRegion(shxItems, template.boxes[id]), id)).length,
     items, shxItems,
   };
+}
+
+export async function readPrintedSize(page, evidence, box, getOcr) {
+  for (const [items, source] of [[evidence.items, 'PDF text'], [evidence.shxItems, 'SHX comment']]) {
+    const code = parsePaperSize(readRegion(items, box));
+    if (code) return { code, source, confidence: 100 };
+  }
+  try {
+    const ocr = await readCrop(page, box, 'sheetSize', await getOcr(), parsePaperSize);
+    const code = parsePaperSize(ocr.text);
+    if (code) return { code, source: 'OCR', confidence: Math.round(ocr.confidence) };
+  } catch { /* The missing size is reported with the other drawing checks. */ }
+  return undefined;
 }
 
 export async function extractPage(page, evidence, template, rules, getOcr) {

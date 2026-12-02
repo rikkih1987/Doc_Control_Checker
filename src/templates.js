@@ -1,3 +1,4 @@
+import { paperSizes, pdfPaperSize, pdfSizeLabel, sheetSizeField } from './sheet-size.js';
 import { canonical, captureFields } from './checks.js';
 import { colours, fieldColour, isCustomField, isKeyPlan, titleBlockField } from './layout-fields.js';
 
@@ -53,7 +54,7 @@ export function parseTemplate(value) {
     /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(value.keyOutline.reference)
     ? { reference: value.keyOutline.reference } : null;
   const boxes = {};
-  for (const { id } of [titleBlockField, { id: 'keyOutline' },
+  for (const { id } of [titleBlockField, sheetSizeField, { id: 'keyOutline' },
     ...criteria.map((_, index) => ({ id: `match-${index}` })), ...fields, ...keyPlans]) {
     const box = value.boxes[id];
     if (!box) continue;
@@ -77,6 +78,7 @@ export function parseTemplate(value) {
     version: 4, name: value.name.trim(), boxes, fields, keyPlans, keyOutline, criteria,
     size: size && Number.isFinite(size.width) && Number.isFinite(size.height) &&
       size.width > 0 && size.height > 0 ? { width: size.width, height: size.height } : null,
+    sheetFormat: Object.hasOwn(paperSizes, value.sheetFormat) ? value.sheetFormat : '',
     historyOrder: value.historyOrder === 'bottom' ? 'bottom' : 'top',
   };
 }
@@ -132,14 +134,20 @@ export function toCsv(rows) {
 }
 
 
-export function matchTemplate(candidates, evidence) {
-  if (!candidates.length) return { warning: 'Choose a title-block template for this sheet.' };
+export function matchTemplate(candidates, evidence, sizes = new Map()) {
+  if (!candidates.length) return { warning: 'No mapped layout is available. Save a template before extracting.' };
+  const printedCodes = new Set([...sizes.values()].filter(size => size && size.confidence >= 65).map(size => size.code));
+  const measured = pdfPaperSize(evidence.size);
   const scores = candidates.flatMap(template => {
+    const expected = template.sheetFormat || pdfPaperSize(template.size);
     const matchesSize = template.size && ['width', 'height'].every(axis =>
       Math.abs(evidence.size[axis] - template.size[axis]) / template.size[axis] < 0.03);
-    if (template.size && !matchesSize) return [];
+    const printed = sizes.get(template);
+    const usePrinted = expected && printedCodes.size === 1 && printed?.confidence >= 65;
+    const matchesPrinted = usePrinted && printed.code === expected;
+    let points = matchesSize || (expected && measured === expected) ? 3 : template.size ? -2 : 0;
+    if (usePrinted) points += matchesPrinted ? 12 : -6;
     const text = canonical(evidence.text);
-    let points = 0;
     const criteria = template.criteria ?? [];
     for (const [index, criterion] of criteria.entries()) {
       const box = criterion.scope === 'area' ? template.boxes[`match-${index}`] :
@@ -151,13 +159,18 @@ export function matchTemplate(candidates, evidence) {
       if (found) points += criterion.required ? 4 : 2;
       if (found && criterion.scope === 'legacy' && scoped.includes(canonical(criterion.text))) points += 2;
     }
-    const warning = !text && criteria.some(item => item.required)
-      ? 'Required matching text could not be verified from this page.' : '';
-    return [{ template, score: (matchesSize ? 2 : 0) + points + evidence.coverage(template), warning }];
+    let warning = '';
+    if (!text && criteria.some(item => item.required)) {
+      warning = 'Required matching text could not be verified from this page.';
+    } else if (template.size && !matchesSize && !matchesPrinted) {
+      warning = `Used “${template.name}” provisionally. PDF page size is ${pdfSizeLabel(evidence.size)}. Check the layout and its saved dimensions.`;
+    }
+    return [{ template, score: points + Math.min(5, evidence.coverage(template)), warning }];
   }).sort((first, second) => second.score - first.score);
-  if (!scores.length || (scores[1] && scores[0].score - scores[1].score < 1)) {
-    return { warning: 'Template match is uncertain. Select a template and re-extract this sheet.' };
+  if (!scores.length) return { warning: 'No layout matched its required phrases. Check Matching text or assign a layout and re-extract.' };
+  if (scores[1] && scores[0].score - scores[1].score < 1) {
+    return { warning: `Layout match is uncertain between “${scores[0].template.name}” and “${scores[1].template.name}”. Assign a layout and re-extract.` };
   }
   const { template, score, warning } = scores[0];
-  return { template, warning: warning || (score === 0 && candidates.length > 1 ? 'Verify the suggested template against the sheet.' : '') };
+  return { template, warning: warning || (score <= 0 && candidates.length > 1 ? 'Verify the suggested template against the sheet.' : '') };
 }

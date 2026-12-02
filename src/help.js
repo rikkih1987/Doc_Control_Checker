@@ -11,6 +11,8 @@ const guidance = new Map(Object.entries({
   'save-template': 'Save these capture areas to the current profile draft.',
   'export-template': 'Save this layout as a JSON file that others can import.',
   'use-sheet-size': 'Match this layout only to sheets of the previewed size.',
+  'map-sheet-size': 'Draw a box around the printed size, such as A0 or A1.',
+  'test-template': 'Read this setup page using the current layout and show the values and sources.',
   'set-title-block': 'Draw around the entire title block. This area is used for fitting and scoped text searches.',
   'add-capture-field': 'Choose a standard field or add a custom one, then map where it appears on the sheet.',
   'matching-text': 'Identify the layout with phrases found on the same page.',
@@ -130,4 +132,35 @@ export function installHelp() {
   new MutationObserver(() => {
     if (active && !active.target.isConnected) dismiss();
   }).observe(main, { childList: true, subtree: true });
+}
+
+const stepHelp = {
+  template: ['Map your layout', [
+    'Choose a representative setup PDF and map the title-block fields. The magnifier follows the pointer while you draw.',
+    'Map the printed sheet size on each layout and choose its expected size, or use the saved PDF dimensions. Run Test setup drawing to see what each crop reads.',
+    'Drawing number masks are optional format rules. For S-MY2-2022A-6.1, a mask could be S-MY#-####@-#.#. Leave the setting blank if the project has no fixed format.',
+  ]],
+  files: ['Load and extract', [
+    'Add the issue PDFs or pick a folder. The setup PDF stays outside the register.',
+    'DumbleDoc uses the measured PDF dimensions, mapped size text and layout evidence to choose a template. Re-extract loaded sheets after changing your templates.',
+  ]],
+  review: ['Review the register', [
+    'Select a value or a flagged check to see its evidence. Printed size comes from the mapped title block. PDF size comes from the page dimensions.',
+    'If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract.',
+    'Use Quick review to move through outstanding checks.',
+  ]],
+  sheet: ['Review this sheet', [
+    'Choose a title-block template and re-extract if the fields are empty or misaligned.',
+    'Select a source to inspect the mapped crop. Correct extracted values against the drawing and confirm the sheet when reviewed.',
+  ]],
+};
+
+export function updateStepHelp(step) {
+  const [label, tips] = stepHelp[step];
+  document.getElementById('step-help-title').textContent = `Help · ${label}`;
+  document.getElementById('step-help-body').replaceChildren(...tips.map(text => {
+    const item = document.createElement('li');
+    item.textContent = text;
+    return item;
+  }));
 }

@@ -35,6 +35,9 @@
         <progress id="progress" aria-label="Extraction progress" hidden></progress>
       </div>
       <section class="workspace" id="workspace" data-step="template" aria-label="Drawing workspace">
+        <aside class="panel step-help" aria-label="Contextual help">
+          <details id="step-help"><summary id="step-help-title">Help</summary><ul id="step-help-body"></ul></details>
+        </aside>
         <aside class="setup panel">
           <section id="files-panel">
             <h2>Drawing PDFs</h2>
@@ -51,6 +54,7 @@
               <button id="save-expected" type="button">Apply expected list</button>
             </details>
             <button type="button" class="primary run-button" id="scan">Extract drawing data</button>
+            <button type="button" class="run-button" id="rescan" hidden>Re-extract loaded sheets</button>
           </section>
           <section id="template-panel" hidden>
             <h2>Project profile</h2>
@@ -80,17 +84,27 @@
               <label class="file-button">Import template<input id="import-template" type="file" accept=".json" aria-label="Import template JSON"></label>
             </div>
             <label class="stack">Template name<input id="template-name" maxlength="80" value="HDR title block"></label>
+            <details class="advanced-layout"><summary>Advanced options</summary>
             <details>
               <summary id="matching-text">Matching text</summary>
               <p class="hint">Add phrases that identify this layout. Matching is tested per PDF page.</p>
               <button id="add-match" type="button">Add matching phrase</button>
               <div id="match-fields"></div>
             </details>
+            </details>
             <div class="actions">
               <button type="button" id="use-sheet-size">Use preview sheet size</button>
               <button type="button" id="clear-sheet-size">Any size</button>
             </div>
             <p class="hint" id="template-size"></p>
+            <label class="stack">Expected printed sheet size<select id="sheet-format">
+              <option value="">Infer from template dimensions</option>
+            </select></label>
+            <div class="actions">
+              <button type="button" id="map-sheet-size">Map printed sheet size</button>
+              <button type="button" id="clear-printed-size">Clear size area</button>
+            </div>
+            <p class="hint">Draw around the size in the title block, such as A0. DumbleDoc reads PDF text first and uses OCR when needed.</p>
             <div class="actions">
               <button type="button" id="set-title-block">Set title block area</button>
               <button type="button" id="clear-title-block">Clear area</button>
@@ -119,7 +133,7 @@
               <form id="project-form">
                 <fieldset><legend>Required drawing fields</legend><div id="required-fields"></div></fieldset>
                 <label>Drawing number masks <input name="masks" placeholder="e.g. RX-HDR-@@-##-DR-S-####"></label>
-                <p class="hint">Use # for digit, @ for letter, ? for either and a trailing * for any suffix. Separate masks with commas.</p>
+                <p class="hint">Optional format check for the extracted drawing number. Leave blank if numbers vary. Use # for a digit, @ for a letter, ? for either and a trailing * for any suffix. Separate alternatives with commas.</p>
                 <label>Allowed revisions <input name="revisions" placeholder="e.g. P01, P02, C01"></label>
                 <label>Allowed statuses <input name="statuses" placeholder="e.g. S0, S2, A1"></label>
                 <div class="stack">
@@ -140,6 +154,8 @@
                 <button type="submit">Apply project rules</button>
               </form>
             </details>
+            <button type="button" class="run-button" id="test-template">Test setup drawing</button>
+            <div id="setup-test" class="register-note" aria-live="polite" hidden></div>
             <button type="button" class="primary run-button" id="next-files">Pick PDFs</button>
           </section>
         </aside>
@@ -194,6 +210,7 @@
             </div>
           </div>
           <p class="viewer-gestures hint">Scroll to zoom · Hold the mouse wheel and drag to pan</p>
+          <div id="capture-loupe" class="capture-loupe" aria-hidden="true" hidden><canvas id="loupe-canvas" width="288" height="288"></canvas></div>
           <div id="preview" class="preview">
             <p id="preview-empty" class="empty">Open a PDF to preview its sheets.</p>
             <div id="sheet" class="sheet" hidden><canvas id="page-canvas"></canvas><div id="regions" class="regions"></div></div>

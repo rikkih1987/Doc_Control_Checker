@@ -1,4 +1,4 @@
-import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, renderPreview, renderRegionPreview } from './extraction.js';
+import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview } from './extraction.js';
 import { canonical, captureFields, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, reviewFields, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, storageKey, workspaceKey } from './templates.js';
 import { exportRegister, importBaseline, parseSession, saveSession } from './register-files.js';
@@ -9,9 +9,11 @@ import { colours, fieldColour, isCustomField, isKeyPlan, keyPlanOutcomes, titleB
 
 import { blockingIssues, decisionFor, issueKey, openIssues, saveDecision } from './review-decisions.js';
 import { recogniseKeyPlan } from './key-recognition.js';
-import { installHelp } from './help.js';
+import { installHelp, updateStepHelp } from './help.js';
+import { paperSizes, pdfSizeLabel, sheetSizeField, sizeCheck } from './sheet-size.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
+ui['sheet-format'].append(...Object.keys(paperSizes).map(size => new Option(size, size)));
 const resultsPanel = document.querySelector('.results');
 const setupPanel = document.querySelector('.setup');
 
@@ -39,6 +41,7 @@ let zoom = 1;
 let activeField = fields[0].id;
 let selectedResult;
 let drawing;
+let loupeFrame = 0;
 let previewRevision = 0;
 let previewTask;
 let previewPage;
@@ -104,6 +107,10 @@ function updateControls() {
   }
   const setupReady = !!setupDocument && activeDocument === setupDocument && !!previewPage && !ui.sheet.hidden;
   ui['map-key-outline'].disabled = busy || !setupReady;
+  ui['map-sheet-size'].disabled = busy || !setupReady;
+  ui['map-sheet-size'].setAttribute('aria-pressed', String(activeField === sheetSizeField.id));
+  ui['clear-printed-size'].disabled = busy || !template.boxes.sheetSize;
+  ui['test-template'].disabled = busy || !setupReady || !mapped;
   ui['capture-key-outline'].disabled = busy || grabbingReference || !previewPage || ui.sheet.hidden || !template.boxes.keyOutline;
   ui['outline-status'].textContent = template.keyOutline?.reference ? 'Empty outline saved in the draft.' :
     'Capture the building outline without hatching to enable recognition.';
@@ -116,6 +123,8 @@ function updateControls() {
   ui['use-sheet-size'].disabled = busy || !setupReady;
   ui['clear-sheet-size'].disabled = busy || !template.size;
   ui.scan.disabled = busy || !(mapped || templates.length) || !documents.size || pendingSheets() === 0;
+  ui.rescan.hidden = !results.length;
+  ui.rescan.disabled = busy || !(mapped || templates.length) || !results.some(row => documents.has(row.input.key));
   const reviewing = step === 'review' || step === 'sheet';
   const adjacent = offset => results.some(row => row.input === selectedRow?.input && row.number === pageNumber + offset);
   ui.prev.disabled = busy || (reviewing ? !adjacent(-1) : pageNumber <= 1 || !activeDocument);
@@ -196,7 +205,9 @@ function focusRegion() {
 }
 
 function currentBoxes() {
-  return selectedResult ? selectedResult.row.template?.boxes : template.boxes;
+  if (!selectedResult) return template.boxes;
+  const row = selectedResult.row;
+  return row.sheetSize?.box ? { ...row.template?.boxes, sheetSize: row.sheetSize.box } : row.template?.boxes;
 }
 
 function previewSpace() {
@@ -301,6 +312,7 @@ async function refreshPreview() {
 }
 
 async function showPage(entry, number, result) {
+  hideLoupe();
   const revision = ++previewRevision;
   clearTimeout(previewTimer);
   previewTask?.render.cancel();
@@ -399,6 +411,7 @@ ui.regions.addEventListener('pointerdown', event => {
   const start = position(event);
   drawing = { id: activeField, pointerId: event.pointerId, start, box: { ...start, width: 0, height: 0 } };
   drawRegions();
+  updateLoupe(event);
 });
 
 function moveBox(event) {
@@ -413,21 +426,64 @@ function moveBox(event) {
   drawRegions();
 }
 
-ui.regions.addEventListener('pointermove', moveBox);
+function hideLoupe() {
+  cancelAnimationFrame(loupeFrame);
+  ui['capture-loupe'].hidden = true;
+}
+
+function updateLoupe(event) {
+  if (!ui.regions.classList.contains('editing') || (event.pointerType === 'touch' && !drawing)) return;
+  const preview = ui.preview.getBoundingClientRect();
+  if (event.clientX < preview.left || event.clientX > preview.right ||
+      event.clientY < preview.top || event.clientY > preview.bottom) {
+    hideLoupe();
+    return;
+  }
+  cancelAnimationFrame(loupeFrame);
+  loupeFrame = requestAnimationFrame(() => {
+    const page = ui['page-canvas'];
+    const sheet = ui.sheet.getBoundingClientRect();
+    if (!sheet.width || !sheet.height || !page.width) { hideLoupe(); return; }
+    const lens = ui['capture-loupe'];
+    const canvas = ui['loupe-canvas'];
+    const context = canvas.getContext('2d');
+    const diameter = 144, radius = diameter / 2;
+    const x = event.clientX - sheet.left, y = event.clientY - sheet.top;
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const span = (diameter - 2) / 3;
+    const sx = (x - span / 2) * page.width / sheet.width;
+    const sy = (y - span / 2) * page.height / sheet.height;
+    context.drawImage(page, sx, sy, span * page.width / sheet.width, span * page.height / sheet.height,
+      0, 0, canvas.width, canvas.height);
+    const gap = 22;
+    lens.style.left = Math.max(4, event.clientX + gap + diameter < window.innerWidth ?
+      event.clientX + gap : event.clientX - gap - diameter) + 'px';
+    lens.style.top = Math.max(4, Math.min(window.innerHeight - diameter - 4, event.clientY - radius)) + 'px';
+    lens.hidden = false;
+  });
+}
+
+ui.regions.addEventListener('pointermove', event => { moveBox(event); updateLoupe(event); });
+ui.regions.addEventListener('pointerleave', hideLoupe);
+ui.preview.addEventListener('scroll', hideLoupe, { passive: true });
 ui.regions.addEventListener('pointerup', event => {
   if (!drawing || event.pointerId !== drawing.pointerId) return;
   moveBox(event);
   if (drawing.box.width >= 0.001 && drawing.box.height >= 0.001) {
     template.boxes[drawing.id] = drawing.box;
+    ui['setup-test'].hidden = true;
     const mapped = captureDefinitions(template).find(field => field.id === drawing.id);
     message(`Mapped ${mapped.label.toLowerCase()}.`);
   }
   drawing = undefined;
+  hideLoupe();
   drawSetup();
   drawRegions();
   scheduleCheckpoint();
 });
 ui.regions.addEventListener('pointercancel', () => {
+  hideLoupe();
   drawing = undefined;
   drawRegions();
 });
@@ -435,7 +491,7 @@ ui.regions.addEventListener('pointercancel', () => {
 function currentTemplate() {
   return parseTemplate({
     ...template, name: ui['template-name'].value,
-    historyOrder: ui['history-order'].value,
+    historyOrder: ui['history-order'].value, sheetFormat: ui['sheet-format'].value,
   });
 }
 
@@ -458,6 +514,8 @@ function loadTemplate(loaded, source = templates.includes(loaded) ? `saved:${loa
   ui['template-name'].value = loaded.name;
   drawMatchingCriteria();
   ui['history-order'].value = loaded.historyOrder;
+  ui['sheet-format'].value = loaded.sheetFormat ?? '';
+  ui['setup-test'].hidden = true;
   updateTemplateList();
   drawSetup();
   drawRegions();
@@ -484,7 +542,7 @@ ui['saved-templates'].addEventListener('change', event => {
   const selection = event.target.value;
   if (selection.startsWith('example:')) {
     const name = selection.slice(8);
-    loadTemplate(newTemplate(`${name} title block`, { ...exampleSizes[name] }), selection);
+    loadTemplate({ ...newTemplate(`${name} title block`, { ...exampleSizes[name] }), sheetFormat: name }, selection);
     if (!setupDocument) message('Choose a setup PDF to map this example to your drawing.');
   } else {
     const saved = templates.find(item => `saved:${item.name}` === selection);
@@ -513,6 +571,9 @@ ui['use-sheet-size'].addEventListener('click', async () => {
     message('Could not read the preview sheet dimensions.');
   }
 });
+ui['map-sheet-size'].addEventListener('click', () => activateCapture(sheetSizeField.id));
+ui['clear-printed-size'].addEventListener('click', () => clearCapture(sheetSizeField.id));
+ui['sheet-format'].addEventListener('change', () => { ui['setup-test'].hidden = true; scheduleCheckpoint(); });
 ui['clear-sheet-size'].addEventListener('click', () => { template.size = null; drawSetup(); });
 ui['save-template'].addEventListener('click', () => {
   try {
@@ -545,6 +606,7 @@ onFile('setup-pdf', async file => {
     const { pdf } = await openPdf(file);
     const previous = setupDocument;
     setupDocument = { pdf, file };
+    ui['setup-test'].hidden = true;
     zoom = 1;
     await showPage(setupDocument, 1);
     if (previous) await previous.pdf.destroy().catch(() => {});
@@ -724,8 +786,22 @@ async function readSheet(entry, target, candidates, chosen, getOcr) {
   try {
     page = await entry.pdf.getPage(number);
     const evidence = await readPageEvidence(page);
-    const matched = chosen ? { template: chosen } : matchTemplate(candidates, evidence);
+    const sizes = new Map();
+    const crops = new Map();
+    for (const layout of chosen ? [chosen] : candidates) {
+      const box = layout.boxes.sheetSize;
+      if (!box) continue;
+      const key = [box.x, box.y, box.width, box.height].join(',');
+      if (!crops.has(key)) crops.set(key, await readPrintedSize(page, evidence, box, getOcr));
+      sizes.set(layout, crops.get(key));
+    }
+    const matched = chosen ? { template: chosen } : matchTemplate(candidates, evidence, sizes);
     row.template = matched.template ?? null;
+    const reliable = [...sizes].filter(([, reading]) => reading?.confidence >= 65);
+    const consensus = reliable.length && new Set(reliable.map(([, reading]) => reading.code)).size === 1
+      ? reliable[0] : null;
+    const sizeLayout = row.template?.boxes.sheetSize ? row.template : consensus?.[0];
+    row.sheetSize = { pdf: evidence.size, box: sizeLayout?.boxes.sheetSize, printed: sizes.get(sizeLayout) };
     row.templateWarning = matched.warning ?? '';
     if (row.template) {
       Object.assign(row, await extractPage(page, evidence, row.template, rules, getOcr));
@@ -802,6 +878,49 @@ ui.scan.addEventListener('click', () => {
   try { void runExtraction(rowsPending(), availableTemplates()); }
   catch (error) { message(error.message); }
 });
+ui.rescan.addEventListener('click', () => {
+  try {
+    const candidates = availableTemplates();
+    if (!window.confirm('Re-extract loaded sheets? Manual field edits are kept. Review decisions for those sheets are reset.')) return;
+    void runExtraction([...results.filter(row => documents.has(row.input.key)), ...rowsPending()], candidates);
+  } catch (error) { message(error.message); }
+});
+ui['test-template'].addEventListener('click', async () => {
+  let worker;
+  try {
+    const layout = currentTemplate();
+    busy = true;
+    refresh();
+    message('Reading the setup drawing…');
+    const row = await readSheet(setupDocument, {
+      input: { name: setupDocument.file.name }, number: setupPage,
+    }, [], layout, () => worker ??= createOcr());
+    const panel = ui['setup-test'];
+    const list = cell('dl');
+    for (const { id, label } of reviewFields(layout).filter(field => layout.boxes[field.id])) {
+      const result = row.values[id];
+      list.append(cell('dt', label), cell('dd', result ? `${result.value || 'Blank'} · ${result.source}` : 'Could not read'));
+    }
+    panel.replaceChildren(cell('h3', 'Setup test results'), list,
+      cell('p', sheetSizeSummary(row) || row.error || '', 'hint'));
+    panel.hidden = false;
+    message(row.error || 'Setup drawing tested. Review the values shown before extracting your issue pack.');
+  } catch (error) { message(error.message); }
+  finally {
+    if (worker) await worker.then(instance => instance.terminate()).catch(() => {});
+    busy = false;
+    refresh();
+  }
+});
+
+function sheetSizeSummary(row) {
+  if (!row.sheetSize) return '';
+  const { printed, pdf, box } = row.sheetSize;
+  return [
+    printed ? `Printed ${printed.code} · ${printed.source}` : box ? 'Printed size unread' : '',
+    `PDF ${pdfSizeLabel(pdf)}`, sizeCheck(row.sheetSize),
+  ].filter(Boolean).join(' · ');
+}
 
 const isFlagged = row => openIssues(row).length > 0;
 const cell = (tag, label, className) => {
@@ -813,6 +932,7 @@ const cell = (tag, label, className) => {
 
 function setStep(next) {
   step = next;
+  updateStepHelp(next);
   ui.workspace.dataset.step = next;
   setupPanel.hidden = next === 'review' || next === 'sheet';
   ui['files-panel'].hidden = next !== 'files';
@@ -875,7 +995,7 @@ function drawRegister() {
   const extraFields = [...new Map(results.flatMap(row => reviewFields(row.template)
     .filter(field => isCustomField(field.id)).map(field => [canonical(field.label), field.label]))).values()];
   const hasHistory = results.some(row => row.history);
-  const headers = ['Select', 'Drawing number', 'Title', 'Rev.', 'Status', 'Filename', 'Template',
+  const headers = ['Select', 'Drawing number', 'Title', 'Rev.', 'Status', 'Filename', 'Template', 'Printed size', 'PDF size',
     ...extraFields, ...(hasHistory ? ['Revision history'] : []), 'Checks',
     ...(hasKeyPlans ? ['Key plan'] : []), ...(baseline ? ['Change'] : [])];
   ui['result-headers'].replaceChildren(...headers.map(label => cell('th', label)));
@@ -900,7 +1020,9 @@ function drawRegister() {
     const selectCell = cell('td', '', 'select-cell');
     selectCell.append(selection);
     tr.append(selectCell, reference, registerValue(row, 'title'), registerValue(row, 'revision'), registerValue(row, 'status'),
-      registerValue(row, 'filename', row.input.name), registerValue(row, 'titleBlock', row.template?.name ?? 'Unassigned'));
+      registerValue(row, 'filename', row.input.name), registerValue(row, 'titleBlock', row.template?.name ?? 'Unassigned'),
+      registerValue(row, 'sheetSize', row.sheetSize?.printed?.code ?? (row.sheetSize?.box ? 'Unread' : '')),
+      registerValue(row, 'pdfSize', pdfSizeLabel(row.sheetSize?.pdf)));
     for (const label of extraFields) {
       const field = row.template?.fields.find(item => isCustomField(item.id) && canonical(item.label) === canonical(label));
       tr.append(field ? registerValue(row, field.id) : cell('td'));
@@ -1029,7 +1151,8 @@ function drawInspector() {
   updateInspectorChecks();
   const selectorLabel = cell('label', 'Title-block template', 'stack');
   const selector = document.createElement('select');
-  const candidates = [...templates];
+  let candidates;
+  try { candidates = [...availableTemplates()]; } catch { candidates = [...templates]; }
   if (row.template && !candidates.some(item => item.name === row.template.name)) candidates.push(row.template);
   selector.replaceChildren(new Option('Choose a template', ''), ...candidates.map(item => new Option(item.name, item.name)));
   selector.value = row.template?.name ?? '';
@@ -1043,6 +1166,7 @@ function drawInspector() {
   updateExtract();
   selectorLabel.append(selector);
   const elements = [cell('p', row.input.name, 'hint'), checks, selectorLabel, extract];
+  if (row.sheetSize) elements.push(cell('p', sheetSizeSummary(row), 'hint'));
   const comparison = comparisonButton(row);
   if (comparison) elements.push(comparison);
   if (row.template?.keyPlans?.length) {
@@ -1747,7 +1871,7 @@ async function compareKeyPlan(row, plan) {
 const outlineField = { id: 'keyOutline', label: 'Empty key plan outline', colour: '#465166' };
 
 function captureDefinitions(layout) {
-  return [titleBlockField, outlineField, ...(layout?.fields ?? []), ...(layout?.keyPlans ?? []),
+  return [titleBlockField, sheetSizeField, outlineField, ...(layout?.fields ?? []), ...(layout?.keyPlans ?? []),
     ...(layout?.criteria ?? []).map((criterion, index) => ({
       id: `match-${index}`, label: criterion.text || 'Matching phrase', colour: '#627419',
     }))];
@@ -1909,7 +2033,7 @@ ui['save-profile'].addEventListener('click', async () => {
 
 function registerValue(row, id, value = valueOf(row, id)) {
   const td = cell('td');
-  const mapped = row.template?.boxes[id];
+  const mapped = row.template?.boxes[id] ?? (id === 'sheetSize' ? row.sheetSize?.box : null);
   if (!value && !mapped) return td;
   td.className = 'value-cell';
   const control = button(value || '—', () => {
@@ -2002,6 +2126,13 @@ function drawCheckReview() {
   reason.addEventListener('input', update);
   update();
   const references = cell('div', '', 'actions');
+  if (actionable && !row.error && (!row.template || issue.text === row.templateWarning)) {
+    references.append(button('Assign layout in sheet review', () => {
+      currentCheck = undefined;
+      quick = false;
+      setStep('sheet');
+    }));
+  }
   const plan = row.template?.keyPlans?.find(item => item.id === issue.field);
   if (plan && actionable) {
     references.append(button('Compare key plan', () => void compareKeyPlan(row, plan)));

@@ -1,3 +1,4 @@
+import { parseSheetSizeEvidence, pdfSizeLabel, sizeCheck } from './sheet-size.js';
 import ExcelJS from 'exceljs';
 import { canonical, fields, parseRules, reviewFields, valueOf } from './checks.js';
 import { download, parseTemplate, toCsv } from './templates.js';
@@ -92,6 +93,7 @@ function registerRows(rows, rules) {
   }
   const keyPlans = rows.some(row => row.template?.keyPlans?.length);
   return [[...rules.columns.map(column => column.label), ...metadata,
+    'Printed sheet size', 'Printed size source', 'PDF page size', 'Sheet-size check',
     ...fields.flatMap(field => [`Evidence · ${field.label}`, `Source · ${field.label}`]),
     ...[...custom.values()].flatMap(label => [`Custom · ${label}`, `Evidence · Custom · ${label}`, `Source · Custom · ${label}`]),
     ...(keyPlans ? ['Key plan type', 'Key plan review', 'Key plan note'] : [])],
@@ -108,6 +110,8 @@ function registerRows(rows, rules) {
         const decision = decisionFor(row, issue);
         return decision ? [`${issue.text} · ${decision.outcome} · ${decision.reason} · ${decision.at}`] : [];
       }).join('\n'), row.input.path ?? '',
+      row.sheetSize?.printed?.code ?? '', row.sheetSize?.printed?.source ?? '', pdfSizeLabel(row.sheetSize?.pdf),
+      sizeCheck(row.sheetSize) || (row.sheetSize?.printed ? 'Matches' : ''),
       ...fields.flatMap(({ id }) => [row.values[id]?.value ?? '', row.values[id]?.source ?? '']),
       ...[...custom.keys()].flatMap(label => {
         const id = customFields.get(label);
@@ -141,7 +145,7 @@ export async function exportRegister(format, rows, rules, missing) {
     ['Source PDF', 'Page', 'Drawing number', 'Field', 'Check', 'Review outcome', 'Decision', 'Reason', 'Decision time'],
     ...rows.flatMap(row => row.issues.map(issue => [row.input.name, row.number, valueOf(row, 'number'),
       [...reviewFields(row.template), ...(row.template?.keyPlans ?? [])].find(field => field.id === issue.field)?.label ??
-        (issue.field === 'keyPlan' ? 'Key plan' : issue.field), issue.text, reviewOutcome(row),
+        (issue.field === 'keyPlan' ? 'Key plan' : issue.field === 'sheetSize' ? 'Printed sheet size' : issue.field), issue.text, reviewOutcome(row),
       decisionFor(row, issue)?.outcome ?? '', decisionFor(row, issue)?.reason ?? '', decisionFor(row, issue)?.at ?? ''])),
 
     ...missing.map(row => ['', '', row.number, '', 'Missing from current register', 'Previous issue']),
@@ -163,9 +167,9 @@ export function saveSession({ inputs, rows, rules, templates, baseline, expected
   };
   return {
     version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected, snapshots,
-    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, keyPlanReview, keyPlanSuggestion, decisions }) => ({
+    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, keyPlanReview, keyPlanSuggestion, decisions, sheetSize }) => ({
       inputKey: input.key, number, templateIndex: indexTemplate(template), values, history, confirmed,
-      error, templateWarning, keyPlanReview, keyPlanSuggestion, decisions,
+      error, templateWarning, keyPlanReview, keyPlanSuggestion, decisions, sheetSize,
     })),
   };
 }
@@ -208,7 +212,7 @@ export function parseSession(data) {
     const history = item.history && Object.fromEntries(['revision', 'date', 'description', 'source']
       .map(key => [key, short(item.history[key])]));
     return {
-      input, number, values, history, template,
+      input, number, values, history, template, sheetSize: parseSheetSizeEvidence(item.sheetSize),
       decisions: Object.fromEntries(Object.entries(item.decisions ?? {}).slice(0, 300)
         .filter(([key, decision]) => key.startsWith('[') && key.length < 12_000 && ['approve', 'reject'].includes(decision?.outcome))
         .map(([key, decision]) => [key, { outcome: decision.outcome, reason: short(decision.reason, 1000), at: short(decision.at, 40) }])),

@@ -1,3 +1,4 @@
+import { sizeCheck } from './sheet-size.js';
 import { fieldColour, isCustomField, keyPlanOutcomes } from './layout-fields.js';
 
 export const fields = [
@@ -137,7 +138,12 @@ export function checkRegister(rows, rules, baseline, previousPack) {
     const filenameFailure = filenameCheck(row.input.name, rules);
     if (filenameFailure) flag('filename', filenameFailure);
     if (row.templateWarning) flag('', row.templateWarning);
-    for (const { id, label, required } of reviewFields(row.template)) {
+    const sizeWarning = sizeCheck(row.sheetSize);
+    if (sizeWarning) flag('sheetSize', sizeWarning);
+    else if (row.sheetSize?.printed?.source === 'OCR' && row.sheetSize.printed.confidence < 75) {
+      flag('sheetSize', 'Verify the printed sheet size read by OCR.', false);
+    }
+    for (const { id, label, required } of row.template && !row.error ? reviewFields(row.template) : []) {
       const current = valueOf(row, id);
       const source = row.values[id];
       if (!current.trim() && (isCustomField(id) ? required : rules.required.includes(id))) flag(id, `${label} is required.`);
