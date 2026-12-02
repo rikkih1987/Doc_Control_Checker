@@ -52,6 +52,13 @@ const showDelay = 350;
 const leaveDelay = 160;
 
 export function installHelp() {
+  const about = document.getElementById('about-dialog');
+  document.getElementById('open-about').addEventListener('click', () => {
+    document.getElementById('about-build').textContent = document.getElementById('build-info').textContent;
+    if (!about.open) about.showModal();
+  });
+  document.getElementById('close-about').addEventListener('click', () => about.close());
+
   const main = document.querySelector('main');
   const tip = document.getElementById('help-tip');
   let active, showTimer, leaveTimer;
@@ -140,7 +147,7 @@ const stepHelp = {
   verification: ['Configure drawing checks', [
     'Tick the required drawing fields. Add rules for other extracted fields, such as allowed initials or a required checker name.',
     'Set matching phrases for the open template and use Advanced options for revision, suitability and filename rules.',
-    'Choose the reference workbook, map its worksheet, rows and columns, then use the mapped register. Save the profile to reuse the mapping with another workbook.',
+    'Choose the reference workbook, map its worksheet, rows and columns, and check the preview. Step 5 uses that workbook automatically. Save the profile to reuse the mapping on later runs.',
     'Drawing number masks are optional. S-MY#-####@-#.# matches S-MY2-2022A-6.1. Leave it blank if the project has no fixed format.',
   ]],
   files: ['Load and extract', [
@@ -154,8 +161,8 @@ const stepHelp = {
     'OCR confidence comes from the text reader. A reference-match percentage describes visual similarity for a key plan or north arrow.',
   ]],
   compare: ['Compare with the plan', [
-    'Choose the reference register. Set or change its row and column mapping in Drawing checks & verification.',
-    'The comparison lists the expected and extracted values, drawing numbers missing from the pack, and unexpected drawings.',
+    'Step 5 uses the workbook selected in Drawing checks & verification. Choose a register here if you need to load or replace it.',
+    'Drawing numbers pair the reference rows with the PDFs. Each mapped field shows both values. Use Matches, Not found or Inconsistent to filter the results.',
     'Resolve duplicate or unidentified drawings before relying on the missing list. Select a drawing to inspect its PDF evidence.',
   ]],
   sheet: ['Review this sheet', [

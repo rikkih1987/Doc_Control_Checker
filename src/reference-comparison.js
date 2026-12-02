@@ -1,13 +1,14 @@
 import { canonical, fields, valueOf } from './checks.js';
 
-export const comparisonLabels = {
-  discrepancy: 'Field discrepancy',
-  unexpected: 'Unexpected drawing',
-  missing: 'Missing from pack',
-  pending: 'Expected · not yet confirmed',
-  duplicate: 'Duplicate drawing number',
-  unidentified: 'Drawing number unread',
-  matched: 'Matches register',
+export const comparisonOutcomes = {
+  missing: { group: 'not-found', label: 'Drawing missing from PDFs' },
+  unexpected: { group: 'not-found', label: 'Drawing missing from reference' },
+  missingValue: { group: 'not-found', label: 'Value missing from PDF' },
+  discrepancy: { group: 'inconsistent', label: 'Values differ' },
+  pending: { group: 'review', label: 'Still to confirm' },
+  duplicate: { group: 'review', label: 'Duplicate drawing number' },
+  unidentified: { group: 'review', label: 'Drawing number unread' },
+  matched: { group: 'matches', label: 'Match' },
 };
 
 export function compareAgainstReference(rows, baseline, pending = 0) {
@@ -40,11 +41,15 @@ export function compareAgainstReference(rows, baseline, pending = 0) {
     } else if (!reference) {
       entries.push({ kind: 'unexpected', row, number, field: 'number', label: 'Drawing number', expected: '', extracted: number });
     } else {
-      const changes = fields.filter(({ id }) => id !== 'number' && reference[id] !== undefined &&
-        canonical(reference[id]) !== canonical(valueOf(row, id)));
-      if (!changes.length) entries.push({ kind: 'matched', row, number, field: 'number', label: '', expected: '', extracted: '' });
-      for (const { id, label } of changes) {
-        entries.push({ kind: 'discrepancy', row, number, field: id, label, expected: reference[id], extracted: valueOf(row, id) });
+      for (const { id, label } of fields) {
+        if (reference[id] === undefined) continue;
+        const expectedValue = reference[id];
+        const extracted = valueOf(row, id);
+        const referenceText = canonical(expectedValue);
+        const extractedText = canonical(extracted);
+        if (!referenceText && !extractedText) continue;
+        const kind = referenceText === extractedText ? 'matched' : extractedText ? 'discrepancy' : 'missingValue';
+        entries.push({ kind, row, number, field: id, label, expected: expectedValue, extracted });
       }
     }
   }
@@ -54,7 +59,7 @@ export function compareAgainstReference(rows, baseline, pending = 0) {
     entries.push({ kind: pending || unidentified ? 'pending' : 'missing', number: reference.number,
       field: 'number', label: 'Drawing number', expected: reference.number, extracted: '' });
   }
-  const order = Object.keys(comparisonLabels);
+  const order = Object.keys(comparisonOutcomes);
   entries.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
   return { entries, unidentified };
 }
