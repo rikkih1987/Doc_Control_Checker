@@ -135,3 +135,34 @@ textarea { min-width: 0; padding: .4rem; font: inherit; border: 1px solid var(--
 .comparison-pair canvas { display: block; height: auto; max-width: 100%; margin-top: .65rem; }
 @media (max-width: 600px) { .comparison-pair { grid-template-columns: 1fr; } }
 .results td.select-cell { min-width: auto; width: 2rem; }
+.viewer-gestures { padding: .35rem .8rem; border-bottom: 1px solid var(--border); }
+.field .capture-select { display: flex; align-items: center; gap: .35rem; min-width: 0; flex: 1; }
+.capture-swatch { display: inline-block; width: .75rem; height: .75rem; border-radius: 3px; background: var(--capture-colour); flex: 0 0 auto; }
+.capture-key-plan { display: grid; gap: .25rem; margin-bottom: .55rem; }
+.capture-key-plan .field { margin-bottom: 0; }
+.region {
+  border: 1px solid var(--capture-colour);
+  background: color-mix(in srgb, var(--capture-colour) 13%, transparent);
+}
+.region.active {
+  border: 2px solid var(--capture-colour);
+  background: color-mix(in srgb, var(--capture-colour) 24%, transparent);
+  box-shadow: 0 0 0 1px #fff;
+}
+.region.title-block { border-style: dashed; background: transparent; }
+.region.title-block.active { z-index: 0; box-shadow: none; }
+.region.key-plan { border-style: dotted; border-width: 2px; }
+#capture-editor, #key-plan-comparison {
+  max-width: calc(100vw - 2rem);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+#capture-editor { width: min(26rem, 92vw); }
+#capture-editor form { padding: 1rem; }
+#capture-editor::backdrop, #key-plan-comparison::backdrop { background: #102a2b9e; }
+#capture-editor-error { margin-top: .65rem; }
+.editor-actions { margin-top: .8rem; }
+#key-plan-comparison { width: min(65rem, 92vw); max-height: 90vh; }
+.comparison-pair img { display: block; max-width: 100%; height: auto; margin-top: .65rem; }
+.inspection-field label .capture-swatch, .actions button .capture-swatch { margin-right: .35rem; }

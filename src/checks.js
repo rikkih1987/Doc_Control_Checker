@@ -1,3 +1,5 @@
+import { fieldColour, isCustomField, keyPlanOutcomes } from './layout-fields.js';
+
 export const fields = [
   { id: 'number', label: 'Drawing number' },
   { id: 'title', label: 'Drawing title' },
@@ -5,7 +7,16 @@ export const fields = [
   { id: 'status', label: 'Status / suitability' },
 ];
 
-export const captureFields = [...fields, { id: 'history', label: 'Revision history' }];
+export const captureFields = [...fields, { id: 'history', label: 'Revision history' }]
+  .map((field, index) => ({ ...field, colour: fieldColour(index) }));
+
+export const extractionFields = template => (template?.fields ?? captureFields).filter(field => field.id !== 'history');
+
+export function reviewFields(template) {
+  const configured = extractionFields(template);
+  const ids = new Set(configured.map(field => field.id));
+  return [...configured, ...fields.filter(field => !ids.has(field.id))];
+}
 export const canonical = value => String(value ?? '').normalize('NFKC').trim().replace(/[–—]/g, '-').replace(/\s+/g, ' ').toUpperCase();
 export const valueOf = (row, id) => row.values[id]?.override ?? row.values[id]?.value ?? '';
 export const defaultRules = {
@@ -116,12 +127,24 @@ export function checkRegister(rows, rules, baseline, previousPack) {
     const flag = (field, text, blocking = true) => issues.push(blocking ? { field, text } : { field, text, blocking });
     if (row.error) flag('', row.error);
     if (row.templateWarning) flag('', row.templateWarning);
-    for (const { id, label } of fields) {
+    for (const { id, label, required } of reviewFields(row.template)) {
       const current = valueOf(row, id);
       const source = row.values[id];
-      if (!current.trim() && rules.required.includes(id)) flag(id, `${label} is required.`);
+      if (!current.trim() && (isCustomField(id) ? required : rules.required.includes(id))) flag(id, `${label} is required.`);
       else if (current.trim() && !validFormat(current, id, rules)) flag(id, `${label} does not match the project rules.`);
       if (source?.review && source.override === undefined) flag(id, `Check ${label.toLowerCase()} from ${source.source}.`, false);
+    }
+    if (row.template?.keyPlans?.length) {
+      const review = row.keyPlanReview;
+      const type = row.template.keyPlans.find(plan => plan.id === review?.typeId);
+      const exempt = review?.outcome === 'not-applicable' && review.note?.trim();
+      if (!exempt) {
+        if (!type || !review?.outcome || review.outcome === 'not-applicable') {
+          flag(type?.id ?? 'keyPlan', 'Review the key plan and select the expected type.');
+        } else if (review.outcome !== 'match') {
+          flag(type.id, `Key plan “${type.label}” · ${keyPlanOutcomes[review.outcome]}.`);
+        }
+      }
     }
     const number = canonical(valueOf(row, 'number'));
     if (counts.get(number) > 1) flag('number', `Duplicate drawing number “${valueOf(row, 'number')}”.`);

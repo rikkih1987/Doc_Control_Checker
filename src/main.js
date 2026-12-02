@@ -1,16 +1,20 @@
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, renderPreview, renderRegionPreview } from './extraction.js';
-import { canonical, captureFields, checkRegister, defaultRules, fields, ocrSuggestion, parseRules, valueOf } from './checks.js';
+import { canonical, captureFields, checkRegister, defaultRules, fields, ocrSuggestion, parseRules, reviewFields, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, storageKey, workspaceKey } from './templates.js';
 import { exportRegister, importBaseline, parseSession, saveSession } from './register-files.js';
 
 import { expectedPdfNames, indexPreviousPack, issueReadiness, titleBlockBounds } from './issue-pack.js';
 import { clearCheckpoint, readCheckpoint, writeCheckpoint } from './checkpoint.js';
+import { colours, fieldColour, isCustomField, isKeyPlan, keyPlanOutcomes, titleBlockField } from './layout-fields.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
 const resultsPanel = document.querySelector('.results');
 const setupPanel = document.querySelector('.setup');
 
-const newTemplate = () => ({ version: 2, name: 'HDR title block', boxes: {}, size: null, anchor: '', historyOrder: 'top' });
+const newTemplate = () => ({
+  version: 3, name: 'HDR title block', boxes: {}, fields: structuredClone(captureFields),
+  keyPlans: [], size: null, anchor: '', historyOrder: 'top',
+});
 let template = newTemplate();
 let templates = [];
 let rules = parseRules(defaultRules);
@@ -38,6 +42,9 @@ let expected = [];
 let profileName = '';
 let panMode = false;
 let dragPan;
+let editCapture;
+let keyPlanViewRevision = 0;
+let grabbingReference = false;
 let checkpoint;
 let checkpointTimer;
 let checkpointAvailable = false;
@@ -77,9 +84,13 @@ function button(label, onClick, attributes = {}) {
 function updateControls() {
   const mapped = Object.keys(template.boxes).length > 0;
   for (const control of document.querySelectorAll('.setup input, .setup select, .setup button, .workflow input, .workflow button')) {
-    if (control.closest('#fields, #documents, #column-settings')) continue;
+    if (control.closest('#fields, #key-plan-fields, #documents, #column-settings')) continue;
     control.disabled = busy;
   }
+  ui['set-title-block'].disabled = busy || !activeDocument;
+  ui['set-title-block'].textContent = template.boxes.titleBlock ? 'Redraw title block area' : 'Set title block area';
+  ui['set-title-block'].setAttribute('aria-pressed', String(activeField === titleBlockField.id));
+  ui['clear-title-block'].disabled = busy || !template.boxes.titleBlock;
   ui['save-template'].disabled = ui['export-template'].disabled = busy || !mapped;
   ui['delete-template'].disabled = busy || !templates.some(item => item.name === ui['saved-templates'].value);
   ui['use-sheet-size'].disabled = busy || !activeDocument;
@@ -108,6 +119,9 @@ function updateControls() {
   ui['pan-mode'].setAttribute('aria-pressed', String(panMode));
   ui.preview.classList.toggle('pannable', hasPage && canPan);
   ui.regions.classList.toggle('editing', Boolean(step === 'template' && activeField && !busy && !panMode));
+  for (const control of ui['key-plan-fields'].querySelectorAll('[data-capture-reference]')) {
+    control.disabled = busy || grabbingReference || !hasPage;
+  }
   ui['previous-pdfs'].disabled = busy || (!previousInputs.length && !templates.length && !Object.keys(template.boxes).length);
   ui['restore-checkpoint'].disabled = ui['clear-checkpoint'].disabled = busy;
 }
@@ -125,24 +139,16 @@ function drawSetup() {
     item.append(open, remove);
     return item;
   }));
-  ui.fields.replaceChildren(...captureFields.map(({ id, label }) => {
-    const row = document.createElement('div');
-    row.className = 'field';
-    const select = button(template.boxes[id] ? `${label} ✓` : label, () => {
-      activeField = id;
-      drawSetup();
-      drawRegions();
-    }, { 'aria-pressed': id === activeField });
-    const clear = button('×', () => {
-      delete template.boxes[id];
-      drawing = undefined;
-      drawSetup();
-      drawRegions();
-    }, { 'aria-label': `Clear ${label} capture box` });
-    select.disabled = busy;
-    clear.disabled = busy || !template.boxes[id];
-    row.append(select, clear);
-    return row;
+  ui.fields.replaceChildren(...template.fields.map(captureControls));
+  ui['key-plan-fields'].replaceChildren(...template.keyPlans.map(plan => {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'capture-key-plan';
+    const reference = button(plan.reference ? 'Replace reference' : 'Capture reference',
+      () => void captureReference(plan), { 'aria-label': `${plan.reference ? 'Replace' : 'Capture'} reference for ${plan.label}`,
+        'data-capture-reference': '' });
+    reference.hidden = !template.boxes[plan.id];
+    wrapper.append(captureControls(plan), reference);
+    return wrapper;
   }));
   ui['template-size'].textContent = template.size
     ? `Match size · ${Math.round(template.size.width * 25.4 / 72)} × ${Math.round(template.size.height * 25.4 / 72)} mm`
@@ -191,12 +197,16 @@ function fitPreview(box = { x: 0, y: 0, width: 1, height: 1 }) {
 function drawRegions() {
   ui.regions.replaceChildren();
   const boxes = currentBoxes() ?? {};
-  for (const { id, label } of captureFields) {
+  const layout = selectedResult ? selectedResult.row.template : template;
+  for (const { id, label, colour } of [titleBlockField, ...(layout?.fields ?? []), ...(layout?.keyPlans ?? [])]) {
     const box = drawing?.id === id ? drawing.box : boxes[id];
     if (!box) continue;
     const region = document.createElement('div');
     region.className = id === (selectedResult?.field ?? activeField) ? 'region active' : 'region';
     region.title = label;
+    region.classList.toggle('title-block', id === titleBlockField.id);
+    region.classList.toggle('key-plan', isKeyPlan(id));
+    region.style.setProperty('--capture-colour', colour);
     for (const [property, value] of Object.entries({
       left: box.x, top: box.y, width: box.width, height: box.height,
     })) region.style[property] = `${value * 100}%`;
@@ -251,7 +261,7 @@ async function refreshPreview() {
     ui['preview-empty'].hidden = true;
     if (firstPaint) {
       drawRegions();
-      if (selectedResult?.field) fitPreview(currentBoxes()?.[selectedResult.field]);
+      if (selectedResult?.field && currentBoxes()?.[selectedResult.field]) fitPreview(currentBoxes()[selectedResult.field]);
       updateControls();
     }
   } catch {
@@ -380,7 +390,8 @@ ui.regions.addEventListener('pointerup', event => {
   moveBox(event);
   if (drawing.box.width >= 0.001 && drawing.box.height >= 0.001) {
     template.boxes[drawing.id] = drawing.box;
-    message(`Mapped ${captureFields.find(field => field.id === drawing.id).label.toLowerCase()}.`);
+    const mapped = [titleBlockField, ...template.fields, ...template.keyPlans].find(field => field.id === drawing.id);
+    message(`Mapped ${mapped.label.toLowerCase()}.`);
   }
   drawing = undefined;
   drawSetup();
@@ -410,6 +421,7 @@ function updateTemplateList() {
 
 function loadTemplate(loaded) {
   template = structuredClone(loaded);
+  activeField = template.fields[0]?.id ?? titleBlockField.id;
   ui['template-name'].value = loaded.name;
   ui['template-anchor'].value = loaded.anchor;
   ui['history-order'].value = loaded.historyOrder;
@@ -520,14 +532,30 @@ ui['zoom-out'].addEventListener('click', () => { zoom = Math.max(minZoom, zoom /
 ui['zoom-in'].addEventListener('click', () => { zoom = Math.min(maxZoom, zoom * 1.35); resizeSheet(); focusRegion(); });
 ui['fit-sheet'].addEventListener('click', () => fitPreview());
 ui['fit-title-block'].addEventListener('click', () => fitPreview(titleBlockBounds(currentBoxes())));
+ui.preview.addEventListener('wheel', event => {
+  if (busy || !previewPage || ui.sheet.hidden || event.deltaY === 0) return;
+  event.preventDefault();
+  if (drawing || dragPan) return;
+  const before = ui.sheet.getBoundingClientRect();
+  const x = (event.clientX - before.left) / before.width;
+  const y = (event.clientY - before.top) / before.height;
+  const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 100 : event.deltaY;
+  zoom = Math.max(minZoom, Math.min(maxZoom, zoom * Math.exp(-Math.max(-150, Math.min(150, delta)) * .003)));
+  resizeSheet();
+  const after = ui.sheet.getBoundingClientRect();
+  ui.preview.scrollLeft += after.left + x * after.width - event.clientX;
+  ui.preview.scrollTop += after.top + y * after.height - event.clientY;
+}, { passive: false });
+
 ui['pan-mode'].addEventListener('click', () => {
   panMode = !panMode;
   updateControls();
 });
 
 ui.preview.addEventListener('pointerdown', event => {
-  if (busy || !event.isPrimary || event.button !== 0 || !event.target.closest('#sheet') ||
-      (step === 'template' && !panMode)) return;
+  const middle = event.button === 1;
+  if (busy || !event.isPrimary || !event.target.closest('#sheet') ||
+      (!middle && (event.button !== 0 || (step === 'template' && !panMode)))) return;
   event.preventDefault();
   ui.preview.setPointerCapture(event.pointerId);
   dragPan = { id: event.pointerId, x: event.clientX + ui.preview.scrollLeft,
@@ -538,6 +566,9 @@ ui.preview.addEventListener('pointermove', event => {
   if (dragPan?.id !== event.pointerId) return;
   ui.preview.scrollLeft = dragPan.x - event.clientX;
   ui.preview.scrollTop = dragPan.y - event.clientY;
+});
+ui.preview.addEventListener('auxclick', event => {
+  if (event.button === 1 && event.target.closest('#sheet')) event.preventDefault();
 });
 ui.preview.addEventListener('lostpointercapture', event => {
   if (dragPan?.id !== event.pointerId) return;
@@ -632,7 +663,7 @@ async function readSheet(entry, target, candidates, chosen, getOcr) {
     row.templateWarning = matched.warning ?? '';
     if (row.template) {
       Object.assign(row, await extractPage(page, evidence, row.template, rules, getOcr));
-      for (const { id } of fields) {
+      for (const { id } of reviewFields(row.template)) {
         const override = target.values?.[id]?.override;
         if (override === undefined) continue;
         row.values[id] ??= { value: '', source: 'Not mapped' };
@@ -760,7 +791,10 @@ function drawRegister() {
   ui['results-table'].hidden = !activeRows.length;
   ui['register-empty'].hidden = !!activeRows.length;
   ui['register-empty'].textContent = results.length ? 'No sheets match this filter.' : 'Add PDFs and extract drawing data to start the register.';
-  ui['result-headers'].replaceChildren(...['Select', 'Drawing number', 'Title', 'Rev.', 'Status', 'Review', ...(baseline ? ['Change'] : [])].map(label => cell('th', label)));
+  const hasKeyPlans = results.some(row => row.template?.keyPlans?.length);
+  const headers = ['Select', 'Drawing number', 'Title', 'Rev.', 'Status', 'Review',
+    ...(hasKeyPlans ? ['Key plan'] : []), ...(baseline ? ['Change'] : [])];
+  ui['result-headers'].replaceChildren(...headers.map(label => cell('th', label)));
   ui['result-rows'].replaceChildren(...activeRows.map(row => {
     const tr = document.createElement('tr');
     if (row === selectedRow) tr.className = 'result-selected';
@@ -784,6 +818,12 @@ function drawRegister() {
     tr.append(selectCell, reference, cell('td', valueOf(row, 'title'), 'title-cell'),
       cell('td', valueOf(row, 'revision')), cell('td', valueOf(row, 'status')),
       cell('td', row.confirmed ? isFlagged(row) ? 'Blocking checks' : 'Reviewed' : isFlagged(row) ? 'Needs review' : 'No flags', isFlagged(row) ? 'review' : ''));
+    if (hasKeyPlans) {
+      const review = row.keyPlanReview;
+      const plan = row.template?.keyPlans?.find(item => item.id === review?.typeId);
+      const outcome = keyPlanOutcomes[review?.outcome] ?? (row.template?.keyPlans?.length ? 'Awaiting review' : '');
+      tr.append(cell('td', [plan?.label, outcome].filter(Boolean).join(' · ')));
+    }
     if (baseline) tr.append(cell('td', row.comparison));
     return tr;
   }));
@@ -820,9 +860,10 @@ function drawRegister() {
     actions.append(open);
     const compare = comparisonButton(row);
     if (compare) actions.append(compare);
-    for (const { id, label } of captureFields) {
-      if (!row.template?.boxes[id]) continue;
+    for (const { id, label, colour } of row.template?.fields ?? []) {
+      if (!row.template.boxes[id]) continue;
       const source = button(label, () => pickRow(row, id));
+      source.prepend(swatch(colour));
       source.disabled = busy || !documents.has(row.input.key);
       actions.append(source);
     }
@@ -906,6 +947,9 @@ function drawInspector() {
   const elements = [cell('p', row.input.name, 'hint'), checks, selectorLabel, extract];
   const comparison = comparisonButton(row);
   if (comparison) elements.push(comparison);
+  if (row.template?.keyPlans?.length) {
+    elements.push(cell('p', 'Re-extracting clears the key plan review for this sheet.', 'hint'));
+  }
   if (row.comparison) {
     const previous = row.previous && fields.filter(({ id }) => id !== 'number' && row.previous[id] !== undefined)
       .map(({ label, id }) => `${label}: ${row.previous[id] || 'blank'}`).join(' · ');
@@ -913,14 +957,16 @@ function drawInspector() {
   }
   const connected = documents.has(row.input.key);
   if (!connected) elements.push(cell('p', 'Reconnect the original PDF from Add PDFs to see the evidence.', 'hint'));
-  for (const { id, label } of fields) {
+  for (const { id, label, colour } of reviewFields(row.template)) {
     const section = cell('div', '', 'inspection-field');
     const input = document.createElement('input');
     input.value = valueOf(row, id);
     input.maxLength = 4000;
     input.disabled = busy;
-    const caption = cell('label', label);
-    caption.append(input);
+    const caption = cell('label');
+    const fieldLabel = cell('span', label);
+    if (colour) fieldLabel.prepend(swatch(colour));
+    caption.append(fieldLabel, input);
     const source = button('', () => showEvidence(row, id), { class: 'source' });
     source.disabled = busy || !connected || !row.template?.boxes[id];
     const original = cell('p', '', 'hint');
@@ -963,6 +1009,7 @@ function drawInspector() {
     section.append(source);
     elements.push(section);
   }
+  if (row.template?.keyPlans?.length) elements.push(keyPlanReviewPanel(row));
   elements.push(actions);
   body.replaceChildren(...elements);
 }
@@ -1346,6 +1393,251 @@ async function openComparison(previous, row) {
       if (!canvas.isConnected) canvas.width = canvas.height = 0;
     }
   }));
+}
+function swatch(colour) {
+  const mark = cell('span', '', 'capture-swatch');
+  mark.style.setProperty('--capture-colour', colour ?? titleBlockField.colour);
+  mark.setAttribute('aria-hidden', 'true');
+  return mark;
+}
+
+function activateCapture(id) {
+  activeField = id;
+  panMode = false;
+  drawSetup();
+  drawRegions();
+}
+
+function captureControls(field) {
+  const row = cell('div', '', 'field');
+  const { id, label, colour } = field;
+  const select = button(template.boxes[id] ? `${label} ✓` : label, () => activateCapture(id),
+    { 'aria-pressed': String(id === activeField), class: 'capture-select' });
+  select.prepend(swatch(colour));
+  const edit = button('Edit', () => openCaptureEditor(field, isKeyPlan(id)), { 'aria-label': `Edit ${label}` });
+  const clear = button('×', () => clearCapture(id), { 'aria-label': `Clear ${label} capture box` });
+  select.disabled = edit.disabled = busy;
+  clear.disabled = busy || !template.boxes[id];
+  row.append(select, edit, clear);
+  return row;
+}
+
+function clearCapture(id) {
+  delete template.boxes[id];
+  drawing = undefined;
+  drawSetup();
+  drawRegions();
+  scheduleCheckpoint();
+}
+
+ui['set-title-block'].addEventListener('click', () => {
+  activateCapture(titleBlockField.id);
+  message('Drag around the full title block on the drawing.');
+});
+ui['clear-title-block'].addEventListener('click', () => clearCapture(titleBlockField.id));
+
+function openCaptureEditor(field, keyPlan) {
+  editCapture = { field, keyPlan };
+  const available = captureFields.filter(candidate => !template.fields.some(item => item.id === candidate.id));
+  const kind = ui['capture-kind'];
+  kind.replaceChildren(new Option('Custom text field', 'custom'),
+    ...available.map(item => new Option(item.label, item.id)));
+  ui['capture-kind-label'].hidden = !!field || keyPlan || !available.length;
+  ui['capture-editor-title'].textContent = `${field ? 'Edit' : 'Add'} ${keyPlan ? 'key plan type' : 'field'}`;
+  ui['capture-name'].value = field?.label ?? '';
+  ui['capture-colour'].replaceChildren(...colours.map(([name, colour]) => new Option(name, colour)));
+  ui['capture-colour'].value = field?.colour ?? fieldColour(template.fields.length + template.keyPlans.length);
+  ui['capture-format'].value = field?.format ?? 'text';
+  ui['capture-required'].checked = field?.required ?? false;
+  ui['remove-capture-field'].hidden = !field;
+  ui['capture-editor-error'].hidden = true;
+  updateCaptureEditor();
+  ui['capture-editor'].showModal();
+  ui['capture-name'].focus();
+}
+
+function updateCaptureEditor() {
+  const { field, keyPlan } = editCapture;
+  const custom = !keyPlan && (field ? isCustomField(field.id) : ui['capture-kind'].value === 'custom');
+  ui['capture-format-label'].hidden = !custom;
+  ui['capture-required-label'].hidden = !custom;
+}
+
+ui['capture-kind'].addEventListener('change', () => {
+  const preset = captureFields.find(field => field.id === ui['capture-kind'].value);
+  if (preset) {
+    ui['capture-name'].value = preset.label;
+    ui['capture-colour'].value = preset.colour;
+  }
+  updateCaptureEditor();
+});
+ui['add-capture-field'].addEventListener('click', () => openCaptureEditor(null, false));
+ui['add-key-plan'].addEventListener('click', () => openCaptureEditor(null, true));
+ui['cancel-capture-edit'].addEventListener('click', () => ui['capture-editor'].close());
+
+ui['capture-editor-form'].addEventListener('submit', event => {
+  event.preventDefault();
+  const { field, keyPlan } = editCapture;
+  const entries = keyPlan ? template.keyPlans : template.fields;
+  const label = ui['capture-name'].value.trim();
+  const error = ui['capture-editor-error'];
+  if (!label || entries.some(item => item !== field && canonical(item.label) === canonical(label)) ||
+      (!field && entries.length >= 64)) {
+    error.hidden = false;
+    error.textContent = 'Use a unique, non-empty name. A layout supports up to 64 fields or key plan types per list.';
+    return;
+  }
+  const preset = keyPlan ? null : captureFields.find(item => item.id === ui['capture-kind'].value);
+  const id = field?.id ?? preset?.id ?? `${keyPlan ? 'keyplan' : 'field'}-${crypto.randomUUID()}`;
+  const updated = { ...field, id, label, colour: ui['capture-colour'].value };
+  if (isCustomField(id)) {
+    updated.format = ui['capture-format'].value;
+    updated.required = ui['capture-required'].checked;
+  }
+  if (field) entries[entries.indexOf(field)] = updated;
+  else entries.push(updated);
+  ui['capture-editor'].close();
+  activateCapture(id);
+  if (!template.boxes[id]) message(`Drag a box around ${label} on the drawing.`);
+  scheduleCheckpoint();
+});
+
+ui['remove-capture-field'].addEventListener('click', () => {
+  const { field, keyPlan } = editCapture;
+  const entries = keyPlan ? template.keyPlans : template.fields;
+  entries.splice(entries.indexOf(field), 1);
+  ui['capture-editor'].close();
+  if (activeField === field.id) activeField = template.fields[0]?.id ?? titleBlockField.id;
+  clearCapture(field.id);
+  message(`Removed ${field.label} from the open template. Save the template to keep the change.`);
+});
+
+async function captureReference(plan) {
+  const page = previewPage;
+  const box = template.boxes[plan.id];
+  if (busy || grabbingReference || !page || !box) return;
+  grabbingReference = true;
+  updateControls();
+  const canvas = document.createElement('canvas');
+  try {
+    await renderRegionPreview(page, canvas, box, 640).promise;
+    if (!template.keyPlans.includes(plan) || template.boxes[plan.id] !== box || page !== previewPage) return;
+    const png = canvas.toDataURL('image/png');
+    if (png.length > 450_000 || !png.startsWith('data:image/png;base64,')) {
+      throw new Error('The current crop is too large for a saved reference. Try a tighter capture box.');
+    }
+    plan.reference = png;
+    drawSetup();
+    scheduleCheckpoint();
+    message(`Reference captured for ${plan.label}. Save the template to reuse it.`);
+  } catch (error) {
+    message(error.message || 'Could not capture the key plan reference.');
+  } finally {
+    canvas.width = canvas.height = 0;
+    grabbingReference = false;
+    updateControls();
+  }
+}
+
+function keyPlanReviewPanel(row) {
+  const panel = cell('section', '', 'inspection-field');
+  panel.append(cell('h2', 'Key plan review'));
+  const plans = row.template.keyPlans;
+  if (row.keyPlanReview?.outcome) {
+    panel.append(cell('p', `Saved review · ${keyPlanOutcomes[row.keyPlanReview.outcome]}`, 'hint'));
+  }
+  const planLabel = cell('label', 'Expected key plan type');
+  const select = document.createElement('select');
+  select.setAttribute('aria-label', 'Expected key plan type');
+  select.replaceChildren(new Option('Choose a type', ''), ...plans.map(plan => new Option(plan.label, plan.id)));
+  select.value = row.keyPlanReview?.typeId ?? '';
+  planLabel.append(select);
+
+  const outcomeLabel = cell('label', 'Key plan outcome');
+  const outcome = document.createElement('select');
+  outcome.setAttribute('aria-label', 'Key plan outcome');
+  outcome.replaceChildren(new Option('Choose an outcome', ''),
+    ...Object.entries(keyPlanOutcomes).map(([value, label]) => new Option(label, value)));
+  outcome.value = row.keyPlanReview?.outcome ?? '';
+  outcomeLabel.append(outcome);
+
+  const noteLabel = cell('label', 'Key plan note');
+  const note = document.createElement('textarea');
+  note.rows = 2;
+  note.maxLength = 1000;
+  note.value = row.keyPlanReview?.note ?? '';
+  noteLabel.append(note);
+
+  const compare = button('Review crop against reference', () => {
+    const expected = plans.find(plan => plan.id === select.value);
+    if (expected) void compareKeyPlan(row, expected);
+  });
+  const save = button('Save key plan review', () => {
+    const notApplicable = outcome.value === 'not-applicable';
+    const review = { typeId: notApplicable ? '' : select.value, outcome: outcome.value, note: note.value.trim() };
+    if (JSON.stringify(review) !== JSON.stringify(row.keyPlanReview)) {
+      row.keyPlanReview = review;
+      row.confirmed = null;
+      refresh();
+      message('Key plan review saved.');
+    }
+  });
+  const connected = documents.has(row.input.key);
+  function update() {
+    const na = outcome.value === 'not-applicable';
+    compare.disabled = busy || !connected || !select.value;
+    save.disabled = busy || !outcome.value || (na ? !note.value.trim() : !select.value || !connected);
+  }
+  select.disabled = outcome.disabled = note.disabled = busy;
+  for (const input of [select, outcome, note]) input.addEventListener('input', update);
+  update();
+  const buttons = cell('div', '', 'actions inspection-actions');
+  buttons.append(compare, save);
+  panel.append(planLabel, outcomeLabel, noteLabel, buttons);
+  return panel;
+}
+
+function closeKeyPlan() {
+  keyPlanViewRevision++;
+  if (ui['key-plan-comparison'].open) ui['key-plan-comparison'].close();
+  ui['key-plan-pair'].replaceChildren();
+}
+ui['close-key-plan'].addEventListener('click', closeKeyPlan);
+ui['key-plan-comparison'].addEventListener('cancel', event => { event.preventDefault(); closeKeyPlan(); });
+
+async function compareKeyPlan(row, plan) {
+  const entry = documents.get(row.input.key);
+  const box = row.template.boxes[plan.id];
+  if (!entry || !box) return;
+  closeKeyPlan();
+  const revision = keyPlanViewRevision;
+  const reference = cell('section');
+  const actual = cell('section');
+  const pending = cell('p', 'Rendering key plan crop…', 'hint');
+  reference.append(cell('h2', `Expected · ${plan.label}`));
+  if (plan.reference) {
+    const image = document.createElement('img');
+    image.src = plan.reference;
+    image.alt = `Reference hatch pattern for ${plan.label}`;
+    reference.append(image);
+  } else {
+    reference.append(cell('p', 'No reference image is saved for this type.', 'hint'));
+  }
+  actual.append(cell('h2', 'Current sheet'), cell('p', row.input.name, 'hint'), pending);
+  ui['key-plan-pair'].append(reference, actual);
+  ui['key-plan-title'].textContent = `Review key plan · ${valueOf(row, 'number') || row.input.name}`;
+  ui['key-plan-comparison'].showModal();
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute('aria-label', 'Key plan crop from the current PDF');
+  try {
+    const page = await entry.pdf.getPage(row.number);
+    await renderRegionPreview(page, canvas, box).promise;
+    if (revision === keyPlanViewRevision) pending.replaceWith(canvas);
+  } catch {
+    if (revision === keyPlanViewRevision) pending.textContent = 'Could not render this key plan.';
+  } finally {
+    if (!canvas.isConnected) canvas.width = canvas.height = 0;
+  }
 }
 try {
   const saved = localStorage.getItem(workspaceKey);

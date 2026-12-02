@@ -1,7 +1,7 @@
 import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFWorker, Util } from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker, OEM, PSM } from 'tesseract.js';
-import { fields, parseRevisionHistory, validFormat } from './checks.js';
+import { extractionFields, parseRevisionHistory, validFormat } from './checks.js';
 
 const standalone = document.getElementById('standalone-assets');
 GlobalWorkerOptions.workerSrc = pdfWorker;
@@ -74,11 +74,11 @@ export function renderPreview(page, canvas, viewport) {
   return page.render({ canvas, viewport, annotationMode: AnnotationMode.DISABLE });
 }
 
-export function renderRegionPreview(page, canvas, box) {
+export function renderRegionPreview(page, canvas, box, pixels = 1200) {
   const base = page.getViewport({ scale: 1 });
   const width = base.width * box.width;
   const height = base.height * box.height;
-  const viewport = page.getViewport({ scale: 1200 / Math.max(width, height) });
+  const viewport = page.getViewport({ scale: pixels / Math.max(width, height) });
   canvas.width = Math.max(1, Math.ceil(viewport.width * box.width));
   canvas.height = Math.max(1, Math.ceil(viewport.height * box.height));
   return page.render({ canvas, viewport, annotationMode: AnnotationMode.DISABLE,
@@ -134,8 +134,9 @@ export async function readPageEvidence(page) {
   return {
     size: { width: viewport.width, height: viewport.height },
     text: [...items, ...shxItems].map(item => item.text).join(' '),
-    coverage: boxes => fields.filter(({ id }) => boxes[id] && cleanValue(
-      readRegion(items, boxes[id]) || readRegion(shxItems, boxes[id]), id)).length,
+    textIn: box => [readRegion(items, box), readRegion(shxItems, box)].join(' ').replace(/\s+/g, ' '),
+    coverage: template => extractionFields(template).filter(({ id }) => template.boxes[id] && cleanValue(
+      readRegion(items, template.boxes[id]) || readRegion(shxItems, template.boxes[id]), id)).length,
     items, shxItems,
   };
 }
@@ -144,7 +145,7 @@ export async function extractPage(page, evidence, template, rules, getOcr) {
   const { boxes, historyOrder } = template;
   const { items, shxItems } = evidence;
   const values = {};
-  for (const { id } of fields) {
+  for (const { id, format } of extractionFields(template)) {
     if (!boxes[id]) continue;
     const native = cleanValue(readRegion(items, boxes[id]), id);
     const shx = cleanValue(readRegion(shxItems, boxes[id]), id);
@@ -159,7 +160,7 @@ export async function extractPage(page, evidence, template, rules, getOcr) {
       continue;
     }
     try {
-      const ocr = await readCrop(page, boxes[id], id, await getOcr(), text => accepts(cleanValue(text, id)));
+      const ocr = await readCrop(page, boxes[id], format === 'text' && !labels[id] ? 'title' : id, await getOcr(), text => accepts(cleanValue(text, id)));
       const value = cleanValue(ocr.text, id);
       values[id] = {
         value: value || native || shx,
@@ -206,12 +207,12 @@ function readRegion(items, box) {
 }
 
 function cleanValue(text, field) {
-  return text.replace(/\s+/g, ' ').trim().replace(labels[field], '').replace(/^[:#]\s*/, '').trim();
+  return text.replace(/\s+/g, ' ').trim().replace(labels[field] ?? /^$/, '').replace(/^[:#]\s*/, '').trim();
 }
 
 function validValue(value, field) {
   if (!value || value.includes('\ufffd')) return false;
-  if (field === 'title' || field === 'status') return /[\p{L}\p{N}]/u.test(value);
+  if (field === 'title' || field === 'status' || !labels[field]) return /[\p{L}\p{N}]/u.test(value);
   return /^[a-z0-9][a-z0-9._/–-]*(?:\s*[-–/]\s*[a-z0-9._/–-]+)*$/i.test(value);
 }
 

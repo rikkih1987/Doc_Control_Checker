@@ -1,7 +1,8 @@
 import ExcelJS from 'exceljs';
-import { canonical, fields, parseRules, valueOf } from './checks.js';
+import { canonical, fields, parseRules, reviewFields, valueOf } from './checks.js';
 import { download, parseTemplate, toCsv } from './templates.js';
 import { expectedPdfNames } from './issue-pack.js';
+import { isCustomField, keyPlanOutcomes } from './layout-fields.js';
 
 const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const metadata = ['Source PDF', 'Page', 'Template', 'Review outcome', 'Confirmed at', 'Issue comparison',
@@ -81,15 +82,35 @@ function reviewOutcome(row) {
 }
 
 function registerRows(rows, rules) {
+  const custom = new Map();
+  for (const row of rows) {
+    for (const field of reviewFields(row.template)) {
+      if (isCustomField(field.id) && !custom.has(canonical(field.label))) custom.set(canonical(field.label), field.label);
+    }
+  }
+  const keyPlans = rows.some(row => row.template?.keyPlans?.length);
   return [[...rules.columns.map(column => column.label), ...metadata,
-    ...fields.flatMap(field => [`Evidence · ${field.label}`, `Source · ${field.label}`])],
-  ...rows.map(row => [
-    ...rules.columns.map(({ id }) => valueOf(row, id)), row.input.name, row.number, row.template?.name ?? '',
-    reviewOutcome(row), row.confirmed?.at ?? '', row.comparison, row.previous?.revision ?? '',
-    row.previous?.title ?? '', row.previous?.status ?? '', row.history?.revision ?? '', row.history?.date ?? '',
-    row.history?.description ?? '', row.history?.source ?? '', row.issues.map(issue => issue.text).join('\n'),
-    ...fields.flatMap(({ id }) => [row.values[id]?.value ?? '', row.values[id]?.source ?? '']),
-  ])];
+    ...fields.flatMap(field => [`Evidence · ${field.label}`, `Source · ${field.label}`]),
+    ...[...custom.values()].flatMap(label => [`Custom · ${label}`, `Evidence · Custom · ${label}`, `Source · Custom · ${label}`]),
+    ...(keyPlans ? ['Key plan type', 'Key plan review', 'Key plan note'] : [])],
+  ...rows.map(row => {
+    const customFields = new Map(reviewFields(row.template).filter(field => isCustomField(field.id))
+      .map(field => [canonical(field.label), field.id]));
+    const review = row.keyPlanReview;
+    return [
+      ...rules.columns.map(({ id }) => valueOf(row, id)), row.input.name, row.number, row.template?.name ?? '',
+      reviewOutcome(row), row.confirmed?.at ?? '', row.comparison, row.previous?.revision ?? '',
+      row.previous?.title ?? '', row.previous?.status ?? '', row.history?.revision ?? '', row.history?.date ?? '',
+      row.history?.description ?? '', row.history?.source ?? '', row.issues.map(issue => issue.text).join('\n'),
+      ...fields.flatMap(({ id }) => [row.values[id]?.value ?? '', row.values[id]?.source ?? '']),
+      ...[...custom.keys()].flatMap(label => {
+        const id = customFields.get(label);
+        return [valueOf(row, id), row.values[id]?.value ?? '', row.values[id]?.source ?? ''];
+      }),
+      ...(keyPlans ? [row.template?.keyPlans?.find(plan => plan.id === review?.typeId)?.label ?? '',
+        keyPlanOutcomes[review?.outcome] ?? '', review?.note ?? ''] : []),
+    ];
+  })];
 }
 
 function addSheet(workbook, name, values, widths) {
@@ -113,7 +134,8 @@ export async function exportRegister(format, rows, rules, missing) {
   addSheet(workbook, 'Exceptions', [
     ['Source PDF', 'Page', 'Drawing number', 'Field', 'Exception', 'Review outcome'],
     ...rows.flatMap(row => row.issues.map(issue => [row.input.name, row.number, valueOf(row, 'number'),
-      fields.find(field => field.id === issue.field)?.label ?? issue.field, issue.text, reviewOutcome(row)])),
+      [...reviewFields(row.template), ...(row.template?.keyPlans ?? [])].find(field => field.id === issue.field)?.label ??
+        (issue.field === 'keyPlan' ? 'Key plan' : issue.field), issue.text, reviewOutcome(row)])),
     ...missing.map(row => ['', '', row.number, '', 'Missing from current register', 'Previous issue']),
   ], [36, 8, 28, 22, 82, 20]);
   addSheet(workbook, 'Column map', [['Field', 'Heading'], ...rules.columns.map(({ id, label }) => [id, label])], [20, 34]);
@@ -121,10 +143,21 @@ export async function exportRegister(format, rows, rules, missing) {
 }
 
 export function saveSession({ inputs, rows, rules, templates, baseline, expected = [] }) {
+  const snapshots = [];
+  const indices = new Map();
+  const indexTemplate = template => {
+    if (!template) return null;
+    if (!indices.has(template)) {
+      indices.set(template, snapshots.length);
+      snapshots.push(template);
+    }
+    return indices.get(template);
+  };
   return {
-    version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected,
-    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning }) => ({
-      inputKey: input.key, number, template, values, history, confirmed, error, templateWarning,
+    version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected, snapshots,
+    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, keyPlanReview }) => ({
+      inputKey: input.key, number, templateIndex: indexTemplate(template), values, history, confirmed,
+      error, templateWarning, keyPlanReview,
     })),
   };
 }
@@ -145,6 +178,7 @@ export function parseSession(data) {
         !input.key || inputs.has(input.key)) throw new Error('The session contains an invalid PDF reference.');
     inputs.set(input.key, { key: input.key, name: input.name, hash: input.hash, pages: input.pages });
   }
+  const snapshots = Array.isArray(data.snapshots) ? data.snapshots.map(parseTemplate) : [];
   const rowKeys = new Set();
   const rows = data.rows.map(item => {
     const input = inputs.get(item?.inputKey);
@@ -154,7 +188,9 @@ export function parseSession(data) {
       throw new Error('The session contains an invalid sheet reference.');
     }
     rowKeys.add(key);
-    const values = Object.fromEntries(fields.flatMap(({ id }) => {
+    const template = item.template ? parseTemplate(item.template) : snapshots[item.templateIndex] ?? null;
+    if (item.templateIndex != null && !template) throw new Error('The session contains an invalid layout reference.');
+    const values = Object.fromEntries(reviewFields(template).flatMap(({ id }) => {
       const value = item.values?.[id];
       return value && typeof value === 'object' ? [[id, {
         value: short(value.value), source: short(value.source, 120), review: value.review === true,
@@ -164,7 +200,11 @@ export function parseSession(data) {
     const history = item.history && Object.fromEntries(['revision', 'date', 'description', 'source']
       .map(key => [key, short(item.history[key])]));
     return {
-      input, number, values, history, template: item.template ? parseTemplate(item.template) : null,
+      input, number, values, history, template,
+      keyPlanReview: Object.hasOwn(keyPlanOutcomes, item.keyPlanReview?.outcome) ? {
+        typeId: template?.keyPlans?.some(plan => plan.id === item.keyPlanReview.typeId) ? item.keyPlanReview.typeId : '',
+        outcome: item.keyPlanReview.outcome, note: short(item.keyPlanReview.note, 1000),
+      } : null,
       confirmed: item.confirmed ? { at: short(item.confirmed.at), issueKey: short(item.confirmed.issueKey, 40_000) } : null,
       error: short(item.error), templateWarning: short(item.templateWarning),
     };
