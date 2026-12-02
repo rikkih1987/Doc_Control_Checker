@@ -97,12 +97,10 @@ let comparisonRevision = 0;
 const minZoom = .15;
 const maxZoom = 8;
 
-const { date: buildDate, commit: buildCommit } = __BUILD_INFO__;
-if (buildDate) {
-  ui['build-info'].hidden = false;
-  ui['build-info'].textContent = `Build ${buildDate} · ${buildCommit.slice(0, 8) || 'local'}`;
-  ui['build-info'].title = buildCommit;
-}
+const { version, date: buildDate, commit: buildCommit } = __BUILD_INFO__;
+ui['build-info'].textContent = `Build ${version}`;
+ui['build-info'].title = [buildDate || 'Development preview', buildCommit && `Commit ${buildCommit}`]
+  .filter(Boolean).join(' · ');
 
 function message(text) {
   ui.status.textContent = text;

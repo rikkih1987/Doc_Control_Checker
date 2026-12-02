@@ -78,7 +78,7 @@ The app saves a local browser checkpoint after changes and periodically during e
 
 ## Download a GitHub Actions build
 
-Open [Actions → Build standalone HTML](https://github.com/rikkih1987/Doc_Control_Checker/actions/workflows/standalone-html.yml) and choose the latest successful run on `main`. Download the **DumbleDoc** artifact, unzip it and open `DumbleDoc.html` in Edge. Select **Run workflow** to queue a fresh build. The app header shows the build date and commit.
+Open [Actions → Build standalone HTML](https://github.com/rikkih1987/Doc_Control_Checker/actions/workflows/standalone-html.yml) and choose the latest successful run on `main`. Download the **DumbleDoc** artifact, unzip it and open `DumbleDoc.html` in Edge. Select **Run workflow** to queue a fresh build. The app header shows the build version. Hover over it to see the build date and commit.
 
 ## Title block, capture fields and symbol checks
 

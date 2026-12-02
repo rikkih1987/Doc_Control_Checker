@@ -13,8 +13,10 @@ function commitId() {
 export default defineConfig(({ command }) => ({
   base: './',
   define: {
-    __BUILD_INFO__: JSON.stringify(command === 'build'
-      ? { commit: commitId(), date: new Date().toISOString().slice(0, 10) }
-      : { commit: '', date: '' }),
+    __BUILD_INFO__: JSON.stringify({
+      version: '0.0.1',
+      commit: commitId(),
+      date: command === 'build' ? new Date().toISOString().slice(0, 10) : '',
+    }),
   },
 }));

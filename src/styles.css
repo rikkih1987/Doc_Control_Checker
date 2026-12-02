@@ -12,7 +12,7 @@
 body { margin: 0; min-width: 320px; }
 .site-header { background: #102a2b; color: white; padding: 1.15rem clamp(1rem, 4vw, 3.5rem); }
 .brand { color: #87e2ca; font-weight: 800; letter-spacing: .04em; }
-.brand span { color: #d4e7e5; margin-left: .5rem; font-size: .8rem; font-weight: 600; letter-spacing: normal; }
+.brand span { display: block; color: #d4e7e5; margin-top: .15rem; font-size: .8rem; font-weight: 600; letter-spacing: normal; }
 h1 { font-size: clamp(1.6rem, 3vw, 2.2rem); margin: .32rem 0 0; }
 h2 { font-size: 1.02rem; margin: 0; }
 p { margin: 0; }
@@ -119,7 +119,7 @@ legend { padding: 0 .25rem; }
 .workflow button[aria-current=step] { background: #e1f3ed; color: #005246; border-color: var(--accent); font-weight: 650; }
 .register-note .actions { margin-top: .5rem; }
 .inspection-checks button { text-align: left; }
-.build-info { margin-left: auto; color: #dae9e7; font-size: .78rem; }
+.build-info { margin-left: auto; align-self: flex-start; color: #dae9e7; font-size: .78rem; white-space: nowrap; }
 .recovery { margin: .65rem 0; background: #fff4dc; border: 1px solid #ead4aa; border-radius: 8px; }
 .readiness { margin: 0; border-bottom: 1px solid var(--border); }
 .readiness.ready { background: #e6f4ef; }
@@ -219,7 +219,7 @@ button.save-action:enabled:hover { background: #004f44; }
   .workspace[data-step=template][data-profile-tab=verification] { grid-template-columns: minmax(345px, .7fr) minmax(0, 1fr); }
 }
 
-.workflow-steps { gap: .45rem; }
+.workflow-steps { flex: 1 1 45rem; min-width: 0; gap: .45rem; }
 .workflow-steps button { border-radius: 6px; }
 .workflow button[aria-current="step"] { background: #00584c; border-color: #00584c; color: #fff; }
 .screen-heading { background: #123b3b; color: #fff; border-radius: 6px; padding: .65rem .75rem; font-size: 1.15rem; margin: 0 0 .7rem; }
