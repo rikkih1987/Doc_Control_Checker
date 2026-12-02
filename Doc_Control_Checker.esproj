@@ -39,8 +39,10 @@
     <PropertyGroup>
       <StandaloneHtmlDesktop>$([System.Environment]::GetFolderPath(System.Environment+SpecialFolder.DesktopDirectory))</StandaloneHtmlDesktop>
     </PropertyGroup>
-    <Error Condition="'$(StandaloneHtmlDesktop)' == ''" Text="Could not find the Windows Desktop folder. The built HTML is in the release folder." />
-    <Copy SourceFiles="$(MSBuildProjectDirectory)\release\HDR_Doc_Control_Checker.html" DestinationFolder="$(StandaloneHtmlDesktop)">
+    <Error Condition="'$(StandaloneHtmlDesktop)' == ''"
+           Text="Could not find the Windows Desktop folder. The built HTML is in the release folder." />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\release\HDR_Doc_Control_Checker.html"
+          DestinationFolder="$(StandaloneHtmlDesktop)">
       <Output TaskParameter="CopiedFiles" ItemName="DesktopHtmlCopy" />
     </Copy>
     <Message Importance="high" Text="Desktop HTML: @(DesktopHtmlCopy)" />

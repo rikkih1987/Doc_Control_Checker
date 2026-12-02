@@ -22,3 +22,6 @@ async function operation(mode, change) {
 export const readCheckpoint = () => operation('readonly', store => store.get('checkpoint'));
 export const writeCheckpoint = session => operation('readwrite', store => store.put(session, 'checkpoint'));
 export const clearCheckpoint = () => operation('readwrite', store => store.delete('checkpoint'));
+
+export const readProfiles = () => operation('readonly', store => store.get('profiles'));
+export const writeProfiles = profiles => operation('readwrite', store => store.put(profiles, 'profiles'));

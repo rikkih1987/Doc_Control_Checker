@@ -107,7 +107,7 @@ summary { cursor: pointer; font-weight: 650; }
 fieldset { margin: .6rem 0; border: 1px solid var(--border); padding: .55rem; }
 legend { padding: 0 .25rem; }
 #required-fields { display: grid; gap: .35rem; }
-.column-option { display: grid; grid-template-columns: 1fr auto auto; gap: .25rem; margin-bottom: .35rem; }
+.column-option { display: grid; grid-template-columns: minmax(0, 1fr) repeat(5, auto); gap: .25rem; margin-bottom: .35rem; }
 .column-option label { font-size: .75rem; }
 .column-option button { align-self: end; }
 #template-size { margin: .45rem 0; }
@@ -166,3 +166,18 @@ textarea { min-width: 0; padding: .4rem; font: inherit; border: 1px solid var(--
 #key-plan-comparison { width: min(65rem, 92vw); max-height: 90vh; }
 .comparison-pair img { display: block; max-width: 100%; height: auto; margin-top: .65rem; }
 .inspection-field label .capture-swatch, .actions button .capture-swatch { margin-right: .35rem; }
+.tagline { color: #cfe2df; font-size: .84rem; margin-top: .18rem; }
+#match-fields fieldset { margin: .45rem 0; }
+#match-fields .stack { margin: .4rem 0; }
+#check-review label { display: grid; gap: .35rem; margin: .55rem 0; }
+#check-review textarea { resize: vertical; }
+.check-link { display: block; margin-top: .25rem; text-align: left; }
+.value-link { appearance: none; border: 0; padding: 0; color: #005c50; background: none; text-align: left; text-decoration: underline; }
+.help-tip { position: fixed; inset: auto; margin: 0; border: 0; z-index: 9999; max-width: min(300px, 85vw); padding: .5rem .65rem; border-radius: 6px; background: #153737; color: white; font-size: .78rem; box-shadow: 0 2px 8px #0004; pointer-events: none; }
+.help-icon { flex: none; display: inline-grid; place-items: center; width: 1.05rem; height: 1.05rem; padding: 0; margin-left: .25rem; border-radius: 50%; background: #e6efed; border: 1px solid #7b9993; color: #274d47; font-size: .7rem; vertical-align: middle; }
+[hidden] + .help-icon { display: none; }
+.documents li { flex-wrap: wrap; }
+.documents .filename-warning { flex-basis: 100%; }
+.checks-cell { min-width: 16rem; }
+#result-rows .value-cell { min-width: 5rem; }
+#result-rows .help-icon { width: .9rem; height: .9rem; }

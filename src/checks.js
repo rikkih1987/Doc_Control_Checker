@@ -20,15 +20,16 @@ export function reviewFields(template) {
 export const canonical = value => String(value ?? '').normalize('NFKC').trim().replace(/[–—]/g, '-').replace(/\s+/g, ' ').toUpperCase();
 export const valueOf = (row, id) => row.values[id]?.override ?? row.values[id]?.value ?? '';
 export const defaultRules = {
-  required: fields.map(field => field.id), masks: [], revisions: [], statuses: [],
+  required: fields.map(field => field.id), masks: [], filenameMasks: [], revisions: [], statuses: [],
   filename: 'number', columns: fields.map(field => ({ id: field.id, label: field.label })),
 };
 const list = value => [...new Set((Array.isArray(value) ? value : []).map(canonical).filter(Boolean))].slice(0, 200);
 
 export function parseRules(value = {}) {
   const masks = list(value.masks);
-  if (masks.some(mask => !/^[A-Z0-9#@?_. /-]{1,100}\*?$/.test(mask))) {
-    throw new Error('Use letters, digits, separators, #, @, ?, and an optional trailing * in drawing number masks.');
+  const filenameMasks = list(value.filenameMasks);
+  if ([...masks, ...filenameMasks].some(mask => !/^[A-Z0-9#@?_. /-]{1,100}\*?$/.test(mask))) {
+    throw new Error('Use letters, digits, separators, #, @, ?, and an optional trailing * in drawing number and filename masks.');
   }
   const columns = (Array.isArray(value.columns) ? value.columns : defaultRules.columns)
     .filter(column => fields.some(field => field.id === column?.id))
@@ -41,7 +42,7 @@ export function parseRules(value = {}) {
   }
   return {
     required: list(value.required ?? defaultRules.required).map(id => id.toLowerCase()).filter(id => fields.some(field => field.id === id)),
-    masks, revisions: list(value.revisions), statuses: list(value.statuses),
+    masks, filenameMasks, revisions: list(value.revisions), statuses: list(value.statuses),
     filename: ['off', 'number', 'both'].includes(value.filename) ? value.filename : defaultRules.filename,
     columns,
   };
@@ -94,6 +95,13 @@ export function parseRevisionHistory(text, order) {
   return order === 'bottom' ? rows.at(-1) : rows[0];
 }
 
+export function filenameCheck(name, rules) {
+  if (!rules.filenameMasks.length) return '';
+  const stem = canonical(name.replace(/\.pdf$/i, ''));
+  return rules.filenameMasks.some(mask => matchesMask(stem, mask)) ? '' :
+    `Filename “${name}” does not match any configured filename mask.`;
+}
+
 function filenameIssues(row, rules) {
   const drawing = canonical(valueOf(row, 'number'));
   if (rules.filename === 'off' || row.input.pages !== 1 || !drawing) return [];
@@ -126,6 +134,8 @@ export function checkRegister(rows, rules, baseline, previousPack) {
     const issues = [];
     const flag = (field, text, blocking = true) => issues.push(blocking ? { field, text } : { field, text, blocking });
     if (row.error) flag('', row.error);
+    const filenameFailure = filenameCheck(row.input.name, rules);
+    if (filenameFailure) flag('filename', filenameFailure);
     if (row.templateWarning) flag('', row.templateWarning);
     for (const { id, label, required } of reviewFields(row.template)) {
       const current = valueOf(row, id);
@@ -140,7 +150,11 @@ export function checkRegister(rows, rules, baseline, previousPack) {
       const exempt = review?.outcome === 'not-applicable' && review.note?.trim();
       if (!exempt) {
         if (!type || !review?.outcome || review.outcome === 'not-applicable') {
-          flag(type?.id ?? 'keyPlan', 'Review the key plan and select the expected type.');
+          const suggestion = row.keyPlanSuggestion;
+          const detected = row.template.keyPlans.find(plan => plan.id === suggestion?.typeId);
+          flag(type?.id ?? detected?.id ?? 'keyPlan', detected ? `Verify the suggested key plan “${detected.label}” (${suggestion.score}% similarity).` :
+            suggestion ? 'Key plan recognition is uncertain. Select the expected type and inspect the hatch.' :
+            'Review the key plan and select the expected type.');
         } else if (review.outcome !== 'match') {
           flag(type.id, `Key plan “${type.label}” · ${keyPlanOutcomes[review.outcome]}.`);
         }

@@ -24,6 +24,6 @@ jobs:
       - run: npm run build:html
       - uses: actions/upload-artifact@v4
         with:
-          name: HDR_Doc_Control_Checker
-          path: release/HDR_Doc_Control_Checker.html
+          name: DumbleDoc
+          path: release/DumbleDoc.html
           if-no-files-found: error
