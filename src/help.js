@@ -163,7 +163,7 @@ const stepHelp = {
   compare: ['Compare with the plan', [
     'Step 5 uses the workbook selected in Drawing checks & verification. Choose a register here if you need to load or replace it.',
     'Drawing numbers pair the reference rows with the PDFs. Each mapped field shows both values. Use Matches, Not found or Inconsistent to filter the results.',
-    'Resolve duplicate or unidentified drawings before relying on the missing list. Select a drawing to inspect its PDF evidence.',
+    'Duplicate reference numbers appear under Needs review with their row numbers. DC Wizard skips those entries and compares the rest. Select a drawing to inspect its PDF evidence.',
   ]],
   sheet: ['Review this sheet', [
     'Choose a title-block template and re-extract if the fields are empty or misaligned.',

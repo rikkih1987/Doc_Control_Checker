@@ -6,14 +6,26 @@ export const comparisonOutcomes = {
   missingValue: { group: 'not-found', label: 'Value missing from PDF' },
   discrepancy: { group: 'inconsistent', label: 'Values differ' },
   pending: { group: 'review', label: 'Still to confirm' },
+  duplicateReference: { group: 'review', label: 'Duplicate in reference register' },
   duplicate: { group: 'review', label: 'Duplicate drawing number' },
   unidentified: { group: 'review', label: 'Drawing number unread' },
   matched: { group: 'matches', label: 'Match' },
 };
 
+export function groupReferenceRows(baseline) {
+  const groups = new Map();
+  for (const row of baseline ?? []) {
+    const key = canonical(row.number);
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  return groups;
+}
+
 export function compareAgainstReference(rows, baseline, pending = 0) {
   const current = new Map();
-  const expected = new Map((baseline ?? []).map(row => [canonical(row.number), row]));
+  const expected = groupReferenceRows(baseline);
   let unidentified = 0;
   const entries = [];
   for (const row of rows) {
@@ -30,7 +42,8 @@ export function compareAgainstReference(rows, baseline, pending = 0) {
   }
 
   for (const [key, sheets] of current) {
-    const reference = expected.get(key);
+    const references = expected.get(key);
+    const reference = references?.length === 1 ? references[0] : undefined;
     const row = sheets[0];
     const number = valueOf(row, 'number');
     if (sheets.length > 1) {
@@ -38,9 +51,9 @@ export function compareAgainstReference(rows, baseline, pending = 0) {
         entries.push({ kind: 'duplicate', row: duplicate, number, field: 'number', label: 'Drawing number',
           expected: reference?.number ?? '', extracted: `${sheets.length} sheets use this number` });
       }
-    } else if (!reference) {
+    } else if (!references) {
       entries.push({ kind: 'unexpected', row, number, field: 'number', label: 'Drawing number', expected: '', extracted: number });
-    } else {
+    } else if (reference) {
       for (const { id, label } of fields) {
         if (reference[id] === undefined) continue;
         const expectedValue = reference[id];
@@ -54,10 +67,18 @@ export function compareAgainstReference(rows, baseline, pending = 0) {
     }
   }
 
-  for (const [key, reference] of expected) {
-    if (current.has(key)) continue;
-    entries.push({ kind: pending || unidentified ? 'pending' : 'missing', number: reference.number,
-      field: 'number', label: 'Drawing number', expected: reference.number, extracted: '' });
+  for (const [key, references] of expected) {
+    const [reference] = references;
+    if (references.length > 1) {
+      const row = current.get(key)?.[0];
+      const sourceRows = references.map(item => item.sourceRow).filter(Boolean);
+      const locations = sourceRows.length ? `Reference rows ${sourceRows.join(', ')}` : `${references.length} reference rows`;
+      entries.push({ kind: 'duplicateReference', row, number: reference.number, field: 'number', label: 'Drawing number',
+        expected: reference.number, extracted: row ? valueOf(row, 'number') : '', detail: `${locations} skipped` });
+    } else if (rows.length && !current.has(key)) {
+      entries.push({ kind: pending || unidentified ? 'pending' : 'missing', number: reference.number,
+        field: 'number', label: 'Drawing number', expected: reference.number, extracted: '' });
+    }
   }
   const order = Object.keys(comparisonOutcomes);
   entries.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));

@@ -141,17 +141,7 @@ export function baselineFromBook(book, rules, mapping = rules.referenceMapping) 
     mapping = { sheet: sheet.name, header: 1, first: 2, columns: suggestedReferenceColumns(sheet, 1,
       book.headings.length ? book.headings : rules.columns) };
   }
-  return validateReferenceRows(mappedReferenceRows(book, mapping));
-}
-
-export function validateReferenceRows(rows) {
-  const firstRows = new Map();
-  for (const row of rows) {
-    const key = canonical(row.number);
-    if (firstRows.has(key)) throw new Error(`Drawing number “${row.number}” occurs in reference rows ${firstRows.get(key)} and ${row.sourceRow}.`);
-    firstRows.set(key, row.sourceRow);
-  }
-  return rows.map(({ sourceRow, ...row }) => row);
+  return mappedReferenceRows(book, mapping);
 }
 
 function reviewOutcome(row) {
@@ -306,7 +296,10 @@ export function parseSession(data) {
       error: short(item.error), templateWarning: short(item.templateWarning),
     };
   });
-  const baseline = Array.isArray(data.baseline) ? data.baseline.map(rowFields).filter(row => row.number) : null;
+  const baseline = Array.isArray(data.baseline) ? data.baseline.map(row => ({
+    ...rowFields(row),
+    sourceRow: Number.isSafeInteger(row?.sourceRow) && row.sourceRow > 0 ? row.sourceRow : undefined,
+  })).filter(row => row.number) : null;
   return { inputs: [...inputs.values()], rows, rules: parseRules(data.rules), templates: data.templates.map(parseTemplate), baseline,
     expected: expectedPdfNames(Array.isArray(data.expected) ? data.expected.join('\n') : '') };
 }

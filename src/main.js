@@ -1,9 +1,9 @@
-import { compareAgainstReference, comparisonOutcomes } from './reference-comparison.js';
+import { compareAgainstReference, comparisonOutcomes, groupReferenceRows } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, verifyMatchingText } from './extraction.js';
 import { canonical, captureFields, checkKinds, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, storageKey, toCsv, workspaceKey } from './templates.js';
-import { baselineFromBook, exportRegister, mappedReferenceRows, openReferenceRegister, parseSession, saveSession, suggestedReferenceColumns, validateExportHeadings, validateReferenceRows } from './register-files.js';
+import { baselineFromBook, exportRegister, mappedReferenceRows, openReferenceRegister, parseSession, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
 
 import { parseReferenceMapping } from './reference-mapping.js';
 import { expectedPdfNames, indexPreviousPack, issueReadiness, titleBlockBounds } from './issue-pack.js';
@@ -1494,7 +1494,7 @@ function comparisonResults() {
 }
 
 function drawComparisonResults() {
-  const ready = baseline && !referenceDraftPending;
+  const ready = baseline !== null && !referenceDraftPending;
   ui['comparison-reference-picker'].hidden = referenceDraftPending;
   const pickerLabel = ready ? 'Replace reference register' : 'Choose reference register';
   ui['comparison-reference-label'].textContent = pickerLabel;
@@ -1502,8 +1502,8 @@ function drawComparisonResults() {
   ui['review-reference-mapping'].hidden = !referenceDraftPending;
   ui['clear-baseline'].hidden = !ready;
   ui['compare-source'].textContent = referenceDraftPending ? `${referenceName} · Mapping needs attention` :
-    ready ? `${comparisonSource || 'Saved reference register'} · ${baseline.length} expected drawings` : 'Load the register for this drawing pack.';
-  const { entries, pending, unidentified } = ready && results.length ? comparisonResults() : { entries: [], pending: 0, unidentified: 0 };
+    ready ? `${comparisonSource || 'Saved reference register'} · ${referenceCount()}` : 'Load the register for this drawing pack.';
+  const { entries, pending, unidentified } = ready ? comparisonResults() : { entries: [], pending: 0, unidentified: 0 };
   const counts = new Map([['all', entries.length]]);
   for (const { kind } of entries) {
     const { group } = comparisonOutcomes[kind];
@@ -1524,7 +1524,7 @@ function drawComparisonResults() {
   ui['comparison-results'].hidden = !visible.length;
   ui['export-comparison'].disabled = busy || !entries.length;
   const note = ui['compare-note'];
-  note.textContent = pending || unidentified ?
+  note.textContent = results.length && (pending || unidentified) ?
     `${pending} pages awaiting extraction · ${unidentified} unidentified sheets. Expected drawings without a match are provisional until these are resolved.` :
     entries.length && !visible.length ? 'No results in this group.' : '';
   note.hidden = !note.textContent;
@@ -1541,6 +1541,7 @@ function drawComparisonResults() {
     }
     const result = cell('td');
     result.append(cell('span', outcome.label, 'comparison-badge'));
+    if (entry.detail) result.append(cell('p', entry.detail, 'hint'));
     tr.append(drawing, result, cell('td', entry.label),
       cell('td', entry.expected || '—', 'compare-value'), cell('td', entry.extracted || '—', 'compare-value'));
     return tr;
@@ -1561,17 +1562,24 @@ for (const filter of ui['compare-filters'].querySelectorAll('button')) {
 }
 ui['export-comparison'].addEventListener('click', () => {
   const rows = comparisonResults().entries.map(entry => [entry.number, comparisonOutcomes[entry.kind].label, entry.label,
-    entry.expected, entry.extracted, entry.row?.input.name ?? '', entry.row?.number ?? '']);
+    entry.expected, entry.extracted, entry.row?.input.name ?? '', entry.row?.number ?? '', entry.detail ?? '']);
   download('drawing-register-comparison.csv',
-    toCsv([['Drawing number', 'Result', 'Field', 'Expected', 'Extracted', 'Source PDF', 'Page'], ...rows]), 'text/csv;charset=utf-8');
+    toCsv([['Drawing number', 'Result', 'Field', 'Expected', 'Extracted', 'Source PDF', 'Page', 'Details'], ...rows]), 'text/csv;charset=utf-8');
 });
+
+function referenceCount() {
+  const groups = groupReferenceRows(baseline);
+  const duplicates = [...groups.values()].filter(rows => rows.length > 1).length;
+  const count = `${groups.size - duplicates} expected drawings`;
+  return duplicates ? `${count} · ${duplicates} duplicate drawing number${duplicates === 1 ? '' : 's'} skipped` : count;
+}
 
 function drawReferenceStatus() {
   const mapping = rules.referenceMapping;
   const saved = mapping ? ` · Saved mapping for ${mapping.sheet} · Header row ${mapping.header} · Data rows ${mapping.first}–${mapping.last ?? 'end'}` : '';
   ui['reference-status'].textContent = referenceDraftPending ?
     `${referenceName} · ${referenceDraftError || 'Check the preview. DC Wizard will use this mapping when you continue.'}` :
-    baseline ? `${comparisonSource || 'Saved reference register'} · ${baseline.length} expected drawings · Ready for Step 5${saved}` :
+    baseline ? `${comparisonSource || 'Saved reference register'} · ${referenceCount()} · Ready for Step 5${saved}` :
     mapping ? `Choose a workbook to use the saved mapping${saved}.` :
     'Choose a register to map the worksheet, headers and rows used for comparison.';
 }
@@ -1722,8 +1730,7 @@ function applyReferenceDraft() {
   if (!referenceDraftPending) return true;
   try {
     const mapping = referenceSelection();
-    const rows = validateReferenceRows(mappedReferenceRows(referenceBook, mapping));
-    baseline = rows;
+    baseline = mappedReferenceRows(referenceBook, mapping);
     comparisonSource = referenceName;
     rules.referenceMapping = mapping;
     referenceDraftPending = false;
@@ -1739,7 +1746,7 @@ function applyReferenceDraft() {
 ui['apply-reference'].addEventListener('click', () => {
   const ready = applyReferenceDraft();
   refresh();
-  message(ready ? `Reference ready for Step 5 · ${baseline.length} drawings from “${referenceName}”. Save profile to reuse the mapping.` :
+  message(ready ? `Reference ready for Step 5 · ${referenceCount()} from “${referenceName}”. Save profile to reuse the mapping.` :
     referenceDraftError);
 });
 ui['clear-reference-mapping'].addEventListener('click', () => {
@@ -1760,7 +1767,7 @@ onFile('previous-register', async file => {
       baseline = imported;
       comparisonSource = file.name;
       closeReferenceEditor();
-      message(`Comparison ready against ${baseline.length} reference drawings.`);
+      message(`Comparison ready · ${referenceCount()}.`);
     } catch (error) {
       if (profileName) {
         setStep('verification');
