@@ -97,7 +97,7 @@ const standalonePolicy = [
 
 const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const licences = '<details><summary>Third-party licences</summary>' + notices.map(([name, licence]) =>
-  `<details><summary>${escapeHtml(name)}</summary><pre>${escapeHtml(licence)}</pre></details>`).join('') + '</details>';
+    `<details><summary>${escapeHtml(name)}</summary><pre>${escapeHtml(licence)}</pre></details>`).join('') + '</details>';
 const standalone = html
   .replace(policy[0], () => `<meta http-equiv="Content-Security-Policy" content="${standalonePolicy}">`)
   .replace(script[0], () => `<script type="application/json" id="standalone-assets">${assets}</script>\n    <script type="module">${app}</script>`)
