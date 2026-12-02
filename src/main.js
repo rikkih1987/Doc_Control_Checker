@@ -1,7 +1,7 @@
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview } from './extraction.js';
-import { canonical, captureFields, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, reviewFields, valueOf } from './checks.js';
+import { canonical, captureFields, checkKinds, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, storageKey, workspaceKey } from './templates.js';
-import { exportRegister, importBaseline, parseSession, saveSession } from './register-files.js';
+import { exportRegister, importBaseline, parseSession, saveSession, validateExportHeadings } from './register-files.js';
 
 import { expectedPdfNames, indexPreviousPack, issueReadiness, titleBlockBounds } from './issue-pack.js';
 import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles } from './checkpoint.js';
@@ -52,6 +52,9 @@ let step = 'template';
 let filter = 'all';
 let selectedRow;
 let columnDraft = [];
+let columnsEdited = false;
+let checkDraft = [];
+let profileTab = 'extraction';
 let expected = [];
 let profileName = '';
 let profiles = [];
@@ -102,7 +105,7 @@ function button(label, onClick, attributes = {}) {
 function updateControls() {
   const mapped = Object.keys(template.boxes).length > 0;
   for (const control of document.querySelectorAll('.setup input, .setup select, .setup button, .workflow input, .workflow button')) {
-    if (control.matches('.context-help') || control.closest('#fields, #key-plan-fields, #documents, #column-settings')) continue;
+    if (control.matches('.context-help') || control.closest('#fields, #key-plan-fields, #documents, #column-settings, #extra-checks')) continue;
     control.disabled = busy;
   }
   const setupReady = !!setupDocument && activeDocument === setupDocument && !!previewPage && !ui.sheet.hidden;
@@ -134,12 +137,7 @@ function updateControls() {
   ui['save-session'].disabled = busy || (!inputs.length && !templates.length);
   ui['export-csv'].disabled = ui['export-excel'].disabled = busy || !results.length;
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = busy;
-  [...ui['column-settings'].children].forEach((row, index, columns) => {
-    const [up, down] = row.querySelectorAll('button');
-    row.querySelector('input').disabled = busy;
-    up.disabled = busy || index === 0;
-    down.disabled = busy || index === columns.length - 1;
-  });
+  updateRuleControls();
   const hasPage = !!previewPage && !ui.sheet.hidden;
   const canPan = panMode || step !== 'template';
   ui['fit-sheet'].disabled = busy || !hasPage;
@@ -510,10 +508,11 @@ function updateTemplateList() {
 function loadTemplate(loaded, source = templates.includes(loaded) ? `saved:${loaded.name}` : '') {
   template = structuredClone(loaded);
   templateSource = source;
-  activeField = template.fields[0]?.id ?? titleBlockField.id;
+  activeField = profileTab === 'verification' ? undefined : template.fields[0]?.id ?? titleBlockField.id;
   ui['template-name'].value = loaded.name;
   drawMatchingCriteria();
   ui['history-order'].value = loaded.historyOrder;
+  ui['matching-template'].textContent = `Matching phrases apply to the current template · ${loaded.name}`;
   ui['sheet-format'].value = loaded.sheetFormat ?? '';
   ui['setup-test'].hidden = true;
   updateTemplateList();
@@ -583,7 +582,7 @@ ui['save-template'].addEventListener('click', () => {
   } catch (error) { message(error.message); }
 });
 ui['export-template'].addEventListener('click', async () => {
-  try { message(await saveJson(currentTemplate(), 'template')); }
+  try { message((await saveJson(currentTemplate(), 'template')).message); }
   catch (error) { message(`Could not save the template. ${error.message}`); }
 });
 
@@ -704,31 +703,129 @@ ui.preview.addEventListener('lostpointercapture', event => {
   ui.preview.classList.remove('panning');
 });
 
+function checkableFields() {
+  const labels = new Map(fields.map(({ id, label }) => [id, label]));
+  for (const layout of [...templates, template]) {
+    for (const field of layout.fields.filter(item => isCustomField(item.id))) {
+      const key = ruleFieldKey(field);
+      if (!labels.has(key)) labels.set(key, field.label);
+    }
+  }
+  return labels;
+}
+
+function updateRuleControls() {
+  const rows = [...ui['column-settings'].children];
+  rows.forEach((row, index) => {
+    const [up, down, remove] = row.querySelectorAll('button');
+    row.querySelector('input').disabled = busy;
+    up.disabled = busy || index === 0;
+    down.disabled = busy || index === rows.length - 1;
+    remove.disabled = busy;
+  });
+  for (const control of ui['extra-checks'].querySelectorAll('input, select, button')) control.disabled = busy;
+  ui['column-field'].disabled = busy || ui['column-field'].options.length < 2;
+  ui['add-column'].disabled = busy || !ui['column-field'].value;
+  ui['add-check'].disabled = busy || checkDraft.length >= 100;
+}
+
 function drawRuleColumns() {
+  const options = checkableFields();
+  if (!columnsEdited && !rules.columnsConfigured) {
+    columnDraft = [...structuredClone(rules.columns),
+      ...[...options].filter(([id]) => !rules.columns.some(column => column.id === id)).map(([id, label]) => ({ id, label }))];
+  }
   ui['column-settings'].replaceChildren(...columnDraft.map(({ id, label }, index) => {
-    const row = document.createElement('div');
-    row.className = 'column-option';
-    const title = document.createElement('label');
-    title.textContent = fields.find(field => field.id === id).label;
+    const source = options.get(id) ?? id.slice(7);
+    const row = cell('div', '', 'column-option');
+    const title = cell('label', source);
     const input = document.createElement('input');
     input.value = label;
     input.maxLength = 80;
-    input.addEventListener('input', () => { columnDraft[index].label = input.value; });
+    input.setAttribute('aria-label', `Export heading for ${source}`);
+    input.addEventListener('input', () => { columnsEdited = true; columnDraft[index].label = input.value; });
     title.append(input);
     const move = offset => {
+      columnsEdited = true;
       const other = index + offset;
       [columnDraft[index], columnDraft[other]] = [columnDraft[other], columnDraft[index]];
       drawRuleColumns();
       ui['column-settings'].children[other]?.querySelector('input').focus();
     };
-    const up = button('↑', () => move(-1), { 'aria-label': `Move ${title.firstChild.textContent} up` });
-    const down = button('↓', () => move(1), { 'aria-label': `Move ${title.firstChild.textContent} down` });
-    up.disabled = index === 0;
-    down.disabled = index === columnDraft.length - 1;
-    row.append(title, up, down);
+    const up = button('↑', () => move(-1), { 'aria-label': `Move ${source} up` });
+    const down = button('↓', () => move(1), { 'aria-label': `Move ${source} down` });
+    const remove = button('×', () => {
+      columnsEdited = true;
+      columnDraft.splice(index, 1);
+      drawRuleColumns();
+      ui['column-field'].focus();
+    }, { 'aria-label': `Remove ${source} export column` });
+    row.append(title, up, down, remove);
     return row;
   }));
+  const picker = ui['column-field'];
+  picker.replaceChildren(new Option('Choose a field', ''), ...[...options]
+    .filter(([id]) => !columnDraft.some(column => column.id === id)).map(([id, label]) => new Option(label, id)));
+  updateRuleControls();
 }
+
+function drawExtraChecks() {
+  const fieldsById = checkableFields();
+  ui['extra-checks'].replaceChildren(...checkDraft.map((check, index) => {
+    const row = cell('fieldset', '', 'extra-check');
+    row.append(cell('legend', `Check ${index + 1}`));
+    const field = document.createElement('select');
+    field.setAttribute('aria-label', `Drawing field for check ${index + 1}`);
+    field.replaceChildren(...[...fieldsById].map(([id, label]) => new Option(label, id)));
+    if (!fieldsById.has(check.field)) field.append(new Option(`${check.field.slice(7)} (unavailable)`, check.field));
+    field.value = check.field;
+    field.addEventListener('change', () => { check.field = field.value; });
+    const kind = document.createElement('select');
+    kind.setAttribute('aria-label', `Type for check ${index + 1}`);
+    kind.replaceChildren(...Object.entries(checkKinds).map(([id, label]) => new Option(label, id)));
+    kind.value = check.kind;
+    const label = cell('label', 'Values or masks, separated by commas', 'stack');
+    const input = document.createElement('input');
+    input.value = check.values.join(', ');
+    input.setAttribute('aria-label', `Expected values for check ${index + 1}`);
+    input.addEventListener('input', () => { check.values = input.value.split(','); });
+    label.append(input);
+    const updateKind = () => {
+      check.kind = kind.value;
+      label.hidden = kind.value === 'required';
+      input.placeholder = kind.value === 'mask' ? 'e.g. @@, @@@' : 'e.g. LH, RB';
+    };
+    kind.addEventListener('change', updateKind);
+    updateKind();
+    const remove = button('Remove check', () => {
+      checkDraft.splice(index, 1);
+      drawExtraChecks();
+      ui['add-check'].focus();
+    }, { 'aria-label': `Remove check ${index + 1}` });
+    const controls = cell('div', '', 'check-selects');
+    controls.append(field, kind);
+    row.append(controls, label, remove);
+    return row;
+  }));
+  updateRuleControls();
+}
+
+ui['column-field'].addEventListener('change', updateRuleControls);
+ui['add-column'].addEventListener('click', () => {
+  const id = ui['column-field'].value;
+  const label = checkableFields().get(id);
+  if (!label || columnDraft.some(column => column.id === id)) return;
+  columnsEdited = true;
+  columnDraft.push({ id, label });
+  drawRuleColumns();
+  ui['column-settings'].lastElementChild?.querySelector('input').focus();
+});
+ui['add-check'].addEventListener('click', () => {
+  const id = [...checkableFields().keys()].find(key => key.startsWith('custom:')) ?? 'number';
+  checkDraft.push({ field: id, kind: 'required', values: [] });
+  drawExtraChecks();
+  ui['extra-checks'].lastElementChild?.querySelector('select').focus();
+});
 
 function drawRuleForm() {
   const form = ui['project-form'];
@@ -741,27 +838,71 @@ function drawRuleForm() {
     input.name = 'required';
     input.value = id;
     input.checked = rules.required.includes(id);
-    item.append(input, ' ' + label);
+    item.append(input, cell('span', label));
     return item;
   }));
   columnDraft = structuredClone(rules.columns);
+  columnsEdited = false;
+  checkDraft = structuredClone(rules.extraChecks ?? []);
   drawRuleColumns();
+  drawExtraChecks();
+}
+
+function readRuleForm() {
+  const data = new FormData(ui['project-form']);
+  const split = name => String(data.get(name) ?? '').split(',');
+  const next = parseRules({
+    required: data.getAll('required'), masks: split('masks'), filenameMasks: split('filenameMasks'), revisions: split('revisions'),
+    statuses: split('statuses'), filename: data.get('filename'), columns: columnsEdited ? columnDraft : rules.columns,
+    columnsConfigured: columnsEdited || rules.columnsConfigured, extraChecks: checkDraft,
+  });
+  validateExportHeadings(next);
+  return next;
 }
 
 ui['project-form'].addEventListener('submit', event => {
   event.preventDefault();
-  const data = new FormData(event.currentTarget);
-  const split = name => String(data.get(name)).split(',');
   try {
-    rules = parseRules({
-      required: data.getAll('required'), masks: split('masks'), filenameMasks: split('filenameMasks'), revisions: split('revisions'),
-      statuses: split('statuses'), filename: data.get('filename'), columns: columnDraft,
-    });
+    rules = readRuleForm();
     const persistent = storeSettings();
     refresh();
-    message(persistent ? 'Project rules applied and saved.' : 'Project rules applied. Save a session to retain them.');
+    message(persistent ? 'Project rules applied. Use Save profile to update the shared profile.' : 'Project rules applied. Save a profile or session to retain them.');
   } catch (error) { message(error.message); }
 });
+
+function setProfileTab(next, focus = false) {
+  if (next !== profileTab) {
+    hideLoupe();
+    profileTab = next;
+    activeField = next === 'verification' ? undefined : template.fields[0]?.id ?? titleBlockField.id;
+    drawRegions();
+  }
+  ui.workspace.dataset.profileTab = next;
+  for (const tab of ['extraction', 'verification']) {
+    const selected = tab === next;
+    ui[`${tab}-tab`].setAttribute('aria-selected', String(selected));
+    ui[`${tab}-tab`].tabIndex = selected ? 0 : -1;
+    ui[`${tab}-settings`].hidden = !selected;
+  }
+  if (next === 'verification') {
+    drawRuleColumns();
+    drawExtraChecks();
+  }
+  if (step === 'template') updateStepHelp(next === 'verification' ? 'verification' : 'template');
+  if (focus) ui[`${next}-tab`].focus();
+  updateControls();
+}
+
+for (const tab of ['extraction', 'verification']) {
+  const control = ui[`${tab}-tab`];
+  control.addEventListener('click', () => setProfileTab(tab));
+  control.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    setProfileTab(event.key === 'Home' ? 'extraction' : event.key === 'End' ? 'verification' :
+      tab === 'extraction' ? 'verification' : 'extraction', true);
+  });
+}
 
 function rowsPending() {
   const existing = new Map();
@@ -932,7 +1073,7 @@ const cell = (tag, label, className) => {
 
 function setStep(next) {
   step = next;
-  updateStepHelp(next);
+  updateStepHelp(next === 'template' && profileTab === 'verification' ? 'verification' : next);
   ui.workspace.dataset.step = next;
   setupPanel.hidden = next === 'review' || next === 'sheet';
   ui['files-panel'].hidden = next !== 'files';
@@ -971,8 +1112,21 @@ function pickRow(row, field) {
   updateControls();
 }
 
-for (const id of ['files', 'template', 'review']) ui[`step-${id}`].addEventListener('click', () => setStep(id));
-ui['next-files'].addEventListener('click', () => setStep('files'));
+function goToFiles() {
+  try {
+    if (step === 'template') {
+      rules = readRuleForm();
+      storeSettings();
+    }
+    setStep('files');
+  } catch (error) {
+    setProfileTab('verification');
+    message(error.message);
+  }
+}
+ui['step-files'].addEventListener('click', goToFiles);
+ui['next-files'].addEventListener('click', goToFiles);
+for (const id of ['template', 'review']) ui[`step-${id}`].addEventListener('click', () => setStep(id));
 ui['close-inspector'].addEventListener('click', () => setStep('review'));
 
 function drawRegister() {
@@ -1432,21 +1586,10 @@ ui['profile-name'].addEventListener('change', () => {
   scheduleCheckpoint();
 });
 
-ui['export-profile'].addEventListener('click', async () => {
-  try {
-    const name = ui['profile-name'].value.trim();
-    const layouts = availableTemplates();
-    if (!name || !layouts.length) throw new Error('Enter a profile name and set up at least one template.');
-    message(await saveJson({
-      version: 1, type: 'hdr-doc-control-profile', name, rules, templates: layouts,
-    }, 'profile'));
-  } catch (error) { message(`Could not save the profile. ${error.message}`); }
-});
-
 onFile('import-profile', async file => {
   const data = JSON.parse(await file.text());
   if (data?.type !== 'hdr-doc-control-profile' || data.version !== 1 || typeof data.name !== 'string' ||
-      !data.name.trim() || !Array.isArray(data.templates) || !data.templates.length) {
+      !data.name.trim() || !Array.isArray(data.templates)) {
     throw new Error('Choose an exported DumbleDoc project profile.');
   }
   const layouts = data.templates.map(parseTemplate);
@@ -1454,6 +1597,7 @@ onFile('import-profile', async file => {
     throw new Error('The profile contains templates with duplicate names.');
   }
   const importedRules = parseRules(data.rules);
+  validateExportHeadings(importedRules);
   if (busy || !window.confirm(`Apply “${data.name}” to this workspace? This replaces its project rules and saved templates.`)) return;
   const profile = { name: data.name.trim().slice(0, 80), templates: layouts, rules: importedRules };
   if (applyProfile(profile)) {
@@ -1810,7 +1954,7 @@ function keyPlanReviewPanel(row) {
       refresh();
       message('Key plan review saved.');
     }
-  });
+  }, { class: 'save-action' });
   const connected = documents.has(row.input.key);
   function update() {
     const na = outcome.value === 'not-applicable';
@@ -2004,31 +2148,44 @@ ui['saved-profiles'].addEventListener('change', () => {
 });
 ui['new-profile'].addEventListener('click', () => {
   if (!results.length && (templates.length || Object.keys(template.boxes).length) &&
-      !window.confirm('Start a new profile? Export or save the open profile first if you need it.')) return;
+      !window.confirm('Start a new profile? Save the open profile first if you need it.')) return;
   if (applyProfile({ name: '', rules: defaultRules, templates: [] })) {
     ui['profile-name'].focus();
     message('Name the new profile and add its templates and rules.');
   }
 });
 ui['save-profile'].addEventListener('click', async () => {
+  if (busy) return;
   try {
-    if (!ui['profile-name'].value.trim()) throw new Error('Enter a project profile name.');
-    const layouts = availableTemplates();
-    if (!layouts.length) throw new Error('Map at least one template before saving the profile.');
     const name = ui['profile-name'].value.trim();
-    if (profiles.some(item => canonical(item.name) === canonical(name)) &&
-        !window.confirm(`Replace saved profile “${name}”?`)) return;
-    await rememberProfile({ name, rules, templates: layouts });
+    if (!name) throw new Error('Enter a project profile name.');
+    const layouts = availableTemplates();
+    const projectRules = readRuleForm();
     const draft = Object.keys(template.boxes).length ? layouts.at(-1) : null;
+    const profile = { version: 1, type: 'hdr-doc-control-profile', name, rules: projectRules, templates: layouts };
+    busy = true;
+    updateControls();
+    const saved = await saveJson(profile, 'profile');
+    if (saved.cancelled) { message(saved.message); return; }
     templates = layouts;
+    rules = projectRules;
     setProfileName(name);
     if (draft) loadTemplate(draft);
     else updateTemplateList();
-    drawProfiles();
+    drawRuleForm();
     storeSettings();
     scheduleCheckpoint();
-    message(`Saved project profile “${name}”.`);
-  } catch (error) { message(error.message); }
+    try {
+      await rememberProfile(profile);
+      message(saved.message);
+    } catch {
+      message(`${saved.message} Import the JSON to reopen the profile if browser storage is unavailable.`);
+    }
+  } catch (error) { message(`Could not save the profile. ${error.message}`); }
+  finally {
+    busy = false;
+    refresh();
+  }
 });
 
 function registerValue(row, id, value = valueOf(row, id)) {

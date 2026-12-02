@@ -105,13 +105,13 @@ export async function saveJson(value, kind) {
         types: [{ description: 'DumbleDoc JSON', accept: { 'application/json': ['.json'] } }],
       });
     } catch (error) {
-      if (error.name === 'AbortError') return 'Save cancelled.';
+      if (error.name === 'AbortError') return { cancelled: true, message: 'Save cancelled.' };
       if (!['SecurityError', 'NotAllowedError', 'NotSupportedError'].includes(error.name)) throw error;
     }
   }
   if (!handle) {
     download(filename, content, 'application/json');
-    return `Download started for “${filename}”. Your browser controls where downloads are saved.`;
+    return { message: `Download started for “${filename}”. Your browser controls where downloads are saved.` };
   }
   const file = await handle.createWritable();
   try {
@@ -121,7 +121,7 @@ export async function saveJson(value, kind) {
     await file.abort().catch(() => {});
     throw error;
   }
-  return `Saved “${handle.name}”.`;
+  return { message: `Saved “${handle.name}”.` };
 }
 
 export function toCsv(rows) {

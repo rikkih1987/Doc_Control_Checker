@@ -19,6 +19,11 @@ export function reviewFields(template) {
   return [...configured, ...fields.filter(field => !ids.has(field.id))];
 }
 export const canonical = value => String(value ?? '').normalize('NFKC').trim().replace(/[–—]/g, '-').replace(/\s+/g, ' ').toUpperCase();
+export const ruleFieldKey = field => isCustomField(field.id) ? `custom:${canonical(field.label)}` : field.id;
+export const isRuleField = id => typeof id === 'string' && (fields.some(field => field.id === id) ||
+  /^custom:.{1,80}$/u.test(id));
+export const checkKinds = { required: 'Required value', allowed: 'Allowed values', mask: 'Matches a format' };
+const maskPattern = /^[A-Z0-9#@?_. /-]{1,100}\*?$/;
 export const valueOf = (row, id) => row.values[id]?.override ?? row.values[id]?.value ?? '';
 export const defaultRules = {
   required: fields.map(field => field.id), masks: [], filenameMasks: [], revisions: [], statuses: [],
@@ -29,23 +34,34 @@ const list = value => [...new Set((Array.isArray(value) ? value : []).map(canoni
 export function parseRules(value = {}) {
   const masks = list(value.masks);
   const filenameMasks = list(value.filenameMasks);
-  if ([...masks, ...filenameMasks].some(mask => !/^[A-Z0-9#@?_. /-]{1,100}\*?$/.test(mask))) {
+  if ([...masks, ...filenameMasks].some(mask => !maskPattern.test(mask))) {
     throw new Error('Use letters, digits, separators, #, @, ?, and an optional trailing * in drawing number and filename masks.');
   }
+  const columnsConfigured = value.columnsConfigured === true;
   const columns = (Array.isArray(value.columns) ? value.columns : defaultRules.columns)
-    .filter(column => fields.some(field => field.id === column?.id))
+    .filter(column => isRuleField(column?.id))
     .filter((column, index, all) => all.findIndex(item => item.id === column.id) === index)
     .map(column => ({ id: column.id, label: String(column.label ?? '').trim().slice(0, 80) ||
-      fields.find(field => field.id === column.id).label }));
-  for (const field of fields) if (!columns.some(column => column.id === field.id)) columns.push({ ...field });
-  if (new Set(columns.map(column => canonical(column.label))).size !== fields.length) {
+      fields.find(field => field.id === column.id)?.label || column.id.slice(7) }));
+  if (!columnsConfigured) {
+    for (const field of fields) if (!columns.some(column => column.id === field.id)) columns.push({ ...field });
+  }
+  if (new Set(columns.map(column => canonical(column.label))).size !== columns.length) {
     throw new Error('Use a different export heading for each field.');
   }
+  const extraChecks = (Array.isArray(value.extraChecks) ? value.extraChecks : []).slice(0, 100).map(check => {
+    const { field, kind } = check ?? {};
+    if (!isRuleField(field) || !Object.hasOwn(checkKinds, kind)) throw new Error('Choose a drawing field and check type for every additional check.');
+    const values = kind === 'required' ? [] : list(check.values);
+    if (kind !== 'required' && !values.length) throw new Error('Enter values or masks for each configured check.');
+    if (kind === 'mask' && values.some(mask => !maskPattern.test(mask))) throw new Error('Use #, @, ?, letters, digits and separators in format checks. A * is allowed at the end.');
+    return { field, kind, values };
+  });
   return {
     required: list(value.required ?? defaultRules.required).map(id => id.toLowerCase()).filter(id => fields.some(field => field.id === id)),
     masks, filenameMasks, revisions: list(value.revisions), statuses: list(value.statuses),
     filename: ['off', 'number', 'both'].includes(value.filename) ? value.filename : defaultRules.filename,
-    columns,
+    columns, columnsConfigured, extraChecks,
   };
 }
 
@@ -149,6 +165,17 @@ export function checkRegister(rows, rules, baseline, previousPack) {
       if (!current.trim() && (isCustomField(id) ? required : rules.required.includes(id))) flag(id, `${label} is required.`);
       else if (current.trim() && !validFormat(current, id, rules)) flag(id, `${label} does not match the project rules.`);
       if (source?.review && source.override === undefined) flag(id, `Check ${label.toLowerCase()} from ${source.source}.`, false);
+      for (const check of rules.extraChecks ?? []) {
+        if (check.field !== ruleFieldKey({ id, label })) continue;
+        const actual = canonical(current);
+        if (check.kind === 'required' && !actual && !issues.some(issue => issue.field === id && issue.text === `${label} is required.`)) {
+          flag(id, `${label} is required.`);
+        } else if (actual && (check.kind === 'allowed' && !check.values.includes(actual) ||
+            check.kind === 'mask' && !check.values.some(mask => matchesMask(actual, mask)))) {
+          const description = check.kind === 'allowed' ? 'allowed values' : 'format masks';
+          flag(id, `${label} “${current}” does not match the ${description}: ${check.values.join(', ')}.`);
+        }
+      }
     }
     if (row.template?.keyPlans?.length) {
       const review = row.keyPlanReview;

@@ -3,8 +3,7 @@ const guidance = new Map(Object.entries({
   'step-files': 'Load individual PDFs or pick a folder, including its subfolders.',
   'step-review': 'See extracted fields, source locations and review decisions.',
   'new-profile': 'Start with a blank profile and the standard checks.',
-  'save-profile': 'Save this profile in this browser. Export a copy to share it.',
-  'export-profile': 'Save the templates and rules as a JSON file that others can import.',
+  'save-profile': 'Choose a local or shared folder for the profile JSON. DumbleDoc also remembers the profile in this browser.',
   'setup-pdf': 'Choose a representative drawing for mapping. It stays outside the issue pack.',
   'import-profile': 'Load a project profile from a DumbleDoc export.',
   'new-template': 'Start a layout for a different drawing type or title block.',
@@ -138,7 +137,12 @@ const stepHelp = {
   template: ['Map your layout', [
     'Choose a representative setup PDF and map the title-block fields. The magnifier follows the pointer while you draw.',
     'Map the printed sheet size on each layout and choose its expected size, or use the saved PDF dimensions. Run Test setup drawing to see what each crop reads.',
-    'Drawing number masks are optional format rules. For S-MY2-2022A-6.1, a mask could be S-MY#-####@-#.#. Leave the setting blank if the project has no fixed format.',
+    'Use Drawing checks & verification to choose required fields, validation rules and export columns.',
+  ]],
+  verification: ['Configure drawing checks', [
+    'Tick the required drawing fields. Add rules for other extracted fields, such as allowed initials or a required checker name.',
+    'Under Advanced options, set allowed revision and status codes, filename rules and matching phrases for the open template.',
+    'Drawing number masks are optional. S-MY#-####@-#.# matches S-MY2-2022A-6.1. Leave it blank if the project has no fixed format.',
   ]],
   files: ['Load and extract', [
     'Add the issue PDFs or pick a folder. The setup PDF stays outside the register.',

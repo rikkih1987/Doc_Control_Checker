@@ -22,7 +22,7 @@
         </div>
         <div class="actions">
           <label class="file-button">Open session<input id="open-session" type="file" accept=".json" aria-label="Open session"></label>
-          <button type="button" id="save-session">Save session</button>
+          <button type="button" id="save-session" class="save-action">Save session</button>
         </div>
       </nav>
       <div class="register-note recovery" id="recovery" hidden>
@@ -61,101 +61,113 @@
             <label class="stack">Choose profile<select id="saved-profiles" aria-label="Choose profile"></select></label>
             <div class="actions">
               <button id="new-profile" type="button">New profile</button>
-              <button id="save-profile" type="button">Save profile locally</button>
             </div>
             <label class="stack">Profile name<input id="profile-name" maxlength="80" placeholder="e.g. Riverside Exchange"></label>
             <div class="actions">
-              <button id="export-profile" type="button">Save profile as…</button>
+              <button id="save-profile" class="save-action" type="button">Save profile…</button>
               <label class="file-button">Import profile<input id="import-profile" type="file" accept=".json" aria-label="Import project profile"></label>
             </div>
-            <hr>
-            <h2>Setup drawing</h2>
-            <div class="actions">
-              <label class="file-button">Choose setup PDF<input id="setup-pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose setup PDF"></label>
+            <div class="profile-tabs" role="tablist" aria-label="Profile setup">
+              <button id="extraction-tab" role="tab" aria-controls="extraction-settings" aria-selected="true" type="button">Data extraction &amp; setup</button>
+              <button id="verification-tab" role="tab" aria-controls="verification-settings" aria-selected="false" tabindex="-1" type="button">Drawing checks &amp; verification</button>
             </div>
-            <p class="hint setup-drawing-note" id="setup-pdf-status">Choose a representative drawing to map your capture areas.</p>
-            <hr>
-            <h2>Title-block templates</h2>
-            <label class="stack">Saved templates and examples<select id="saved-templates"></select></label>
-            <p class="hint">A1 and A0 are landscape size presets. Name the layout and map fields to your drawing.</p>
-            <div class="actions">
-              <button type="button" id="new-template">New template</button>
-              <button type="button" id="delete-template">Remove saved template</button>
-              <label class="file-button">Import template<input id="import-template" type="file" accept=".json" aria-label="Import template JSON"></label>
-            </div>
-            <label class="stack">Template name<input id="template-name" maxlength="80" value="HDR title block"></label>
-            <details class="advanced-layout"><summary>Advanced options</summary>
-            <details>
-              <summary id="matching-text">Matching text</summary>
-              <p class="hint">Add phrases that identify this layout. Matching is tested per PDF page.</p>
-              <button id="add-match" type="button">Add matching phrase</button>
-              <div id="match-fields"></div>
-            </details>
-            </details>
-            <div class="actions">
-              <button type="button" id="use-sheet-size">Use preview sheet size</button>
-              <button type="button" id="clear-sheet-size">Any size</button>
-            </div>
-            <p class="hint" id="template-size"></p>
-            <label class="stack">Expected printed sheet size<select id="sheet-format">
-              <option value="">Infer from template dimensions</option>
-            </select></label>
-            <div class="actions">
-              <button type="button" id="map-sheet-size">Map printed sheet size</button>
-              <button type="button" id="clear-printed-size">Clear size area</button>
-            </div>
-            <p class="hint">Draw around the size in the title block, such as A0. DumbleDoc reads PDF text first and uses OCR when needed.</p>
-            <div class="actions">
-              <button type="button" id="set-title-block">Set title block area</button>
-              <button type="button" id="clear-title-block">Clear area</button>
-            </div>
-            <p class="hint">Select an area or field, then drag a box on the sheet.</p>
-            <div class="actions"><button type="button" id="add-capture-field">Add field</button></div>
-            <div id="fields" class="fields"></div>
-            <details>
-              <summary id="key-plan-types">Key plan types</summary>
-              <p class="hint">Add one type per expected hatch pattern. Draw its crop and save a reference from a representative sheet.</p>
+            <section id="extraction-settings" role="tabpanel" aria-labelledby="extraction-tab">
+              <h2>Setup drawing</h2>
               <div class="actions">
-                <button type="button" id="map-key-outline">Set empty outline area</button>
-                <button type="button" id="capture-key-outline">Capture empty outline</button>
+                <label class="file-button">Choose setup PDF<input id="setup-pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose setup PDF"></label>
               </div>
-              <p class="hint" id="outline-status"></p>
-              <button type="button" id="add-key-plan">Add key plan type</button>
-              <div id="key-plan-fields" class="fields"></div>
-            </details>
-            <label class="stack">Latest row in revision history<select id="history-order"><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
-            <div class="actions">
-              <button type="button" id="save-template">Save template</button>
-              <button type="button" id="export-template">Save template as…</button>
-            </div>
-            <details id="rules-panel">
-              <summary>Project checks and export columns</summary>
+              <p class="hint setup-drawing-note" id="setup-pdf-status">Choose a representative drawing to map your capture areas.</p>
+              <hr>
+              <h2>Title-block templates</h2>
+              <label class="stack">Saved templates and examples<select id="saved-templates"></select></label>
+              <p class="hint">A1 and A0 are landscape size presets. Name the layout and map fields to your drawing.</p>
+              <div class="actions">
+                <button type="button" id="new-template">New template</button>
+                <button type="button" id="delete-template">Remove saved template</button>
+                <label class="file-button">Import template<input id="import-template" type="file" accept=".json" aria-label="Import template JSON"></label>
+              </div>
+              <label class="stack">Template name<input id="template-name" maxlength="80" value="HDR title block"></label>
+              <div class="actions">
+                <button type="button" id="use-sheet-size">Use preview sheet size</button>
+                <button type="button" id="clear-sheet-size">Any size</button>
+              </div>
+              <p class="hint" id="template-size"></p>
+              <label class="stack">Expected printed sheet size<select id="sheet-format">
+                <option value="">Infer from template dimensions</option>
+              </select></label>
+              <div class="actions">
+                <button type="button" id="map-sheet-size">Map printed sheet size</button>
+                <button type="button" id="clear-printed-size">Clear size area</button>
+              </div>
+              <p class="hint">Draw around the size in the title block, such as A0. DumbleDoc reads PDF text first and uses OCR when needed.</p>
+              <div class="actions">
+                <button type="button" id="set-title-block">Set title block area</button>
+                <button type="button" id="clear-title-block">Clear area</button>
+              </div>
+              <p class="hint">Select an area or field, then drag a box on the sheet.</p>
+              <div class="actions"><button type="button" id="add-capture-field">Add field</button></div>
+              <div id="fields" class="fields"></div>
+              <details>
+                <summary id="key-plan-types">Key plan types</summary>
+                <p class="hint">Add one type per expected hatch pattern. Draw its crop and save a reference from a representative sheet.</p>
+                <div class="actions">
+                  <button type="button" id="map-key-outline">Set empty outline area</button>
+                  <button type="button" id="capture-key-outline">Capture empty outline</button>
+                </div>
+                <p class="hint" id="outline-status"></p>
+                <button type="button" id="add-key-plan">Add key plan type</button>
+                <div id="key-plan-fields" class="fields"></div>
+              </details>
+              <label class="stack">Latest row in revision history<select id="history-order"><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
+              <div class="actions">
+                <button type="button" id="save-template" class="save-action">Save template</button>
+                <button type="button" id="export-template" class="save-action">Save template as…</button>
+              </div>
+              <button type="button" class="run-button" id="test-template">Test setup drawing</button>
+              <div id="setup-test" class="register-note" aria-live="polite" hidden></div>
+            </section>
+            <section id="verification-settings" role="tabpanel" aria-labelledby="verification-tab" hidden>
               <form id="project-form">
                 <fieldset><legend>Required drawing fields</legend><div id="required-fields"></div></fieldset>
-                <label>Drawing number masks <input name="masks" placeholder="e.g. RX-HDR-@@-##-DR-S-####"></label>
-                <p class="hint">Optional format check for the extracted drawing number. Leave blank if numbers vary. Use # for a digit, @ for a letter, ? for either and a trailing * for any suffix. Separate alternatives with commas.</p>
-                <label>Allowed revisions <input name="revisions" placeholder="e.g. P01, P02, C01"></label>
-                <label>Allowed statuses <input name="statuses" placeholder="e.g. S0, S2, A1"></label>
-                <div class="stack">
-                  <div class="field-heading">
-                    <label for="filename-masks">PDF filename masks</label>
-                    <button class="context-help" type="button" aria-label="Help with PDF filename masks" data-help="Checks the whole filename before .pdf. Use # for digits, @ for letters, ? for either and an optional trailing * for any suffix. Separate masks with commas.">?</button>
+                <fieldset><legend>Additional checks</legend>
+                  <div id="extra-checks"></div>
+                  <button type="button" id="add-check">Add check</button>
+                </fieldset>
+                <details class="advanced-layout"><summary>Advanced options</summary>
+                  <label class="stack">Drawing number masks <input name="masks" placeholder="e.g. RX-HDR-@@-##-DR-S-####"></label>
+                  <p class="hint">Optional format check for the extracted drawing number. Leave blank if numbers vary. Use # for a digit, @ for a letter, ? for either and a trailing * for any suffix. Separate alternatives with commas.</p>
+                  <label class="stack">Allowed revisions <input name="revisions" placeholder="e.g. P01, P02, C01"></label>
+                  <label class="stack">Allowed statuses <input name="statuses" placeholder="e.g. S0, S2, A1"></label>
+                  <div class="stack">
+                    <div class="field-heading">
+                      <label for="filename-masks">PDF filename masks</label>
+                      <button class="context-help" type="button" aria-label="Help with PDF filename masks" data-help="Checks the whole filename before .pdf. Use # for digits, @ for letters, ? for either and an optional trailing * for any suffix. Separate masks with commas.">?</button>
+                    </div>
+                    <input id="filename-masks" name="filenameMasks" placeholder="e.g. RX-HDR-@@-##-DR-S-####_P##">
                   </div>
-                  <input id="filename-masks" name="filenameMasks" placeholder="e.g. RX-HDR-@@-##-DR-S-####_P##">
-                </div>
-                <div class="stack">
-                  <div class="field-heading">
-                    <label for="filename-check">Title block and filename cross-check</label>
-                    <button class="context-help" type="button" aria-label="Help with the filename cross-check" data-help="Compares the filename with drawing values read from the title block on single-sheet PDFs. Filename masks still apply when this check is off.">?</button>
+                  <div class="stack">
+                    <div class="field-heading">
+                      <label for="filename-check">Title block and filename cross-check</label>
+                      <button class="context-help" type="button" aria-label="Help with the filename cross-check" data-help="Compares the filename with drawing values read from the title block on single-sheet PDFs. Filename masks still apply when this check is off.">?</button>
+                    </div>
+                    <select id="filename-check" name="filename"><option value="number">Drawing number and recognisable revision suffix</option><option value="both">Require drawing number and revision</option><option value="off">Off</option></select>
                   </div>
-                  <select id="filename-check" name="filename"><option value="number">Drawing number and recognisable revision suffix</option><option value="both">Require drawing number and revision</option><option value="off">Off</option></select>
-                </div>
-                <fieldset><legend>Export headings and order</legend><div id="column-settings"></div></fieldset>
-                <button type="submit">Apply project rules</button>
+                  <p class="hint" id="matching-template"></p>
+                  <details>
+                    <summary id="matching-text">Matching text</summary>
+                    <p class="hint">Add phrases that identify this layout. Matching is tested per PDF page.</p>
+                    <button id="add-match" type="button">Add matching phrase</button>
+                    <div id="match-fields"></div>
+                  </details>
+                </details>
+                <fieldset><legend>Drawing field export columns</legend>
+                  <p class="hint">Choose the fields, headings and order for Excel and CSV. Register metadata and check results are included separately.</p>
+                  <div id="column-settings"></div>
+                  <div class="actions"><select id="column-field" aria-label="Field to export"></select><button type="button" id="add-column">Add column</button></div>
+                </fieldset>
+                <button type="submit" class="save-action">Apply project rules</button>
               </form>
-            </details>
-            <button type="button" class="run-button" id="test-template">Test setup drawing</button>
-            <div id="setup-test" class="register-note" aria-live="polite" hidden></div>
+            </section>
             <button type="button" class="primary run-button" id="next-files">Pick PDFs</button>
           </section>
         </aside>
@@ -241,13 +253,4 @@
       </dialog>
       <dialog id="key-plan-comparison" aria-labelledby="key-plan-title">
         <div class="panel-header"><h2 id="key-plan-title">Review key plan</h2><button type="button" id="close-key-plan">Close</button></div>
-        <div class="comparison-pair" id="key-plan-pair"></div>
-      </dialog>
-      <dialog id="pdf-comparison" aria-labelledby="comparison-title">
-        <div class="panel-header"><h2 id="comparison-title">Compare title blocks</h2><button type="button" id="close-comparison">Close</button></div>
-        <div class="comparison-pair" id="comparison-pair"></div>
-      </dialog>
-      <div class="help-tip" id="help-tip" role="tooltip" popover="manual" hidden></div>
-    </main>
-  </body>
-</html>
+        <div class="comparison-pair" id="key-plan

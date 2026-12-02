@@ -1,6 +1,6 @@
 import { parseSheetSizeEvidence, pdfSizeLabel, sizeCheck } from './sheet-size.js';
 import ExcelJS from 'exceljs';
-import { canonical, fields, parseRules, reviewFields, valueOf } from './checks.js';
+import { canonical, fields, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { download, parseTemplate, toCsv } from './templates.js';
 import { expectedPdfNames } from './issue-pack.js';
 import { isCustomField, keyPlanOutcomes } from './layout-fields.js';
@@ -11,6 +11,17 @@ const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sh
 const metadata = ['Source PDF', 'Page', 'Template', 'Review outcome', 'Confirmed at', 'Issue comparison',
   'Previous revision', 'Previous title', 'Previous status', 'History revision', 'History date',
   'History description', 'History source', 'Exceptions', 'Check decisions', 'Relative PDF path'];
+const sizeHeadings = ['Printed sheet size', 'Printed size source', 'PDF page size', 'Sheet-size check'];
+const keyPlanHeadings = ['Key plan type', 'Key plan review', 'Key plan note'];
+
+export function validateExportHeadings(rules) {
+  if (!rules.columnsConfigured) return;
+  const reserved = new Set([...metadata, ...sizeHeadings, ...keyPlanHeadings,
+    ...rules.columns.flatMap(({ label }) => [`Evidence · ${label}`, `Source · ${label}`])].map(canonical));
+  const conflict = rules.columns.find(({ label }) => reserved.has(canonical(label)));
+  if (conflict) throw new Error(`Choose a different export heading for “${conflict.label}”. The register already uses it.`);
+}
+
 const fieldAliases = {
   number: ['DRAWING NUMBER', 'SHEET NUMBER', 'DOCUMENT NUMBER', 'NUMBER'],
   title: ['DRAWING TITLE', 'SHEET TITLE', 'TITLE'],
@@ -91,18 +102,21 @@ function registerRows(rows, rules) {
       if (isCustomField(field.id) && !custom.has(canonical(field.label))) custom.set(canonical(field.label), field.label);
     }
   }
+  const auditFields = rules.columnsConfigured ? rules.columns : fields;
+  const automaticCustom = rules.columnsConfigured ? new Map() : custom;
   const keyPlans = rows.some(row => row.template?.keyPlans?.length);
   return [[...rules.columns.map(column => column.label), ...metadata,
-    'Printed sheet size', 'Printed size source', 'PDF page size', 'Sheet-size check',
-    ...fields.flatMap(field => [`Evidence · ${field.label}`, `Source · ${field.label}`]),
-    ...[...custom.values()].flatMap(label => [`Custom · ${label}`, `Evidence · Custom · ${label}`, `Source · Custom · ${label}`]),
-    ...(keyPlans ? ['Key plan type', 'Key plan review', 'Key plan note'] : [])],
+    ...sizeHeadings,
+    ...auditFields.flatMap(field => [`Evidence · ${field.label}`, `Source · ${field.label}`]),
+    ...[...automaticCustom.values()].flatMap(label => [`Custom · ${label}`, `Evidence · Custom · ${label}`, `Source · Custom · ${label}`]),
+    ...(keyPlans ? keyPlanHeadings : [])],
   ...rows.map(row => {
     const customFields = new Map(reviewFields(row.template).filter(field => isCustomField(field.id))
-      .map(field => [canonical(field.label), field.id]));
+      .map(field => [ruleFieldKey(field), field.id]));
+    const rowField = id => customFields.get(id) ?? id;
     const review = row.keyPlanReview;
     return [
-      ...rules.columns.map(({ id }) => valueOf(row, id)), row.input.name, row.number, row.template?.name ?? '',
+      ...rules.columns.map(({ id }) => valueOf(row, rowField(id))), row.input.name, row.number, row.template?.name ?? '',
       reviewOutcome(row), row.confirmed?.at ?? '', row.comparison, row.previous?.revision ?? '',
       row.previous?.title ?? '', row.previous?.status ?? '', row.history?.revision ?? '', row.history?.date ?? '',
       row.history?.description ?? '', row.history?.source ?? '', openIssues(row).map(issue => issue.text).join('\n'),
@@ -112,9 +126,9 @@ function registerRows(rows, rules) {
       }).join('\n'), row.input.path ?? '',
       row.sheetSize?.printed?.code ?? '', row.sheetSize?.printed?.source ?? '', pdfSizeLabel(row.sheetSize?.pdf),
       sizeCheck(row.sheetSize) || (row.sheetSize?.printed ? 'Matches' : ''),
-      ...fields.flatMap(({ id }) => [row.values[id]?.value ?? '', row.values[id]?.source ?? '']),
-      ...[...custom.keys()].flatMap(label => {
-        const id = customFields.get(label);
+      ...auditFields.flatMap(({ id }) => [row.values[rowField(id)]?.value ?? '', row.values[rowField(id)]?.source ?? '']),
+      ...[...automaticCustom.keys()].flatMap(label => {
+        const id = customFields.get(`custom:${label}`);
         return [valueOf(row, id), row.values[id]?.value ?? '', row.values[id]?.source ?? ''];
       }),
       ...(keyPlans ? [row.template?.keyPlans?.find(plan => plan.id === review?.typeId)?.label ?? '',
