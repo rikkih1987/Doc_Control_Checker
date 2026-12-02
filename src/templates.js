@@ -21,18 +21,18 @@ function parseLayoutEntries(entries, isId, kind) {
 }
 
 export function parseTemplate(value) {
-  if (![1, 2, 3].includes(value?.version) || typeof value.name !== 'string' ||
+  if (![1, 2, 3, 4].includes(value?.version) || typeof value.name !== 'string' ||
       !value.name.trim() || value.name.trim().length > 80 || !value.boxes || typeof value.boxes !== 'object') {
     throw new Error('This file is not a supported title-block template.');
   }
-  const configured = value.version === 3 ? value.fields ?? captureFields : captureFields;
+  const configured = value.version >= 3 ? value.fields ?? captureFields : captureFields;
   const fields = parseLayoutEntries(configured, id => captureFields.some(field => field.id === id) ||
     isCustomField(id), 'capture fields').map((field, index) => ({
     ...field,
     required: isCustomField(field.id) && configured[index].required === true,
     format: isCustomField(field.id) && configured[index].format === 'line' ? 'line' : 'text',
   }));
-  const plans = value.version === 3 ? value.keyPlans ?? [] : [];
+  const plans = value.version >= 3 ? value.keyPlans ?? [] : [];
   const keyPlans = parseLayoutEntries(plans, isKeyPlan, 'key plan types').map((plan, index) => {
     const reference = plans[index].reference;
     if (reference && (typeof reference !== 'string' || reference.length > 450_000 ||
@@ -41,8 +41,20 @@ export function parseTemplate(value) {
     }
     return { ...plan, reference: reference || '' };
   });
+  const criteria = (Array.isArray(value.criteria) ? value.criteria : value.anchor ? [{ text: value.anchor, scope: 'legacy', required: true }] : [])
+    .slice(0, 40).map(item => {
+      if (typeof item?.text !== 'string' || !item.text.trim()) throw new Error('Enter text for each matching phrase or remove it.');
+      return { text: item.text.trim().slice(0, 100),
+        scope: ['page', 'titleBlock', 'area', 'legacy'].includes(item.scope) ? item.scope : 'page',
+        required: item.required !== false };
+    });
+  const keyOutline = value.keyOutline && typeof value.keyOutline.reference === 'string' &&
+    value.keyOutline.reference.length <= 450_000 &&
+    /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(value.keyOutline.reference)
+    ? { reference: value.keyOutline.reference } : null;
   const boxes = {};
-  for (const { id } of [titleBlockField, ...fields, ...keyPlans]) {
+  for (const { id } of [titleBlockField, { id: 'keyOutline' },
+    ...criteria.map((_, index) => ({ id: `match-${index}` })), ...fields, ...keyPlans]) {
     const box = value.boxes[id];
     if (!box) continue;
     const { x, y, width, height } = box;
@@ -56,12 +68,15 @@ export function parseTemplate(value) {
   for (const plan of keyPlans) {
     if (!boxes[plan.id]) throw new Error(`Draw a capture box for key plan type “${plan.label}”.`);
   }
+  for (const [index, criterion] of criteria.entries()) {
+    if (criterion.scope === 'area' && !boxes[`match-${index}`]) throw new Error(`Draw a matching area for “${criterion.text}”.`);
+    if (criterion.scope === 'titleBlock' && !boxes.titleBlock) throw new Error('Map the title-block area to search inside it.');
+  }
   const size = value.size;
   return {
-    version: 3, name: value.name.trim(), boxes, fields, keyPlans,
+    version: 4, name: value.name.trim(), boxes, fields, keyPlans, keyOutline, criteria,
     size: size && Number.isFinite(size.width) && Number.isFinite(size.height) &&
       size.width > 0 && size.height > 0 ? { width: size.width, height: size.height } : null,
-    anchor: typeof value.anchor === 'string' ? value.anchor.trim().slice(0, 100) : '',
     historyOrder: value.historyOrder === 'bottom' ? 'bottom' : 'top',
   };
 }
@@ -91,17 +106,26 @@ export function matchTemplate(candidates, evidence) {
     const matchesSize = template.size && ['width', 'height'].every(axis =>
       Math.abs(evidence.size[axis] - template.size[axis]) / template.size[axis] < 0.03);
     if (template.size && !matchesSize) return [];
-    const text = evidence.text.toUpperCase();
-    const anchor = template.anchor?.toUpperCase();
-    const matchesAnchor = anchor && text.includes(anchor);
-    const matchesTitleBlock = anchor && template.boxes.titleBlock &&
-      evidence.textIn?.(template.boxes.titleBlock).toUpperCase().includes(anchor);
-    if (template.anchor && text.trim() && !matchesAnchor) return [];
-    return [{ template, score: (matchesSize ? 2 : 0) + (matchesAnchor ? 4 : 0) + (matchesTitleBlock ? 2 : 0) + evidence.coverage(template) }];
+    const text = canonical(evidence.text);
+    let points = 0;
+    const criteria = template.criteria ?? [];
+    for (const [index, criterion] of criteria.entries()) {
+      const box = criterion.scope === 'area' ? template.boxes[`match-${index}`] :
+        ['titleBlock', 'legacy'].includes(criterion.scope) ? template.boxes.titleBlock : null;
+      const scoped = canonical(box ? evidence.textIn(box) : '');
+      const haystack = ['area', 'titleBlock'].includes(criterion.scope) ? scoped : text;
+      const found = haystack.includes(canonical(criterion.text));
+      if (criterion.required && text && !found) return [];
+      if (found) points += criterion.required ? 4 : 2;
+      if (found && criterion.scope === 'legacy' && scoped.includes(canonical(criterion.text))) points += 2;
+    }
+    const warning = !text && criteria.some(item => item.required)
+      ? 'Required matching text could not be verified from this page.' : '';
+    return [{ template, score: (matchesSize ? 2 : 0) + points + evidence.coverage(template), warning }];
   }).sort((first, second) => second.score - first.score);
   if (!scores.length || (scores[1] && scores[0].score - scores[1].score < 1)) {
     return { warning: 'Template match is uncertain. Select a template and re-extract this sheet.' };
   }
-  const { template, score } = scores[0];
-  return { template, warning: score === 0 && candidates.length > 1 ? 'Verify the suggested template against the sheet.' : '' };
+  const { template, score, warning } = scores[0];
+  return { template, warning: warning || (score === 0 && candidates.length > 1 ? 'Verify the suggested template against the sheet.' : '') };
 }

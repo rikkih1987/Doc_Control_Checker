@@ -1,12 +1,12 @@
-# HDR Doc Control Checker
+# DumbleDoc
 
-A browser app for building a drawing register from Revit and AutoCAD PDFs. Processing runs in the browser. The app serves PDF.js, the OCR worker and the English OCR model from the same origin.
+A browser app for building a drawing register from Revit and AutoCAD PDFs. Processing runs in the browser. The standalone file includes PDF.js, the OCR worker and the English OCR model.
 
 ## Build the standalone HTML in Visual Studio
 
 1. On the build PC, use Visual Studio 2022 or later with the **Node.js development** workload and Node.js 22.13 or later on PATH.
 2. Open `Doc_Control_Checker.sln`, select **Release**, then choose **Build > Build Solution**. The first build restores the locked npm dependencies.
-3. Open **`HDR_Doc_Control_Checker.html`** from your Windows Desktop. Release builds update that copy and also save the HTML to `release/HDR_Doc_Control_Checker.html` in the repo.
+3. Open **`DumbleDoc.html`** from your Windows Desktop. Release builds update that copy and also save the HTML to `release/DumbleDoc.html` in the repo.
 
 If the build says npm is unavailable, run `node --version` and `npm --version` in a new Command Prompt. On the build PC, install an approved Node.js 22.13 or later with npm if either command is missing, then close and reopen Visual Studio. If Node.js is installed in a custom folder, add it to PATH before restarting Visual Studio.
 
@@ -41,15 +41,13 @@ Deploy the contents of `dist/` on an internal static web server. Serve it over H
 
 ## Review a drawing pack
 
-1. In **Add PDFs**, open single-sheet or combined PDFs. A combined PDF produces one row per page.
-2. In **Set up templates**, preview a representative sheet. Select a field and draw a tight capture box. Use **Use preview sheet size** for a size-specific layout and **Matching text** for selectable text unique to the title block. Save each layout for reuse or import its JSON. Existing version 1 templates can still be imported.
-3. For **Revision history**, capture the revision rows with their date and description. Choose whether the latest row is at the top or bottom. Each layout can also capture the drawing number, title, current revision and suitability.
-4. Under **Project checks and export columns**, choose required fields, drawing number masks, allowed revision and suitability codes, and the filename rule. Apply the rules before extracting. Filename checks apply to single-sheet PDFs. Enter masks such as `RX-HDR-@@-##-DR-S-####` and use the arrows to reorder export columns.
-5. Select **Extract drawing data**. The app matches templates using sheet size, matching text and native text in the capture boxes. It flags uncertain sheets for manual assignment. It reads embedded text, positioned AutoCAD SHX comments and OCR crops. OCR flags stay visible until reviewed. A unique OCR suggestion can be applied from a field's review panel.
-6. Use **Needs review** in the register, then **Open sheet review** to inspect the capture area, edit fields, confirm the sheet or jump to the next flagged sheet. To override a template, choose one in sheet review and select **Re-extract this sheet**. Re-extraction retains manual field edits and clears the sheet confirmation so the new evidence can be checked.
-7. Use **Compare previous issue** to load a CSV or XLSX register. A drawing number column is required, and title, revision and suitability are used when present. The app shows new, revised and changed drawings, and lists previous drawing numbers absent from the current register. Resolve unidentified current sheets before using the absence list for issue.
-8. **Export Excel** writes the register and an exceptions sheet, including previous issue values, original extracted values, sources and review outcomes. The workbook carries its column mapping for the next comparison. **Export CSV** writes the full register.
-9. **Save session** writes the layouts, project rules, drawing references, extracted values and review decisions to JSON. **Open session** restores the register. Add the original PDFs again to reconnect the evidence using the file content. The session does not contain the PDFs.
+1. Open **1. Set up profile**. Choose a saved profile or select **New profile**. Map the title block and its fields with a representative drawing. Use **2. Pick PDFs** to load a sample and return to setup if needed. A profile can hold several templates, project checks and export headings.
+2. Use **Matching text** to add multiple phrases that identify a template. Each phrase can look at the whole page, the mapped title block or a region you draw. Required phrases must match for automatic selection when the page has readable text. Optional phrases help rank candidates. A scanned page may need manual template selection.
+3. Under **Project checks and export columns**, set required fields, drawing number masks, revision and suitability codes, and PDF filename masks. In a mask, use `#` for a digit, `@` for a letter, `?` for either and an optional final `*` for the rest. For example, `RX-HDR-@@-##-DR-S-####_P##` checks the entire filename without `.pdf`. The separate title-block cross-check applies to single-sheet files. Use **Apply project rules**, then **Save profile**.
+4. Open **2. Pick PDFs** to add files or a folder, including its subfolders. Filename rule results appear alongside the files. Select **Extract drawing data**. A multi-page PDF produces one register row per page. DumbleDoc reads embedded text and positioned AutoCAD SHX comments and uses OCR for mapped areas when needed.
+5. In **3. Review register**, click an extracted value to inspect its source region. Click a specific reason in **Checks** to review that evidence. **Quick review** visits each open check in order and moves to the next check when you record a decision. Approving a blocking exception requires a reason. Rejected checks remain open. Use **Open sheet review** to correct fields, assign a template and confirm the sheet. Re-extraction keeps manual field edits and resets the review decisions for that sheet.
+6. Use **Compare previous issue** to load a CSV or XLSX register. A drawing number column is required. The register shows new, revised and changed drawings, plus previous drawings absent from the current register. Resolve unidentified current drawings before relying on the absence list.
+7. Use **Export Excel** or **Export CSV** for results and **Save session** to keep a portable record of the review. To resume on another computer, open the session and add the original PDFs to reconnect the evidence.
 
 Password-protected PDFs require an unlocked copy. Scans and layouts with ambiguous matches can require manual template selection or field correction.
 
@@ -74,7 +72,7 @@ The app saves a local browser checkpoint after changes and periodically during e
 
 ## Download a GitHub Actions build
 
-Open [Actions → Build standalone HTML](https://github.com/rikkih1987/Doc_Control_Checker/actions/workflows/standalone-html.yml) and choose the latest successful run on `main`. Download the **HDR_Doc_Control_Checker** artifact, unzip it and open `HDR_Doc_Control_Checker.html` in Edge. Select **Run workflow** to queue a fresh build. The app header shows the build date and commit.
+Open [Actions → Build standalone HTML](https://github.com/rikkih1987/Doc_Control_Checker/actions/workflows/standalone-html.yml) and choose the latest successful run on `main`. Download the **DumbleDoc** artifact, unzip it and open `DumbleDoc.html` in Edge. Select **Run workflow** to queue a fresh build. The app header shows the build date and commit.
 
 ## Title block, capture fields and key plans
 
@@ -82,7 +80,7 @@ Select **Set title block area** and drag around the whole title block. This opti
 
 Use **Add field** or the **Edit** and **Remove** actions to define the capture fields for a layout. The field swatch matches its outline on the PDF. Custom fields can be required for that layout and appear in the sheet review, CSV and Excel. The project rules still control whether standard fields such as Drawing number are required. Older templates can be imported.
 
-1. In **Key plan types**, add a named type for each expected highlighted area, such as East wing or West wing.
-2. With a representative PDF open, draw the key plan box and select **Capture reference**. Repeat for each type, then save the template. A template can store a different crop position and reference for each type.
-3. In **Sheet review**, select the expected type. **Review crop against reference** shows the current PDF crop next to the saved image. Record the outcome and save the key plan review. The reviewer selects the type and verifies the hatch visually.
-4. A missing key plan or hatch mismatch remains a blocking check. If a sheet does not require a key plan, record **Not applicable** and enter a reason. Re-extracting a sheet clears its key plan review.
+1. In **Key plan types**, open the sheet with the unhatched outline, choose **Set empty outline area** and draw around it. Select **Capture empty outline**.
+2. Add a named type for each expected hatch, including combinations such as East + West. Open a representative drawing for each type and use **Capture reference**. Keep the crop framing and orientation consistent across the empty and hatched examples. Save the template and then the profile.
+3. Extraction compares the drawing crop with the saved references and suggests a type when the outline and hatch are sufficiently similar. Use **Compare key plan** in Quick review to see the drawing crop alongside its reference, then confirm the result. For an unclear match, choose and compare the expected type in **Sheet review**.
+4. Record a mismatch or missing key plan if the drawing needs correction. If a sheet does not require a key plan, record **Not applicable** and enter a reason.

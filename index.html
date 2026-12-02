@@ -4,20 +4,20 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self' blob:; img-src 'self' blob: data:; font-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'none'">
-    <title>HDR Doc Control Checker</title>
+    <title>DumbleDoc</title>
     <link rel="stylesheet" href="/src/styles.css">
     <script type="module" src="/src/main.js"></script>
   </head>
   <body>
     <header class="site-header">
       <div class="brand">HDR <span>Digital Delivery</span></div>
-      <h1>Doc Control Checker</h1><span id="build-info" class="build-info" hidden></span>
+      <div><h1>DumbleDoc</h1><p class="tagline">Making Document Control Slightly Less Muggle</p></div><span id="build-info" class="build-info" hidden></span>
     </header>
     <main>
       <nav class="workflow" aria-label="Workflow">
         <div class="actions">
-          <button type="button" id="step-files">1. Add PDFs</button>
-          <button type="button" id="step-template">2. Set up templates</button>
+          <button type="button" id="step-template">1. Set up profile</button>
+          <button type="button" id="step-files">2. Pick PDFs</button>
           <button type="button" id="step-review">3. Review register</button>
         </div>
         <div class="actions">
@@ -31,10 +31,10 @@
           <button id="clear-checkpoint" type="button">Discard checkpoint</button></div>
       </div>
       <div class="feedback">
-        <p id="status" class="status" role="status" aria-live="polite">Add a PDF to start.</p>
+        <p id="status" class="status" role="status" aria-live="polite">Choose or create a project profile.</p>
         <progress id="progress" aria-label="Extraction progress" hidden></progress>
       </div>
-      <section class="workspace" id="workspace" data-step="files" aria-label="Drawing workspace">
+      <section class="workspace" id="workspace" data-step="template" aria-label="Drawing workspace">
         <aside class="setup panel">
           <section id="files-panel">
             <h2>Drawing PDFs</h2>
@@ -42,14 +42,29 @@
               <strong>Choose PDFs</strong><span>or drop them here</span>
               <input id="files" type="file" accept=".pdf,application/pdf" multiple aria-label="Choose drawing PDFs">
             </label>
+            <div class="actions">
+              <label class="file-button">Pick folder<input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder"></label>
+            </div>
             <ul id="documents" class="documents"></ul>
             <details><summary>Expected PDFs</summary>
               <label class="stack">One filename per line<textarea id="expected-pdfs" rows="4" placeholder="RX-HDR-001_P01.pdf"></textarea></label>
               <button id="save-expected" type="button">Apply expected list</button>
             </details>
-            <button type="button" class="primary run-button" id="next-template">Set up templates</button>
+            <button type="button" class="primary run-button" id="scan">Extract drawing data</button>
           </section>
           <section id="template-panel" hidden>
+            <h2>Project profile</h2>
+            <label class="stack">Choose profile<select id="saved-profiles" aria-label="Choose profile"></select></label>
+            <div class="actions">
+              <button id="new-profile" type="button">New profile</button>
+              <button id="save-profile" type="button">Save profile</button>
+            </div>
+            <label class="stack">Profile name<input id="profile-name" maxlength="80" placeholder="e.g. Riverside Exchange"></label>
+            <div class="actions">
+              <button id="export-profile" type="button">Export profile</button>
+              <label class="file-button">Import profile<input id="import-profile" type="file" accept=".json" aria-label="Import project profile"></label>
+            </div>
+            <hr>
             <h2>Title-block templates</h2>
             <label class="stack">Saved templates<select id="saved-templates"></select></label>
             <div class="actions">
@@ -57,17 +72,13 @@
               <button type="button" id="delete-template">Remove saved template</button>
               <label class="file-button">Import JSON<input id="import-template" type="file" accept=".json" aria-label="Import template JSON"></label>
             </div>
-            <details><summary>Project profiles</summary>
-              <label class="stack">Profile name<input id="profile-name" maxlength="80" placeholder="e.g. Riverside Exchange"></label>
-              <div class="actions">
-                <button id="export-profile" type="button">Export profile</button>
-                <label class="file-button">Import profile<input id="import-profile" type="file" accept=".json" aria-label="Import project profile"></label>
-              </div>
-            </details>
             <label class="stack">Template name<input id="template-name" maxlength="80" value="HDR title block"></label>
-            <label class="stack">Matching text <span class="hint">Optional text unique to this title block</span>
-              <input id="template-anchor" maxlength="100" placeholder="e.g. consultant name">
-            </label>
+            <details>
+              <summary id="matching-text">Matching text</summary>
+              <p class="hint">Add phrases that identify this layout. Matching is tested per PDF page.</p>
+              <button id="add-match" type="button">Add matching phrase</button>
+              <div id="match-fields"></div>
+            </details>
             <div class="actions">
               <button type="button" id="use-sheet-size">Use preview sheet size</button>
               <button type="button" id="clear-sheet-size">Any size</button>
@@ -80,9 +91,14 @@
             <p class="hint">Select an area or field, then drag a box on the sheet.</p>
             <div class="actions"><button type="button" id="add-capture-field">Add field</button></div>
             <div id="fields" class="fields"></div>
-            <details id="key-plan-types">
-              <summary>Key plan types</summary>
+            <details>
+              <summary id="key-plan-types">Key plan types</summary>
               <p class="hint">Add one type per expected hatch pattern. Draw its crop and save a reference from a representative sheet.</p>
+              <div class="actions">
+                <button type="button" id="map-key-outline">Set empty outline area</button>
+                <button type="button" id="capture-key-outline">Capture empty outline</button>
+              </div>
+              <p class="hint" id="outline-status"></p>
               <button type="button" id="add-key-plan">Add key plan type</button>
               <div id="key-plan-fields" class="fields"></div>
             </details>
@@ -99,21 +115,24 @@
                 <p class="hint">Use # for digit, @ for letter, ? for either and a trailing * for any suffix. Separate masks with commas.</p>
                 <label>Allowed revisions <input name="revisions" placeholder="e.g. P01, P02, C01"></label>
                 <label>Allowed statuses <input name="statuses" placeholder="e.g. S0, S2, A1"></label>
-                <label>Filename check for single-sheet PDFs
+                <label>PDF filename masks <input name="filenameMasks" placeholder="e.g. RX-HDR-@@-##-DR-S-####_P##"></label>
+                <p class="hint">Checks the complete filename before .pdf, including revision if specified.</p>
+                <label>Filename cross-check against single-sheet title blocks
                   <select name="filename"><option value="number">Drawing number and recognisable revision suffix</option><option value="both">Require drawing number and revision</option><option value="off">Off</option></select>
                 </label>
                 <fieldset><legend>Export headings and order</legend><div id="column-settings"></div></fieldset>
                 <button type="submit">Apply project rules</button>
               </form>
             </details>
-            <button type="button" class="primary run-button" id="scan">Extract drawing data</button>
+            <button type="button" class="primary run-button" id="next-files">Pick PDFs</button>
           </section>
         </aside>
         <section class="panel results" aria-labelledby="results-title" hidden>
           <div class="panel-header">
             <div><h2 id="results-title">Drawing register</h2><p class="hint" id="results-summary"></p></div>
-            <div class="actions"><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button></div>
+            <div class="actions"><button id="quick-review" type="button" class="primary">Quick review</button><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button></div>
           </div>
+          <section id="check-review" class="register-note check-warning" aria-label="Check review" hidden></section>
           <details id="issue-readiness" class="register-note readiness" open>
             <summary id="readiness-title">Issue readiness</summary>
             <div id="readiness-list"></div>
@@ -195,6 +214,7 @@
         <div class="panel-header"><h2 id="comparison-title">Compare title blocks</h2><button type="button" id="close-comparison">Close</button></div>
         <div class="comparison-pair" id="comparison-pair"></div>
       </dialog>
+      <div class="help-tip" id="help-tip" role="tooltip" popover="manual" hidden></div>
     </main>
   </body>
 </html>

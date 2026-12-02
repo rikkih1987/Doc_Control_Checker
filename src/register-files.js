@@ -4,10 +4,12 @@ import { download, parseTemplate, toCsv } from './templates.js';
 import { expectedPdfNames } from './issue-pack.js';
 import { isCustomField, keyPlanOutcomes } from './layout-fields.js';
 
+import { blockingIssues, decisionFor, openIssues } from './review-decisions.js';
+
 const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const metadata = ['Source PDF', 'Page', 'Template', 'Review outcome', 'Confirmed at', 'Issue comparison',
   'Previous revision', 'Previous title', 'Previous status', 'History revision', 'History date',
-  'History description', 'History source', 'Exceptions'];
+  'History description', 'History source', 'Exceptions', 'Check decisions', 'Relative PDF path'];
 const fieldAliases = {
   number: ['DRAWING NUMBER', 'SHEET NUMBER', 'DOCUMENT NUMBER', 'NUMBER'],
   title: ['DRAWING TITLE', 'SHEET TITLE', 'TITLE'],
@@ -77,8 +79,8 @@ export async function importBaseline(file, rules) {
 }
 
 function reviewOutcome(row) {
-  return row.confirmed && row.issues.some(issue => issue.blocking !== false) ? 'Reviewed · blocking checks'
-    : row.confirmed ? 'Reviewed' : row.issues.length ? 'Needs review' : 'No flags';
+  return row.confirmed && blockingIssues(row).length ? 'Reviewed · blocking checks'
+    : openIssues(row).length ? 'Needs review' : row.confirmed ? 'Reviewed' : 'No open checks';
 }
 
 function registerRows(rows, rules) {
@@ -101,7 +103,11 @@ function registerRows(rows, rules) {
       ...rules.columns.map(({ id }) => valueOf(row, id)), row.input.name, row.number, row.template?.name ?? '',
       reviewOutcome(row), row.confirmed?.at ?? '', row.comparison, row.previous?.revision ?? '',
       row.previous?.title ?? '', row.previous?.status ?? '', row.history?.revision ?? '', row.history?.date ?? '',
-      row.history?.description ?? '', row.history?.source ?? '', row.issues.map(issue => issue.text).join('\n'),
+      row.history?.description ?? '', row.history?.source ?? '', openIssues(row).map(issue => issue.text).join('\n'),
+      row.issues.flatMap(issue => {
+        const decision = decisionFor(row, issue);
+        return decision ? [`${issue.text} · ${decision.outcome} · ${decision.reason} · ${decision.at}`] : [];
+      }).join('\n'), row.input.path ?? '',
       ...fields.flatMap(({ id }) => [row.values[id]?.value ?? '', row.values[id]?.source ?? '']),
       ...[...custom.keys()].flatMap(label => {
         const id = customFields.get(label);
@@ -132,10 +138,12 @@ export async function exportRegister(format, rows, rules, missing) {
   const workbook = new ExcelJS.Workbook();
   addSheet(workbook, 'Register', values, [...rules.columns.map(({ id }) => id === 'title' ? 42 : 26), 36, 8]);
   addSheet(workbook, 'Exceptions', [
-    ['Source PDF', 'Page', 'Drawing number', 'Field', 'Exception', 'Review outcome'],
+    ['Source PDF', 'Page', 'Drawing number', 'Field', 'Check', 'Review outcome', 'Decision', 'Reason', 'Decision time'],
     ...rows.flatMap(row => row.issues.map(issue => [row.input.name, row.number, valueOf(row, 'number'),
       [...reviewFields(row.template), ...(row.template?.keyPlans ?? [])].find(field => field.id === issue.field)?.label ??
-        (issue.field === 'keyPlan' ? 'Key plan' : issue.field), issue.text, reviewOutcome(row)])),
+        (issue.field === 'keyPlan' ? 'Key plan' : issue.field), issue.text, reviewOutcome(row),
+      decisionFor(row, issue)?.outcome ?? '', decisionFor(row, issue)?.reason ?? '', decisionFor(row, issue)?.at ?? ''])),
+
     ...missing.map(row => ['', '', row.number, '', 'Missing from current register', 'Previous issue']),
   ], [36, 8, 28, 22, 82, 20]);
   addSheet(workbook, 'Column map', [['Field', 'Heading'], ...rules.columns.map(({ id, label }) => [id, label])], [20, 34]);
@@ -155,9 +163,9 @@ export function saveSession({ inputs, rows, rules, templates, baseline, expected
   };
   return {
     version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected, snapshots,
-    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, keyPlanReview }) => ({
+    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, keyPlanReview, keyPlanSuggestion, decisions }) => ({
       inputKey: input.key, number, templateIndex: indexTemplate(template), values, history, confirmed,
-      error, templateWarning, keyPlanReview,
+      error, templateWarning, keyPlanReview, keyPlanSuggestion, decisions,
     })),
   };
 }
@@ -176,7 +184,7 @@ export function parseSession(data) {
     if (typeof input?.name !== 'string' || !input.name.trim() || !/^[a-f0-9]{64}$/.test(input.hash) ||
         !Number.isSafeInteger(input.pages) || input.pages < 1 || typeof input.key !== 'string' ||
         !input.key || inputs.has(input.key)) throw new Error('The session contains an invalid PDF reference.');
-    inputs.set(input.key, { key: input.key, name: input.name, hash: input.hash, pages: input.pages });
+    inputs.set(input.key, { key: input.key, name: input.name, path: short(input.path), hash: input.hash, pages: input.pages });
   }
   const snapshots = Array.isArray(data.snapshots) ? data.snapshots.map(parseTemplate) : [];
   const rowKeys = new Set();
@@ -201,6 +209,13 @@ export function parseSession(data) {
       .map(key => [key, short(item.history[key])]));
     return {
       input, number, values, history, template,
+      decisions: Object.fromEntries(Object.entries(item.decisions ?? {}).slice(0, 300)
+        .filter(([key, decision]) => key.startsWith('[') && key.length < 12_000 && ['approve', 'reject'].includes(decision?.outcome))
+        .map(([key, decision]) => [key, { outcome: decision.outcome, reason: short(decision.reason, 1000), at: short(decision.at, 40) }])),
+      keyPlanSuggestion: ['uncertain', 'unavailable', 'suggested'].includes(item.keyPlanSuggestion?.status) ? {
+        status: item.keyPlanSuggestion.status, typeId: short(item.keyPlanSuggestion.typeId, 80),
+        score: Math.max(0, Math.min(100, Number(item.keyPlanSuggestion.score) || 0)),
+      } : null,
       keyPlanReview: Object.hasOwn(keyPlanOutcomes, item.keyPlanReview?.outcome) ? {
         typeId: template?.keyPlans?.some(plan => plan.id === item.keyPlanReview.typeId) ? item.keyPlanReview.typeId : '',
         outcome: item.keyPlanReview.outcome, note: short(item.keyPlanReview.note, 1000),

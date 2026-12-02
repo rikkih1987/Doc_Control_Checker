@@ -1,3 +1,4 @@
+import { blockingIssues } from './review-decisions.js';
 import { canonical, fields, valueOf } from './checks.js';
 
 export function expectedPdfNames(text) {
@@ -16,8 +17,9 @@ export function issueReadiness(inputs, rows, connected, expected) {
   const missingPdfs = expected.filter(name => !names.has(canonical(name)));
   const disconnected = inputs.filter(input => !connected.has(input.key)).length;
   const pending = inputs.reduce((count, input) => count + input.pages, 0) - rows.length;
-  const unassigned = rows.filter(row => !row.template || row.templateWarning).length;
-  const blocked = rows.filter(row => row.issues.some(issue => issue.blocking !== false)).length;
+  const unassigned = rows.filter(row => !row.template || (row.templateWarning &&
+    blockingIssues(row).some(issue => issue.text === row.templateWarning))).length;
+  const blocked = rows.filter(row => blockingIssues(row).length).length;
   const unreviewed = rows.filter(row => !row.confirmed).length;
   return { missingPdfs, disconnected, pending, unassigned, blocked, unreviewed,
     ready: rows.length > 0 && !missingPdfs.length && !disconnected && !pending && !unassigned && !blocked && !unreviewed };
