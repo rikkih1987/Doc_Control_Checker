@@ -1,3 +1,4 @@
+import { checkedAgreement, describeReadSource } from './ocr-evidence.js';
 import { checkedPresence, presenceFields, presenceLabel } from './presence-fields.js';
 import { parseReferenceMapping } from './reference-mapping.js';
 import { parseSheetSizeEvidence, pdfSizeLabel, sizeCheck } from './sheet-size.js';
@@ -180,17 +181,17 @@ function registerRows(rows, rules) {
       ...rules.columns.map(({ id }) => valueOf(row, rowField(id))), row.input.name, row.number, row.template?.name ?? '',
       reviewOutcome(row), row.confirmed?.at ?? '', row.comparison, row.previous?.revision ?? '',
       row.previous?.title ?? '', row.previous?.status ?? '', row.history?.revision ?? '', row.history?.date ?? '',
-      row.history?.description ?? '', row.history?.source ?? '', openIssues(row).map(issue => issue.text).join('\n'),
+      row.history?.description ?? '', describeReadSource(row.history), openIssues(row).map(issue => issue.text).join('\n'),
       row.issues.flatMap(issue => {
         const decision = decisionFor(row, issue);
         return decision ? [`${issue.text} · ${decision.outcome} · ${decision.reason} · ${decision.at}`] : [];
       }).join('\n'), row.input.path ?? '',
-      row.sheetSize?.printed?.code ?? '', row.sheetSize?.printed?.source ?? '', pdfSizeLabel(row.sheetSize?.pdf),
+      row.sheetSize?.printed?.code ?? '', row.sheetSize?.printed?.source === 'OCR' ? describeReadSource({ ...row.sheetSize.printed, source: `OCR · ${row.sheetSize.printed.confidence}%` }) : row.sheetSize?.printed?.source ?? '', pdfSizeLabel(row.sheetSize?.pdf),
       sizeCheck(row.sheetSize) || (row.sheetSize?.printed ? 'Matches' : ''),
-      ...auditFields.flatMap(({ id }) => [row.values[rowField(id)]?.value ?? '', row.values[rowField(id)]?.source ?? '']),
+      ...auditFields.flatMap(({ id }) => [row.values[rowField(id)]?.value ?? '', describeReadSource(row.values[rowField(id)])]),
       ...[...automaticCustom.keys()].flatMap(label => {
         const id = customFields.get(`custom:${label}`);
-        return [valueOf(row, id), row.values[id]?.value ?? '', row.values[id]?.source ?? ''];
+        return [valueOf(row, id), row.values[id]?.value ?? '', describeReadSource(row.values[id])];
       }),
       ...presenceColumns.map(({ id }) => row.template?.boxes?.[id] ?
         presenceLabel(row.presence?.[id] ?? { status: 'untested' }) : ''),
@@ -281,11 +282,14 @@ export function parseSession(data) {
       const value = item.values?.[id];
       return value && typeof value === 'object' ? [[id, {
         value: short(value.value), source: short(value.source, 120), review: value.review === true,
+        ocrAgreement: checkedAgreement(value.ocrAgreement),
         override: typeof value.override === 'string' ? short(value.override) : undefined,
       }]] : [];
     }));
-    const history = item.history && Object.fromEntries(['revision', 'date', 'description', 'source']
-      .map(key => [key, short(item.history[key])]));
+    const history = item.history && {
+      ...Object.fromEntries(['revision', 'date', 'description', 'source'].map(key => [key, short(item.history[key])])),
+      ocrAgreement: checkedAgreement(item.history.ocrAgreement),
+    };
     return {
       input, number, values, history, template, sheetSize: parseSheetSizeEvidence(item.sheetSize),
       decisions: Object.fromEntries(Object.entries(item.decisions ?? {}).slice(0, 300)

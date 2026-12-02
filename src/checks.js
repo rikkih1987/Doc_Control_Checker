@@ -193,7 +193,7 @@ export function checkRegister(rows, rules, baseline, previousPack) {
     if (history?.revision && canonical(history.revision) !== canonical(valueOf(row, 'revision'))) {
       flag('history', `Revision history shows “${history.revision}”; title block shows “${valueOf(row, 'revision') || 'blank'}”.`, 'Revision history discrepancy');
     }
-    if (history?.source?.startsWith('OCR')) flag('history', 'Check the revision history read by OCR.', 'Revision history extraction review', false);
+    if (history?.source?.startsWith('OCR ·')) flag('history', 'Check the revision history read by OCR.', 'Revision history extraction review', false);
     const previous = prior.get(number);
     const changes = previous ? ['revision', 'title', 'status'].filter(id => previous[id] !== undefined &&
       canonical(previous[id]) !== canonical(valueOf(row, id))) : [];

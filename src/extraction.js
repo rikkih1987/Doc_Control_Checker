@@ -1,3 +1,4 @@
+import { selectOcrReading } from './ocr-evidence.js';
 import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFWorker, Util } from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker, OEM, PSM } from 'tesseract.js';
@@ -150,9 +151,9 @@ export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto'
   }
   if (mode === 'text') return undefined;
   try {
-    const ocr = await readCrop(page, box, 'sheetSize', await getOcr(), parsePaperSize);
+    const ocr = await readCrop(page, box, 'sheetSize', await getOcr(), parsePaperSize, text => parsePaperSize(text) || text);
     const code = parsePaperSize(ocr.text);
-    if (code) return { code, source: 'OCR', confidence: Math.round(ocr.confidence) };
+    if (code) return { code, source: 'OCR', confidence: Math.round(ocr.confidence), ocrAgreement: ocr.ocrAgreement };
   } catch { /* The missing size is reported with the other drawing checks. */ }
   return undefined;
 }
@@ -180,12 +181,12 @@ export async function extractPage(page, evidence, template, rules, getOcr) {
       continue;
     }
     try {
-      const ocr = await readCrop(page, boxes[id], format === 'text' && !labels[id] ? 'title' : id, await getOcr(), text => accepts(cleanValue(text, id)));
+      const ocr = await readCrop(page, boxes[id], format === 'text' && !labels[id] ? 'title' : id, await getOcr(), text => accepts(cleanValue(text, id)), text => cleanValue(text, id));
       const value = cleanValue(ocr.text, id);
       values[id] = {
         value: value || native || shx,
         source: value ? `OCR · ${Math.round(ocr.confidence)}%` : (native || shx ? 'Unverified text' : 'Missing'),
-        review: true,
+        review: true, ocrAgreement: ocr.ocrAgreement,
       };
     } catch {
       values[id] = { value: native || shx, source: 'OCR unavailable', review: true };
@@ -204,7 +205,9 @@ export async function extractPage(page, evidence, template, rules, getOcr) {
       try {
         const ocr = await readCrop(page, boxes.history, 'history', await getOcr(),
           text => Boolean(parseRevisionHistory(text, historyOrder)));
-        history = { ...parseRevisionHistory(ocr.text, historyOrder), source: `OCR · ${Math.round(ocr.confidence)}%` };
+        const parsed = parseRevisionHistory(ocr.text, historyOrder);
+        history = parsed ? { ...parsed, source: `OCR · ${Math.round(ocr.confidence)}%`, ocrAgreement: ocr.ocrAgreement } :
+          { source: 'OCR could not read a revision row' };
       } catch {
         history = { source: 'OCR unavailable' };
       }
@@ -239,7 +242,7 @@ function validValue(value, field) {
   return /^[a-z0-9][a-z0-9._/–-]*(?:\s*[-–/]\s*[a-z0-9._/–-]+)*$/i.test(value);
 }
 
-async function readCrop(page, box, field, worker, accepts) {
+async function readCrop(page, box, field, worker, accepts, normalise = text => text) {
   const base = page.getViewport({ scale: 1 });
   const regionWidth = base.width * box.width;
   const regionHeight = base.height * box.height;
@@ -257,12 +260,13 @@ async function readCrop(page, box, field, worker, accepts) {
       annotationMode: AnnotationMode.DISABLE,
       transform: [1, 0, 0, 1, -box.x * viewport.width, -box.y * viewport.height],
     }).promise;
-    await worker.setParameters({
-      tessedit_pageseg_mode: ['title', 'history'].includes(field) ? PSM.SINGLE_BLOCK : PSM.SINGLE_LINE,
-      user_defined_dpi: String(Math.max(72, Math.round(scale * 72))),
-    });
+    const block = ['title', 'history'].includes(field);
+    const primaryMode = block ? PSM.SINGLE_BLOCK : PSM.SINGLE_LINE;
+    const alternateMode = block ? PSM.SPARSE_TEXT : ['sheetSize', 'revision'].includes(field) ? PSM.SINGLE_WORD : PSM.RAW_LINE;
+    const dpi = String(Math.max(72, Math.round(scale * 72)));
     const margin = 16;
-    async function recognise(angle, contrast) {
+    async function recognise(angle, contrast, mode) {
+      await worker.setParameters({ tessedit_pageseg_mode: mode, user_defined_dpi: dpi });
       const rotated = Math.abs(angle) === 90;
       image.width = (rotated ? canvas.height : canvas.width) + margin * 2;
       image.height = (rotated ? canvas.width : canvas.height) + margin * 2;
@@ -274,20 +278,21 @@ async function readCrop(page, box, field, worker, accepts) {
       if (contrast) context.filter = 'grayscale(1) contrast(1.8)';
       context.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
       const { data } = await worker.recognize(image);
-      return data;
+      return { text: data.text ?? '', confidence: Math.max(0, Math.min(100, Number(data.confidence) || 0)) };
     }
-    const initial = await recognise(0, false);
-    if (initial.confidence >= 75 && accepts(initial.text)) return initial;
-    const angles = canvas.height > canvas.width * 1.35 ? [90, -90] : [0, 180];
-    const candidates = [initial];
-    for (const angle of angles) {
-      const attempt = await recognise(angle, true);
-      candidates.push(attempt);
-      if (attempt.confidence >= 85 && accepts(attempt.text)) break;
+    const initial = await recognise(0, false, primaryMode);
+    if (initial.confidence >= 90 && accepts(initial.text)) return initial;
+    const attempts = [initial, await recognise(0, true, alternateMode)];
+    const firstTwo = selectOcrReading(attempts, accepts, normalise);
+    if (firstTwo.ocrAgreement?.matching === 2 && firstTwo.confidence >= 80 && accepts(firstTwo.text)) return firstTwo;
+    if (canvas.height > canvas.width * 1.35) {
+      for (const angle of [90, -90]) attempts.push(await recognise(angle, true, primaryMode));
+    } else {
+      attempts.push(await recognise(0, true, primaryMode));
+      const best = selectOcrReading(attempts, accepts, normalise);
+      if (!accepts(best.text)) attempts.push(await recognise(180, true, primaryMode));
     }
-    return candidates.sort((first, second) =>
-      (Number(accepts(second.text)) - Number(accepts(first.text))) * 100 +
-      second.confidence - first.confidence)[0];
+    return selectOcrReading(attempts, accepts, normalise);
   } finally {
     canvas.width = canvas.height = image.width = image.height = 0;
   }

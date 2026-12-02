@@ -246,3 +246,9 @@ details.section-card:not([open]) { padding-bottom: 0; }
 .check-group { display: flex; align-items: center; justify-content: space-between; gap: .65rem; border-bottom: 1px solid var(--border); padding: .35rem 0; }
 .check-group button { flex: none; }
 .check-evidence { font-size: .82rem; color: var(--muted); margin-top: .25rem; }
+
+button.destructive-action { background: #fff3f2; border-color: #d6a3a1; color: #922f2b; }
+button.destructive-action:enabled:hover { background: #f9e2e0; }
+button.selection-action, .file-button.selection-action { border: 2px solid #587b75; }
+button.selection-action[aria-pressed=true] { border-color: #006456; background: #dcefe8; }
+.field-evidence { margin-top: .18rem; font-size: .7rem; color: #4c626a; }

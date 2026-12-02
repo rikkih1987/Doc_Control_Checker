@@ -1,3 +1,4 @@
+import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview } from './extraction.js';
 import { canonical, captureFields, checkKinds, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, storageKey, workspaceKey } from './templates.js';
@@ -15,9 +16,7 @@ import { installHelp, updateStepHelp } from './help.js';
 import { paperSizes, pdfSizeLabel, sheetSizeField, sizeCheck } from './sheet-size.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
-for (const id of ['capture-read-mode', 'sheet-size-read-mode']) {
-  ui[id].replaceChildren(...Object.entries(readModes).map(([mode, label]) => new Option(label, mode)));
-}
+ui['capture-read-mode'].replaceChildren(...Object.entries(readModes).map(([mode, label]) => new Option(label, mode)));
 ui['sheet-format'].append(...Object.keys(paperSizes).map(size => new Option(size, size)));
 const resultsPanel = document.querySelector('.results');
 const setupPanel = document.querySelector('.setup');
@@ -48,7 +47,9 @@ let activeDocument;
 let setupDocument;
 let setupPage = 1;
 let pageNumber = 1;
+const wholeSheet = { x: 0, y: 0, width: 1, height: 1 };
 let zoom = 1;
+let fittedArea = wholeSheet;
 let activeField = fields[0].id;
 let selectedResult;
 let drawing;
@@ -120,9 +121,8 @@ function updateControls() {
     control.disabled = busy;
   }
   const setupReady = !!setupDocument && activeDocument === setupDocument && !!previewPage && !ui.sheet.hidden;
-  ui['map-sheet-size'].disabled = busy || !setupReady;
-  ui['map-sheet-size'].setAttribute('aria-pressed', String(activeField === sheetSizeField.id));
-  ui['clear-printed-size'].disabled = busy || !template.boxes.sheetSize;
+  const sizeControl = ui.fields.querySelector('#map-sheet-size');
+  if (sizeControl) sizeControl.disabled = busy || !setupReady;
   ui['test-template'].disabled = busy || !setupReady || !mapped;
   for (const control of ui['presence-controls'].querySelectorAll('button')) {
     const mapped = template.boxes[control.dataset.presence];
@@ -157,6 +157,7 @@ function updateControls() {
   const hasPage = !!previewPage && !ui.sheet.hidden;
   const canPan = panMode || step !== 'template';
   ui['fit-sheet'].disabled = busy || !hasPage;
+  ui['fit-sheet'].setAttribute('aria-pressed', String(hasPage && fittedArea === wholeSheet));
   ui['fit-title-block'].disabled = busy || !hasPage || !titleBlockBounds(currentBoxes());
   ui['pan-mode'].disabled = busy || !hasPage;
   ui['pan-mode'].setAttribute('aria-pressed', String(panMode));
@@ -177,7 +178,7 @@ function drawSetup() {
       if (entry) void showPage(entry, 1);
       else ui.files.click();
     }, { 'aria-pressed': entry === activeDocument && !!entry });
-    const remove = button('×', () => void removeDocument(input), { 'aria-label': `Remove ${input.name}` });
+    const remove = button('×', () => void removeDocument(input), { 'aria-label': `Remove ${input.name}`, class: 'destructive-action' });
     open.disabled = remove.disabled = busy;
     item.append(open, remove);
     const failure = filenameCheck(input.name, rules);
@@ -185,7 +186,8 @@ function drawSetup() {
     else if (rules.filenameMasks.length) item.append(cell('p', 'Filename matches profile', 'hint filename-warning'));
     return item;
   }));
-  ui.fields.replaceChildren(...template.fields.map(captureControls));
+  ui.fields.replaceChildren(...template.fields.map(captureControls),
+    captureControls({ ...sheetSizeField, readMode: template.sheetSizeReadMode }));
   ui['presence-controls'].replaceChildren(...presenceFields.map(({ id, label }) => {
     const part = cell('section', '', 'presence-setting');
     const mapped = Boolean(template.boxes[id]);
@@ -194,14 +196,14 @@ function drawSetup() {
     controls.append(
       button(mapped ? 'Redraw area' : 'Map area', () => activateCapture(id), {
         'aria-label': `Map ${label.toLowerCase()} area`, 'aria-pressed': String(id === activeField),
-        'data-presence': id, 'data-action': 'map', 'data-help': `Draw around the ${label.toLowerCase()} on a representative sheet.`,
+        'data-presence': id, 'data-action': 'map', class: 'selection-action', 'data-help': `Draw around the ${label.toLowerCase()} on a representative sheet.`,
       }),
       button(hasReference ? 'Replace example' : 'Capture example', () => void capturePresenceExample(id, label), {
         'aria-label': `Capture ${label.toLowerCase()} example`, 'data-presence': id, 'data-action': 'reference',
         'data-help': `Save the mapped ${label.toLowerCase()} crop so DumbleDoc can recognise it on other sheets.`,
       }),
       button('Clear', () => clearCapture(id), {
-        'data-presence': id, 'data-action': 'clear', 'aria-label': `Clear ${label.toLowerCase()} area`,
+        'data-presence': id, 'data-action': 'clear', class: 'destructive-action', 'aria-label': `Clear ${label.toLowerCase()} area`,
       }),
     );
     part.append(cell('h4', label), cell('p', hasReference ? 'Example saved' : mapped ? 'Area mapped' : 'Not mapped', 'hint'), controls);
@@ -240,17 +242,24 @@ function previewSpace() {
   };
 }
 
-function fitPreview(box = { x: 0, y: 0, width: 1, height: 1 }) {
-  if (!previewPage || ui.sheet.hidden || !box) return;
-  const { width, height } = previewPage.getViewport({ scale: 1 });
-  const frame = previewSpace();
-  zoom = Math.max(minZoom, Math.min(maxZoom, .97 / box.width,
-    .97 * frame.height * width / (box.height * frame.width * height)));
-  resizeSheet();
+function fitZoom(page, box, frame) {
+  const { width, height } = page.getViewport({ scale: 1 });
+  return Math.min(maxZoom, .97 / box.width, .97 * frame.height * width / (box.height * frame.width * height));
+}
+
+function centreFit(box) {
   const view = ui.preview.getBoundingClientRect();
   const sheet = ui.sheet.getBoundingClientRect();
   ui.preview.scrollLeft += sheet.left - view.left + (box.x + box.width / 2) * sheet.width - view.width / 2;
   ui.preview.scrollTop += sheet.top - view.top + (box.y + box.height / 2) * sheet.height - view.height / 2;
+}
+
+function fitPreview(box = wholeSheet) {
+  if (!previewPage || ui.sheet.hidden || !box) return;
+  fittedArea = box;
+  zoom = fitZoom(previewPage, box, previewSpace());
+  resizeSheet();
+  centreFit(box);
 }
 
 function drawRegions() {
@@ -291,7 +300,17 @@ async function refreshPreview() {
   const page = previewPage;
   if (!page) return;
 
-  const contentWidth = previewSpace().width;
+  const space = previewSpace();
+  if (space.width <= 0 || space.height <= 0) return;
+  if (fittedArea) {
+    const next = fitZoom(page, fittedArea, space);
+    if (Math.abs(next - zoom) > .0001) {
+      zoom = next;
+      ui.sheet.style.setProperty('--sheet-width', `${zoom * 100}%`);
+      if (!ui.sheet.hidden) centreFit(fittedArea);
+    }
+  }
+  const contentWidth = space.width;
   const displayWidth = ui.sheet.hidden ? contentWidth * zoom : ui.sheet.getBoundingClientRect().width;
   const viewport = previewViewport(page, Math.max(1, displayWidth), window.devicePixelRatio);
   const width = Math.max(1, Math.floor(viewport.width));
@@ -320,7 +339,7 @@ async function refreshPreview() {
     ui['preview-empty'].hidden = true;
     if (firstPaint) {
       drawRegions();
-      if (selectedResult?.field && currentBoxes()?.[selectedResult.field]) fitPreview(currentBoxes()[selectedResult.field]);
+      if (fittedArea) centreFit(fittedArea);
       updateControls();
     }
   } catch {
@@ -347,6 +366,8 @@ async function showPage(entry, number, result) {
   pageNumber = number;
   if (entry && entry === setupDocument) setupPage = number;
   selectedResult = result;
+  fittedArea = (result?.field && currentBoxes()?.[result.field]) || wholeSheet;
+  zoom = 1;
   ui.sheet.hidden = true;
   ui['page-canvas'].width = ui['page-canvas'].height = 0;
   ui['preview-empty'].hidden = false;
@@ -515,7 +536,7 @@ ui.regions.addEventListener('pointercancel', () => {
 function currentTemplate() {
   return parseTemplate({
     ...template, name: ui['template-name'].value,
-    historyOrder: ui['history-order'].value, sheetFormat: ui['sheet-format'].value, sheetSizeReadMode: ui['sheet-size-read-mode'].value,
+    historyOrder: ui['history-order'].value, sheetFormat: ui['sheet-format'].value,
   });
 }
 
@@ -541,7 +562,6 @@ function loadTemplate(loaded, source = templates.includes(loaded) ? `saved:${loa
   ui['history-order'].value = loaded.historyOrder;
   ui['matching-template'].textContent = `Matching phrases apply to the current template · ${loaded.name}`;
   ui['sheet-format'].value = loaded.sheetFormat ?? '';
-  ui['sheet-size-read-mode'].value = loaded.sheetSizeReadMode ?? 'auto';
   ui['setup-test'].hidden = true;
   updateTemplateList();
   drawSetup();
@@ -601,8 +621,6 @@ ui['use-sheet-size'].addEventListener('click', async () => {
     message('Could not read the preview sheet dimensions.');
   }
 });
-ui['map-sheet-size'].addEventListener('click', () => activateCapture(sheetSizeField.id));
-ui['clear-printed-size'].addEventListener('click', () => clearCapture(sheetSizeField.id));
 ui['sheet-format'].addEventListener('change', () => { ui['setup-test'].hidden = true; scheduleCheckpoint(); });
 ui['clear-sheet-size'].addEventListener('click', () => { template.size = null; drawSetup(); });
 ui['save-template'].addEventListener('click', () => {
@@ -686,8 +704,8 @@ function navigatePage(offset) {
 
 ui.prev.addEventListener('click', () => navigatePage(-1));
 ui.next.addEventListener('click', () => navigatePage(1));
-ui['zoom-out'].addEventListener('click', () => { zoom = Math.max(minZoom, zoom / 1.35); resizeSheet(); focusRegion(); });
-ui['zoom-in'].addEventListener('click', () => { zoom = Math.min(maxZoom, zoom * 1.35); resizeSheet(); focusRegion(); });
+ui['zoom-out'].addEventListener('click', () => { fittedArea = null; zoom = Math.max(minZoom, zoom / 1.35); resizeSheet(); focusRegion(); });
+ui['zoom-in'].addEventListener('click', () => { fittedArea = null; zoom = Math.min(maxZoom, zoom * 1.35); resizeSheet(); focusRegion(); });
 ui['fit-sheet'].addEventListener('click', () => fitPreview());
 ui['fit-title-block'].addEventListener('click', () => fitPreview(titleBlockBounds(currentBoxes())));
 ui.preview.addEventListener('wheel', event => {
@@ -698,6 +716,7 @@ ui.preview.addEventListener('wheel', event => {
   const x = (event.clientX - before.left) / before.width;
   const y = (event.clientY - before.top) / before.height;
   const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 100 : event.deltaY;
+  fittedArea = null;
   zoom = Math.max(minZoom, Math.min(maxZoom, zoom * Math.exp(-Math.max(-150, Math.min(150, delta)) * .003)));
   resizeSheet();
   const after = ui.sheet.getBoundingClientRect();
@@ -790,7 +809,7 @@ function drawRuleColumns() {
       columnDraft.splice(index, 1);
       drawRuleColumns();
       ui['column-field'].focus();
-    }, { 'aria-label': `Remove ${source} export column` });
+    }, { 'aria-label': `Remove ${source} export column`, class: 'destructive-action' });
     row.append(title, up, down, remove);
     return row;
   }));
@@ -832,7 +851,7 @@ function drawExtraChecks() {
       checkDraft.splice(index, 1);
       drawExtraChecks();
       ui['add-check'].focus();
-    }, { 'aria-label': `Remove check ${index + 1}` });
+    }, { 'aria-label': `Remove check ${index + 1}`, class: 'destructive-action' });
     const controls = cell('div', '', 'check-selects');
     controls.append(field, kind);
     row.append(controls, label, remove);
@@ -1064,7 +1083,7 @@ ui['test-template'].addEventListener('click', async () => {
     const list = cell('dl');
     for (const { id, label } of reviewFields(layout).filter(field => layout.boxes[field.id])) {
       const result = row.values[id];
-      list.append(cell('dt', label), cell('dd', result ? `${result.value || 'Blank'} · ${result.source}` : 'Could not read'));
+      list.append(cell('dt', label), cell('dd', result ? `${result.value || 'Blank'} · ${describeReadSource(result)}` : 'Could not read'));
     }
     for (const { id, label } of presenceFields.filter(field => layout.boxes[field.id])) {
       list.append(cell('dt', label), cell('dd', presenceLabel(row.presence?.[id] ?? { status: 'untested' })));
@@ -1085,7 +1104,7 @@ function sheetSizeSummary(row) {
   if (!row.sheetSize) return '';
   const { printed, pdf, box } = row.sheetSize;
   return [
-    printed ? `Printed ${printed.code} · ${printed.source}` : box ? 'Printed size unread' : '',
+    printed ? `Printed ${printed.code} · ${describeReadSource(fieldReading(row, 'sheetSize'))}` : box ? 'Printed size unread' : '',
     `PDF ${pdfSizeLabel(pdf)}`, sizeCheck(row.sheetSize),
   ].filter(Boolean).join(' · ');
 }
@@ -1133,7 +1152,8 @@ function pickRow(row, field) {
   if (selectedResult?.row === row && entry === activeDocument && !ui.sheet.hidden) {
     selectedResult = { row, field };
     drawRegions();
-    if (field && currentBoxes()?.[field]) fitPreview(currentBoxes()[field]);
+    const area = field && currentBoxes()?.[field];
+    fitPreview(area || wholeSheet);
   } else {
     zoom = 1;
     void showPage(entry, row.number, { row, field });
@@ -1192,7 +1212,9 @@ function drawRegister() {
       { 'aria-pressed': String(row === selectedRow), class: 'sheet-link' });
     link.disabled = busy;
     const reference = cell('td');
-    reference.append(link, cell('p', `Page ${row.number} · ${row.input.path || row.input.name}`, 'hint'));
+    reference.append(link);
+    appendFieldEvidence(reference, row, 'number');
+    reference.append(cell('p', `Page ${row.number} · ${row.input.path || row.input.name}`, 'hint'));
     const selection = document.createElement('input');
     selection.type = 'checkbox';
     selection.setAttribute('aria-label', `Select ${valueOf(row, 'number') || row.input.name} page ${row.number}`);
@@ -1343,7 +1365,7 @@ function drawInspector() {
   const extract = button('Re-extract this sheet', () => {
     const chosen = candidates.find(item => item.name === selector.value);
     if (chosen && documents.has(row.input.key)) void runExtraction([row], [], chosen);
-  });
+  }, { class: 'selection-action' });
   selector.disabled = busy;
   const updateExtract = () => { extract.disabled = busy || !selector.value || !documents.has(row.input.key); };
   selector.addEventListener('change', updateExtract);
@@ -1378,9 +1400,9 @@ function drawInspector() {
     let suggested;
     function updateEvidence() {
       const value = row.values[id];
-      source.textContent = value?.source ?? 'Not mapped';
+      source.textContent = describeReadSource(fieldReading(row, id)) || 'Not mapped';
       original.hidden = value?.override === undefined;
-      original.textContent = `Extracted value: ${value?.value || 'blank'}`;
+      original.textContent = `Extracted value: ${value?.value || 'blank'} · ${describeReadSource(value)}`;
       suggested = value?.review && value.override === undefined ? ocrSuggestion(value.value, id, rules) : '';
       suggestion.hidden = !suggested;
       suggestion.textContent = suggested ? `Use suggested ${suggested}` : '';
@@ -1407,7 +1429,7 @@ function drawInspector() {
     const history = row.history;
     section.append(cell('h2', 'Latest revision history row'),
       cell('p', [history.revision, history.date, history.description].filter(Boolean).join(' · ') || 'No row read', 'hint'));
-    const source = button(history.source, () => showEvidence(row, 'history'), { class: 'source' });
+    const source = button(describeReadSource(history), () => showEvidence(row, 'history'), { class: 'source' });
     source.disabled = busy || !connected;
     section.append(source);
     elements.push(section);
@@ -1959,11 +1981,12 @@ function captureControls(field) {
   const row = cell('div', '', 'field');
   const { id, label, colour } = field;
   const select = button(template.boxes[id] ? `${label} ✓` : label, () => activateCapture(id),
-    { 'aria-pressed': String(id === activeField), class: 'capture-select' });
+    { 'aria-pressed': String(id === activeField), class: 'capture-select selection-action',
+      ...(id === sheetSizeField.id ? { id: 'map-sheet-size' } : {}) });
   select.prepend(swatch(colour));
   select.append(cell('small', readModes[field.readMode ?? 'auto'], 'capture-mode'));
   const edit = button('Edit', () => openCaptureEditor(field), { 'aria-label': `Edit ${label}` });
-  const clear = button('×', () => clearCapture(id), { 'aria-label': `Clear ${label} capture box` });
+  const clear = button('×', () => clearCapture(id), { 'aria-label': `Clear ${label} capture box`, class: 'destructive-action' });
   select.disabled = edit.disabled = busy;
   clear.disabled = busy || !template.boxes[id];
   row.append(select, edit, clear);
@@ -1992,18 +2015,20 @@ function openCaptureEditor(field) {
   kind.replaceChildren(new Option('Custom text field', 'custom'),
     ...available.map(item => new Option(item.label, item.id)));
   ui['capture-kind-label'].hidden = !!field || !available.length;
-  ui['capture-editor-title'].textContent = `${field ? 'Edit' : 'Add'} field`;
+  const fixed = field?.id === sheetSizeField.id;
+  ui['capture-editor-title'].textContent = fixed ? 'Edit printed sheet size' : `${field ? 'Edit' : 'Add'} field`;
+  ui['capture-name-label'].hidden = ui['capture-colour-label'].hidden = fixed;
   ui['capture-name'].value = field?.label ?? '';
   ui['capture-colour'].replaceChildren(...colours.map(([name, colour]) => new Option(name, colour)));
   ui['capture-colour'].value = field?.colour ?? fieldColour(template.fields.length);
   ui['capture-format'].value = field?.format ?? 'text';
   ui['capture-read-mode'].value = field?.readMode ?? 'auto';
   ui['capture-required'].checked = field?.required ?? false;
-  ui['remove-capture-field'].hidden = !field;
+  ui['remove-capture-field'].hidden = !field || fixed;
   ui['capture-editor-error'].hidden = true;
   updateCaptureEditor();
   ui['capture-editor'].showModal();
-  ui['capture-name'].focus();
+  ui[fixed ? 'capture-read-mode' : 'capture-name'].focus();
 }
 
 function updateCaptureEditor() {
@@ -2026,6 +2051,14 @@ ui['cancel-capture-edit'].addEventListener('click', () => ui['capture-editor'].c
 ui['capture-editor-form'].addEventListener('submit', event => {
   event.preventDefault();
   const field = editCapture;
+  if (field?.id === sheetSizeField.id) {
+    template.sheetSizeReadMode = ui['capture-read-mode'].value;
+    ui['capture-editor'].close();
+    ui['setup-test'].hidden = true;
+    drawSetup();
+    scheduleCheckpoint();
+    return;
+  }
   const entries = template.fields;
   const label = ui['capture-name'].value.trim();
   const error = ui['capture-editor-error'];
@@ -2301,12 +2334,27 @@ function registerValue(row, id, value = valueOf(row, id)) {
     'data-help': id === 'filename' ? 'Open this sheet and show the original filename.' : 'Open this sheet and zoom to the mapped evidence when available.' });
   control.disabled = busy;
   td.append(control);
-  if (id === 'sheetSize' && row.sheetSize?.printed?.source === 'OCR') {
-    const source = cell('p', `OCR · ${row.sheetSize.printed.confidence}%`, 'hint');
-    source.title = 'OCR reading confidence. The size check compares the printed value with the PDF dimensions.';
-    td.append(source);
-  }
+  appendFieldEvidence(td, row, id);
   return td;
+}
+
+function fieldReading(row, id) {
+  if (id === 'sheetSize') {
+    const reading = row.sheetSize?.printed;
+    return reading?.source === 'OCR' ? { ...reading, source: `OCR · ${reading.confidence}%` } : reading;
+  }
+  if (id === 'history') return row.history;
+  const reading = row.values[id];
+  return reading?.override !== undefined ? { value: reading.override, source: 'Manual edit' } : reading;
+}
+
+function appendFieldEvidence(parent, row, id) {
+  const reading = fieldReading(row, id);
+  const sourceLabel = describeReadSource(reading);
+  if (!sourceLabel) return;
+  const evidence = cell('p', sourceLabel, 'field-evidence hint');
+  if (ocrConfidence(reading) != null) evidence.title = 'OCR engine confidence. Agreement is reported separately when several passes were needed.';
+  parent.append(evidence);
 }
 
 const decisionLabels = { approve: 'Approved', reject: 'Rejected', ignore: 'Ignored' };
@@ -2353,7 +2401,7 @@ function checkEvidence(row, issue) {
   const id = issue.field;
   if (id === 'sheetSize') {
     const printed = row.sheetSize?.printed;
-    return { value: printed?.code ?? '', source: printed?.source ?? '',
+    return { value: printed?.code ?? '', source: describeReadSource(fieldReading(row, id)),
       expected: pdfSizeLabel(row.sheetSize?.pdf),
       confidence: printed?.source === 'OCR' ? `${printed.confidence}% OCR confidence` : '' };
   }
@@ -2362,10 +2410,9 @@ function checkEvidence(row, issue) {
     return { value: presenceLabel(result).split(' · ')[0], source: 'Mapped PDF area',
       confidence: Number.isFinite(result?.score) ? `${result.score}% reference match` : '' };
   }
-  const source = id === 'history' ? row.history?.source : row.values[id]?.override !== undefined ?
-    'Manual edit' : row.values[id]?.source;
-  const confidence = source?.match(/^OCR · (\d+)%$/)?.[1];
-  return { value: id === 'history' ? row.history?.revision : valueOf(row, id), source,
+  const reading = fieldReading(row, id);
+  const confidence = ocrConfidence(reading);
+  return { value: id === 'history' ? row.history?.revision : valueOf(row, id), source: describeReadSource(reading),
     confidence: confidence == null ? '' : `${confidence}% OCR confidence` };
 }
 
