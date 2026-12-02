@@ -204,7 +204,7 @@ function drawSetup() {
       }),
       button(hasReference ? 'Replace example' : 'Capture example', () => void capturePresenceExample(id, label), {
         'aria-label': `Capture ${label.toLowerCase()} example`, 'data-presence': id, 'data-action': 'reference',
-        'data-help': `Save the mapped ${label.toLowerCase()} crop so DumbleDoc can recognise it on other sheets.`,
+        'data-help': `Save the mapped ${label.toLowerCase()} crop so DC Wizard can recognise it on other sheets.`,
       }),
       button('Clear', () => clearCapture(id), {
         'data-presence': id, 'data-action': 'clear', class: 'destructive-action', 'aria-label': `Clear ${label.toLowerCase()} area`,
@@ -1570,7 +1570,7 @@ function drawReferenceStatus() {
   const mapping = rules.referenceMapping;
   const saved = mapping ? ` · Saved mapping for ${mapping.sheet} · Header row ${mapping.header} · Data rows ${mapping.first}–${mapping.last ?? 'end'}` : '';
   ui['reference-status'].textContent = referenceDraftPending ?
-    `${referenceName} · ${referenceDraftError || 'Check the preview. DumbleDoc will use this mapping when you continue.'}` :
+    `${referenceName} · ${referenceDraftError || 'Check the preview. DC Wizard will use this mapping when you continue.'}` :
     baseline ? `${comparisonSource || 'Saved reference register'} · ${baseline.length} expected drawings · Ready for Step 5${saved}` :
     mapping ? `Choose a workbook to use the saved mapping${saved}.` :
     'Choose a register to map the worksheet, headers and rows used for comparison.';
@@ -1956,7 +1956,7 @@ onFile('import-profile', async file => {
   const data = JSON.parse(await file.text());
   if (data?.type !== 'hdr-doc-control-profile' || data.version !== 1 || typeof data.name !== 'string' ||
       !data.name.trim() || !Array.isArray(data.templates)) {
-    throw new Error('Choose an exported DumbleDoc project profile.');
+    throw new Error('Choose an exported DC Wizard project profile.');
   }
   const layouts = data.templates.map(parseTemplate);
   if (new Set(layouts.map(layout => canonical(layout.name))).size !== layouts.length) {

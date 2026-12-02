@@ -6,7 +6,7 @@ import { build } from 'vite';
 const root = resolve(import.meta.dirname, '..');
 const dist = join(root, 'dist');
 const engines = join(dist, 'engines');
-const output = join(root, 'release', 'DumbleDoc.html');
+const output = join(root, 'release', 'DC_Wizard.html');
 const pdfDirectories = ['cmaps', 'iccs', 'standard_fonts', 'wasm'];
 const mimeTypes = { '.wasm': 'application/wasm' };
 

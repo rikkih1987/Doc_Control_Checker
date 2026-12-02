@@ -259,7 +259,7 @@ const rowFields = values => Object.fromEntries(fields.filter(({ id }) => typeof 
 export function parseSession(data) {
   if (data?.type !== 'hdr-doc-control-session' || data.version !== 1 ||
       !Array.isArray(data.inputs) || !Array.isArray(data.rows) || !Array.isArray(data.templates)) {
-    throw new Error('Choose a Doc Control Checker session JSON file.');
+    throw new Error('Choose a DC Wizard session JSON file.');
   }
   const inputs = new Map();
   for (const input of data.inputs) {

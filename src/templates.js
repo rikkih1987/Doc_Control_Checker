@@ -112,7 +112,7 @@ export function download(name, content, type) {
 }
 
 export async function saveJson(value, kind, target) {
-  const stem = value.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/[. ]+$/g, '') || 'DumbleDoc';
+  const stem = value.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/[. ]+$/g, '') || 'DC Wizard';
   const filename = `${stem}.${kind}.json`;
   const content = JSON.stringify(value, null, 2);
   let handle;
@@ -129,7 +129,7 @@ export async function saveJson(value, kind, target) {
       handle = await window.showSaveFilePicker({
         id: `dumbledoc-${kind}`,
         suggestedName: filename,
-        types: [{ description: 'DumbleDoc JSON', accept: { 'application/json': ['.json'] } }],
+        types: [{ description: 'DC Wizard JSON', accept: { 'application/json': ['.json'] } }],
       });
     } catch (error) {
       if (error.name === 'AbortError') return { cancelled: true, message: 'Save cancelled.' };

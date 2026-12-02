@@ -6,7 +6,7 @@ const guidance = new Map(Object.entries({
   'step-review': 'See extracted fields, source locations and review decisions.',
   'save-profile': 'Update the active profile file. If file access is unavailable, choose the save location again.',
   'setup-pdf': 'Choose a representative drawing for mapping. It stays outside the issue pack.',
-  'import-profile': 'Load a project profile from a DumbleDoc export.',
+  'import-profile': 'Load a project profile from a DC Wizard export.',
   'saved-templates': 'Choose an existing layout or select New template to start a new one.',
   'save-template': 'Save these capture areas to the current profile draft.',
   'export-template': 'Save this layout as a JSON file that others can import.',
@@ -152,7 +152,7 @@ const stepHelp = {
   ]],
   files: ['Load and extract', [
     'Add the issue PDFs or pick a folder. The setup PDF stays outside the register.',
-    'DumbleDoc uses the measured PDF dimensions, mapped size text and layout evidence to choose a template. Re-extract loaded sheets after changing your templates.',
+    'DC Wizard uses the measured PDF dimensions, mapped size text and layout evidence to choose a template. Re-extract loaded sheets after changing your templates.',
   ]],
   review: ['Review the register', [
     'Select a value or a flagged check to see its evidence. Printed size comes from the mapped title block. PDF size comes from the page dimensions.',

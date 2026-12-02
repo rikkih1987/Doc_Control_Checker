@@ -24,6 +24,6 @@ jobs:
       - run: npm run build:html
       - uses: actions/upload-artifact@v4
         with:
-          name: DumbleDoc
-          path: release/DumbleDoc.html
+          name: DC Wizard
+          path: release/DC_Wizard.html
           if-no-files-found: error
