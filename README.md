@@ -10,7 +10,7 @@ A browser app for building a drawing register from Revit and AutoCAD PDFs. Proce
 
 If the build says npm is unavailable, run `node --version` and `npm --version` in a new Command Prompt. On the build PC, install an approved Node.js 22.13 or later with npm if either command is missing, then close and reopen Visual Studio. If Node.js is installed in a custom folder, add it to PATH before restarting Visual Studio.
 
-Open the HTML in Microsoft Edge. The PDF engine, OCR worker and English OCR model are embedded in the file, so users can open it and process drawings offline from the first launch. Drawings stay in the browser. Use **Export JSON** to keep a portable backup of a title-block template. Edge may treat the template saved in browser storage as specific to the file's location.
+Open the HTML in Microsoft Edge. The PDF engine, OCR worker and English OCR model are embedded in the file, so users can open it and process drawings offline from the first launch. Drawings stay in the browser. Use **Save template as…** to keep a portable backup of a title-block template. Edge may treat the template saved in browser storage as specific to the file's location.
 
 To generate the repo's release file without copying to the Desktop, run:
 
@@ -41,9 +41,11 @@ Deploy the contents of `dist/` on an internal static web server. Serve it over H
 
 ## Review a drawing pack
 
-1. Open **1. Set up profile**. Choose a saved profile or select **New profile**. Map the title block and its fields with a representative drawing. Use **2. Pick PDFs** to load a sample and return to setup if needed. A profile can hold several templates, project checks and export headings.
+Hover over workflow controls or focus them with the keyboard for help. Select the question marks beside the filename settings for details.
+
+1. Open **1. Set up profile**. Choose a saved profile or select **New profile**. Select **Choose setup PDF** to map the title block and fields on a representative drawing. Use **A1 example** or **A0 example** as a starting point, or open an existing layout. The examples start with landscape paper dimensions and empty capture areas. Use **Use preview sheet size** for a different orientation or size and rename the layout before saving if needed. A profile can hold several templates, project checks and export headings.
 2. Use **Matching text** to add multiple phrases that identify a template. Each phrase can look at the whole page, the mapped title block or a region you draw. Required phrases must match for automatic selection when the page has readable text. Optional phrases help rank candidates. A scanned page may need manual template selection.
-3. Under **Project checks and export columns**, set required fields, drawing number masks, revision and suitability codes, and PDF filename masks. In a mask, use `#` for a digit, `@` for a letter, `?` for either and an optional final `*` for the rest. For example, `RX-HDR-@@-##-DR-S-####_P##` checks the entire filename without `.pdf`. The separate title-block cross-check applies to single-sheet files. Use **Apply project rules**, then **Save profile**.
+3. Under **Project checks and export columns**, set required fields, drawing number masks, revision and suitability codes, and PDF filename masks. In a mask, use `#` for a digit, `@` for a letter, `?` for either and an optional final `*` for the rest. For example, `RX-HDR-@@-##-DR-S-####_P##` checks the entire filename without `.pdf`. The separate title-block cross-check applies to single-sheet files. Use **Apply project rules**, then **Save profile locally** or **Save profile as…**.
 4. Open **2. Pick PDFs** to add files or a folder, including its subfolders. Filename rule results appear alongside the files. Select **Extract drawing data**. A multi-page PDF produces one register row per page. DumbleDoc reads embedded text and positioned AutoCAD SHX comments and uses OCR for mapped areas when needed.
 5. In **3. Review register**, click an extracted value to inspect its source region. Click a specific reason in **Checks** to review that evidence. **Quick review** visits each open check in order and moves to the next check when you record a decision. Approving a blocking exception requires a reason. Rejected checks remain open. Use **Open sheet review** to correct fields, assign a template and confirm the sheet. Re-extraction keeps manual field edits and resets the review decisions for that sheet.
 6. Use **Compare previous issue** to load a CSV or XLSX register. A drawing number column is required. The register shows new, revised and changed drawings, plus previous drawings absent from the current register. Resolve unidentified current drawings before relying on the absence list.
@@ -66,7 +68,9 @@ The app uses [PDF.js](https://github.com/mozilla/pdf.js), [Tesseract.js](https:/
 
 ## Profiles and checkpoints
 
-Name and export a **Project profile** from the template step to share its templates, project rules and Excel headings. Importing a profile applies those settings to the workspace. Profile exports contain no drawing files or review results.
+**Save profile as…** creates a shareable JSON file with the templates, project rules and Excel headings. **Save template as…** creates a JSON file for a single layout. Save to a folder your colleagues can access. They can use **Import profile** or **Import template** to load it. These files contain the capture settings and key-plan reference crops. The setup PDF stays outside the issue pack and must be selected again when you reopen the app.
+
+When the browser offers a save dialog, choose the file name and folder there. If DumbleDoc starts a download instead, use your browser's download prompt to choose its destination. In Edge, open `edge://settings/downloads` and enable **Ask me what to do with each download** if you want that prompt.
 
 The app saves a local browser checkpoint after changes and periodically during extraction. On reopening the same HTML at the same path in the same browser profile, select **Resume last review** and reconnect the original PDFs. Keep using **Save session** if you need to move the review to another PC or browser. Checkpoints and session files contain drawing references and extracted values. PDFs remain in their original files.
 

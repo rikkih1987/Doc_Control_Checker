@@ -57,20 +57,27 @@
             <label class="stack">Choose profile<select id="saved-profiles" aria-label="Choose profile"></select></label>
             <div class="actions">
               <button id="new-profile" type="button">New profile</button>
-              <button id="save-profile" type="button">Save profile</button>
+              <button id="save-profile" type="button">Save profile locally</button>
             </div>
             <label class="stack">Profile name<input id="profile-name" maxlength="80" placeholder="e.g. Riverside Exchange"></label>
             <div class="actions">
-              <button id="export-profile" type="button">Export profile</button>
+              <button id="export-profile" type="button">Save profile as…</button>
               <label class="file-button">Import profile<input id="import-profile" type="file" accept=".json" aria-label="Import project profile"></label>
             </div>
             <hr>
+            <h2>Setup drawing</h2>
+            <div class="actions">
+              <label class="file-button">Choose setup PDF<input id="setup-pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose setup PDF"></label>
+            </div>
+            <p class="hint setup-drawing-note" id="setup-pdf-status">Choose a representative drawing to map your capture areas.</p>
+            <hr>
             <h2>Title-block templates</h2>
-            <label class="stack">Saved templates<select id="saved-templates"></select></label>
+            <label class="stack">Saved templates and examples<select id="saved-templates"></select></label>
+            <p class="hint">A1 and A0 are landscape size presets. Name the layout and map fields to your drawing.</p>
             <div class="actions">
               <button type="button" id="new-template">New template</button>
               <button type="button" id="delete-template">Remove saved template</button>
-              <label class="file-button">Import JSON<input id="import-template" type="file" accept=".json" aria-label="Import template JSON"></label>
+              <label class="file-button">Import template<input id="import-template" type="file" accept=".json" aria-label="Import template JSON"></label>
             </div>
             <label class="stack">Template name<input id="template-name" maxlength="80" value="HDR title block"></label>
             <details>
@@ -105,7 +112,7 @@
             <label class="stack">Latest row in revision history<select id="history-order"><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
             <div class="actions">
               <button type="button" id="save-template">Save template</button>
-              <button type="button" id="export-template">Export JSON</button>
+              <button type="button" id="export-template">Save template as…</button>
             </div>
             <details id="rules-panel">
               <summary>Project checks and export columns</summary>
@@ -115,11 +122,20 @@
                 <p class="hint">Use # for digit, @ for letter, ? for either and a trailing * for any suffix. Separate masks with commas.</p>
                 <label>Allowed revisions <input name="revisions" placeholder="e.g. P01, P02, C01"></label>
                 <label>Allowed statuses <input name="statuses" placeholder="e.g. S0, S2, A1"></label>
-                <label>PDF filename masks <input name="filenameMasks" placeholder="e.g. RX-HDR-@@-##-DR-S-####_P##"></label>
-                <p class="hint">Checks the complete filename before .pdf, including revision if specified.</p>
-                <label>Filename cross-check against single-sheet title blocks
-                  <select name="filename"><option value="number">Drawing number and recognisable revision suffix</option><option value="both">Require drawing number and revision</option><option value="off">Off</option></select>
-                </label>
+                <div class="stack">
+                  <div class="field-heading">
+                    <label for="filename-masks">PDF filename masks</label>
+                    <button class="context-help" type="button" aria-label="Help with PDF filename masks" data-help="Checks the whole filename before .pdf. Use # for digits, @ for letters, ? for either and an optional trailing * for any suffix. Separate masks with commas.">?</button>
+                  </div>
+                  <input id="filename-masks" name="filenameMasks" placeholder="e.g. RX-HDR-@@-##-DR-S-####_P##">
+                </div>
+                <div class="stack">
+                  <div class="field-heading">
+                    <label for="filename-check">Title block and filename cross-check</label>
+                    <button class="context-help" type="button" aria-label="Help with the filename cross-check" data-help="Compares the filename with drawing values read from the title block on single-sheet PDFs. Filename masks still apply when this check is off.">?</button>
+                  </div>
+                  <select id="filename-check" name="filename"><option value="number">Drawing number and recognisable revision suffix</option><option value="both">Require drawing number and revision</option><option value="off">Off</option></select>
+                </div>
                 <fieldset><legend>Export headings and order</legend><div id="column-settings"></div></fieldset>
                 <button type="submit">Apply project rules</button>
               </form>

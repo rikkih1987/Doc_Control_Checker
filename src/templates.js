@@ -90,6 +90,38 @@ export function download(name, content, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export async function saveJson(value, kind) {
+  const stem = value.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/[. ]+$/g, '') || 'DumbleDoc';
+  const filename = `${stem}.${kind}.json`;
+  const content = JSON.stringify(value, null, 2);
+  let handle;
+  if (typeof window.showSaveFilePicker === 'function') {
+    try {
+      handle = await window.showSaveFilePicker({
+        id: `dumbledoc-${kind}`,
+        suggestedName: filename,
+        types: [{ description: 'DumbleDoc JSON', accept: { 'application/json': ['.json'] } }],
+      });
+    } catch (error) {
+      if (error.name === 'AbortError') return 'Save cancelled.';
+      if (!['SecurityError', 'NotAllowedError', 'NotSupportedError'].includes(error.name)) throw error;
+    }
+  }
+  if (!handle) {
+    download(filename, content, 'application/json');
+    return `Download started for “${filename}”. Your browser controls where downloads are saved.`;
+  }
+  const file = await handle.createWritable();
+  try {
+    await file.write(content);
+    await file.close();
+  } catch (error) {
+    await file.abort().catch(() => {});
+    throw error;
+  }
+  return `Saved “${handle.name}”.`;
+}
+
 export function toCsv(rows) {
   return '\uFEFF' + rows.map(row => row.map(value => {
     const text = String(value ?? '');
