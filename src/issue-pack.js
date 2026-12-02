@@ -45,6 +45,7 @@ export function indexPreviousPack(rows, unreadableFiles = 0) {
 }
 
 export function titleBlockBounds(boxes) {
+  if (boxes?.titleBlock) return boxes.titleBlock;
   const regions = fields.map(({ id }) => boxes?.[id]).filter(Boolean);
   if (!regions.length) return null;
   const padding = .013;

@@ -73,8 +73,19 @@
               <button type="button" id="clear-sheet-size">Any size</button>
             </div>
             <p class="hint" id="template-size"></p>
-            <p class="hint">Select a field, then draw a box around it on the sheet.</p>
+            <div class="actions">
+              <button type="button" id="set-title-block">Set title block area</button>
+              <button type="button" id="clear-title-block">Clear area</button>
+            </div>
+            <p class="hint">Select an area or field, then drag a box on the sheet.</p>
+            <div class="actions"><button type="button" id="add-capture-field">Add field</button></div>
             <div id="fields" class="fields"></div>
+            <details id="key-plan-types">
+              <summary>Key plan types</summary>
+              <p class="hint">Add one type per expected hatch pattern. Draw its crop and save a reference from a representative sheet.</p>
+              <button type="button" id="add-key-plan">Add key plan type</button>
+              <div id="key-plan-fields" class="fields"></div>
+            </details>
             <label class="stack">Latest row in revision history<select id="history-order"><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
             <div class="actions">
               <button type="button" id="save-template">Save template</button>
@@ -147,6 +158,7 @@
               <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
             </div>
           </div>
+          <p class="viewer-gestures hint">Scroll to zoom · Hold the mouse wheel and drag to pan</p>
           <div id="preview" class="preview">
             <p id="preview-empty" class="empty">Open a PDF to preview its sheets.</p>
             <div id="sheet" class="sheet" hidden><canvas id="page-canvas"></canvas><div id="regions" class="regions"></div></div>
@@ -157,6 +169,28 @@
           <div id="inspection-body"></div>
         </aside>
       </section>
+      <dialog id="capture-editor" aria-labelledby="capture-editor-title">
+        <form id="capture-editor-form">
+          <h2 id="capture-editor-title">Edit field</h2>
+          <label id="capture-kind-label" class="stack">Field type<select id="capture-kind"></select></label>
+          <label class="stack">Name<input id="capture-name" maxlength="80" required></label>
+          <label class="stack">Colour<select id="capture-colour" aria-label="Colour"></select></label>
+          <label id="capture-format-label" class="stack">Text layout<select id="capture-format" aria-label="Text layout">
+            <option value="text">Text or multiple lines</option><option value="line">Single line</option>
+          </select></label>
+          <label id="capture-required-label"><input type="checkbox" id="capture-required"> Required on this layout</label>
+          <p id="capture-editor-error" class="review" role="alert" hidden></p>
+          <div class="actions editor-actions">
+            <button type="submit" class="primary">Apply</button>
+            <button type="button" id="cancel-capture-edit">Cancel</button>
+            <button type="button" id="remove-capture-field" hidden>Remove</button>
+          </div>
+        </form>
+      </dialog>
+      <dialog id="key-plan-comparison" aria-labelledby="key-plan-title">
+        <div class="panel-header"><h2 id="key-plan-title">Review key plan</h2><button type="button" id="close-key-plan">Close</button></div>
+        <div class="comparison-pair" id="key-plan-pair"></div>
+      </dialog>
       <dialog id="pdf-comparison" aria-labelledby="comparison-title">
         <div class="panel-header"><h2 id="comparison-title">Compare title blocks</h2><button type="button" id="close-comparison">Close</button></div>
         <div class="comparison-pair" id="comparison-pair"></div>

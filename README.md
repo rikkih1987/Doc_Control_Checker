@@ -75,3 +75,14 @@ The app saves a local browser checkpoint after changes and periodically during e
 ## Download a GitHub Actions build
 
 Open [Actions → Build standalone HTML](https://github.com/rikkih1987/Doc_Control_Checker/actions/workflows/standalone-html.yml) and choose the latest successful run on `main`. Download the **HDR_Doc_Control_Checker** artifact, unzip it and open `HDR_Doc_Control_Checker.html` in Edge. Select **Run workflow** to queue a fresh build. The app header shows the build date and commit.
+
+## Title block, capture fields and key plans
+
+Select **Set title block area** and drag around the whole title block. This optional boundary tells **Fit title block** and the previous-issue comparison which area to show. Individual field boxes still control extraction. Scroll over the PDF to zoom around the pointer. Hold the middle mouse button and drag to pan, including while editing a template.
+
+Use **Add field** or the **Edit** and **Remove** actions to define the capture fields for a layout. The field swatch matches its outline on the PDF. Custom fields can be required for that layout and appear in the sheet review, CSV and Excel. The project rules still control whether standard fields such as Drawing number are required. Older templates can be imported.
+
+1. In **Key plan types**, add a named type for each expected highlighted area, such as East wing or West wing.
+2. With a representative PDF open, draw the key plan box and select **Capture reference**. Repeat for each type, then save the template. A template can store a different crop position and reference for each type.
+3. In **Sheet review**, select the expected type. **Review crop against reference** shows the current PDF crop next to the saved image. Record the outcome and save the key plan review. The reviewer selects the type and verifies the hatch visually.
+4. A missing key plan or hatch mismatch remains a blocking check. If a sheet does not require a key plan, record **Not applicable** and enter a reason. Re-extracting a sheet clears its key plan review.
