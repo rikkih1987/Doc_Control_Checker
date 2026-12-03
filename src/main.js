@@ -1,3 +1,5 @@
+import { createReviewControls } from './review-controls.js';
+import { compareReviewText, matchesReviewFacets, matchesReviewSearch } from './review-workbench.js';
 import { createBatchOcr, withDrawingDeadline } from './drawing-deadline.js';
 import { encodeSetupDrawing, readProfileDrawing, serialiseProfileDrawing } from './profile-drawing.js';
 import { fetchReferenceFile, referenceAddress } from './reference-link.js';
@@ -94,7 +96,8 @@ let profileName = '';
 let profiles = [];
 let currentCheck;
 let quick = false;
-let quickGroup = '';
+let quickKeys = [];
+let quickIndex = -1;
 const visited = new Set();
 let panMode = false;
 let dragPan;
@@ -1434,9 +1437,31 @@ ui['next-compare'].addEventListener('click', () => setStep('compare'));
 for (const id of ['template', 'verification', 'review', 'compare']) ui[`step-${id}`].addEventListener('click', () => setStep(id));
 ui['close-inspector'].addEventListener('click', () => setStep('review'));
 
+function filteredDrawings() {
+  const prefs = reviewControls.drawingFilterState();
+  const rows = results.filter(row => {
+    if (filter === 'flagged' && !isFlagged(row) || filter === 'reviewed' && !row.confirmed) return false;
+    const meta = prefs.meta.get(row);
+    if (!meta || !matchesReviewFacets(meta, prefs)) return false;
+    if (prefs.severity && !openIssues(row).some(issue => (row.error ? 'skipped' : issue.blocking === false ? 'warning' : 'blocking') === prefs.severity)) return false;
+    return matchesReviewSearch(prefs.query, [meta.search, ...row.issues.map(issue => issue.text)].join(' '));
+  });
+  return rows.sort((a, b) => (prefs.drawingGroup ? compareReviewText(prefs.meta.get(a)[prefs.drawingGroup], prefs.meta.get(b)[prefs.drawingGroup]) : 0) || (prefs.sort === 'issues' ?
+    openIssues(b).length - openIssues(a).length : compareReviewText(valueOf(a, prefs.sort), valueOf(b, prefs.sort))) ||
+    compareReviewText(valueOf(a, 'number'), valueOf(b, 'number')) || compareReviewText(a.input.name, b.input.name) || a.number - b.number);
+}
+
 function drawRegister() {
-  const activeRows = results.filter(row => filter === 'flagged' ? isFlagged(row)
-    : filter === 'reviewed' ? row.confirmed : true);
+  if (step !== 'review') return;
+  reviewControls.render();
+  const disconnectedCount = inputs.filter(input => !documents.has(input.key)).length;
+  ui['results-summary'].textContent = `${results.length} sheets · ${results.filter(isFlagged).length} with open checks` +
+    (disconnectedCount ? ` · ${disconnectedCount} PDFs to reconnect` : '');
+  drawReadiness();
+  if (reviewControls.mode !== 'drawings') return;
+  const allMatching = filteredDrawings();
+  const activeRows = reviewControls.drawingSlice(allMatching);
+  ui['review-drawing-export'].disabled = busy || !allMatching.length;
   const flagged = results.filter(isFlagged).length;
   const reviewed = results.filter(row => row.confirmed).length;
   for (const [id, text] of [['all', `All ${results.length}`], ['flagged', `Needs review ${flagged}`], ['reviewed', `Reviewed ${reviewed}`]]) {
@@ -1445,8 +1470,6 @@ function drawRegister() {
     control.setAttribute('aria-pressed', String(filter === id));
     control.disabled = busy;
   }
-  const disconnected = inputs.filter(input => !documents.has(input.key)).length;
-  ui['results-summary'].textContent = `${results.length} sheet${results.length === 1 ? '' : 's'}` + (disconnected ? ` · ${disconnected} PDFs to reconnect` : '');
   ui['results-table'].hidden = !activeRows.length;
   ui['register-empty'].hidden = !!activeRows.length;
   ui['register-empty'].textContent = results.length ? 'No sheets match this filter.' : 'Add PDFs and extract drawing data to start the register.';
@@ -1458,8 +1481,13 @@ function drawRegister() {
   const headers = ['Select', 'Drawing number', 'Title', 'Rev.', 'Status', 'Filename', 'Template', 'Printed size', 'PDF size',
     ...extraFields, ...(hasHistory ? ['Revision history'] : []), ...(hasMatching ? ['Matching text'] : []), 'Checks',
     ...presenceColumns.map(({ label }) => label), ...(previousPack ? ['Change'] : [])];
-  ui['result-headers'].replaceChildren(...headers.map(label => cell('th', label)));
-  ui['result-rows'].replaceChildren(...activeRows.map(row => {
+  const hidden = reviewControls.columnVisibility(headers);
+  ui['result-headers'].replaceChildren(...headers.map((label, index) => {
+    const header = cell('th', label); header.hidden = hidden[index]; header.scope = 'col'; return header;
+  }));
+  const prefs = reviewControls.drawingFilterState();
+  let lastGroup;
+  ui['result-rows'].replaceChildren(...activeRows.flatMap(row => {
     const tr = document.createElement('tr');
     if (row === selectedRow) tr.className = 'result-selected';
     const link = button(valueOf(row, 'number') || 'Unidentified sheet', () => pickRow(row, 'number'),
@@ -1520,11 +1548,19 @@ function drawRegister() {
     for (const { id } of presenceColumns) tr.append(registerValue(row, id, row.template?.boxes?.[id] ?
       presenceLabel(row.presence?.[id] ?? { status: 'untested' }) : ''));
     if (previousPack) tr.append(registerValue(row, 'titleBlock', row.comparison));
-    return tr;
+    [...tr.cells].forEach((item, index) => { item.hidden = hidden[index]; });
+    const group = prefs.drawingGroup ? prefs.meta.get(row)[prefs.drawingGroup] || 'Not specified' : null;
+    if (group && group !== lastGroup) {
+      lastGroup = group;
+      const groupRow = cell('tr', '', 'review-drawing-group');
+      const heading = cell('th', group);
+      heading.colSpan = hidden.filter(value => !value).length;
+      groupRow.append(heading);
+      return [groupRow, tr];
+    }
+    return [tr];
   }));
   drawBulkControls(activeRows);
-  drawCheckGroups();
-  drawReadiness();
   ui['clear-previous-pdfs'].hidden = !previousPack && !previousInputs.length;
   const priorStatus = ui['prior-pack-status'];
   priorStatus.hidden = !previousPack;
@@ -1559,7 +1595,14 @@ function drawRegister() {
 
 for (const id of ['all', 'flagged', 'reviewed']) ui[`filter-${id}`].addEventListener('click', () => {
   filter = id;
+  reviewControls.resetPages();
   drawRegister();
+});
+
+ui['review-drawing-export'].addEventListener('click', async () => {
+  if (busy) return;
+  try { await exportRegister('csv', filteredDrawings(), rules, missing, currentCoverage(), 'filtered-drawing-register'); }
+  catch (error) { message(`Could not export the filtered register. ${error.message}`); }
 });
 
 function fillInspectionChecks(container, row) {
@@ -1754,6 +1797,7 @@ ui['project-form'].addEventListener('change', drawStageStatus);
 ui['project-form'].addEventListener('click', () => queueMicrotask(drawStageStatus));
 
 function refresh(inspect = true) {
+  reviewControls.invalidate();
   missing = checkRegister(results, rules, previousPack?.baseline, previousPack);
   drawSkippedDrawings();
   drawSetup();
@@ -2340,6 +2384,7 @@ ui['save-session'].addEventListener('click', () => {
 
 async function restoreWorkspace(data) {
   const saved = parseSession(data);
+  reviewControls.resetSession();
   const previous = data.previousPdfPack ? parseSession(data.previousPdfPack) : null;
   const loaded = [...documents.values()];
   closeComparison();
@@ -2468,12 +2513,14 @@ function updateBulkActions() {
 
 ui['bulk-template'].addEventListener('change', updateBulkActions);
 ui['select-visible'].addEventListener('click', () => {
-  for (const row of results) {
-    if (filter === 'all' || (filter === 'flagged' && isFlagged(row)) || (filter === 'reviewed' && row.confirmed)) {
-      bulkSelection.add(row);
-    }
-  }
+  for (const row of reviewControls.drawingSlice(filteredDrawings())) bulkSelection.add(row);
   drawRegister();
+});
+ui['review-drawing-export'].addEventListener('click', async () => {
+  const matching = filteredDrawings();
+  if (busy || !matching.length) return;
+  try { await exportRegister('csv', matching, rules, [], currentCoverage(), 'filtered-drawings'); }
+  catch (error) { message(`Could not export the filtered drawings. ${error.message}`); }
 });
 ui['clear-selection'].addEventListener('click', () => { bulkSelection.clear(); drawRegister(); });
 ui['bulk-extract'].addEventListener('click', () => {
@@ -2938,6 +2985,7 @@ async function applyProfile(profile, confirmed = false) {
     return false;
   }
   results = [];
+  reviewControls.resetSession();
   selectedRow = undefined;
   currentCheck = undefined;
   quick = false;
@@ -3136,44 +3184,19 @@ function appendFieldEvidence(parent, row, id) {
 
 const decisionLabels = { approve: 'Approved', reject: 'Rejected', ignore: 'Ignored' };
 const queueKey = (row, issue) => JSON.stringify([row.input.key, row.number, issueKey(row, issue)]);
-const groupKey = issue => canonical(issue.group || issue.text);
+const currentReviewKey = () => {
+  const row = currentCheck?.row;
+  const issue = row?.issues?.find(item => issueKey(row, item) === currentCheck.key);
+  return issue ? queueKey(row, issue) : '';
+};
 
-function groupedChecks() {
-  const groups = new Map();
-  for (const row of results) {
-    for (const issue of openIssues(row)) {
-      const key = groupKey(issue);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push({ row, issue });
-    }
+function queueEntries() {
+  const entries = new Map();
+  for (const row of results) for (const issue of openIssues(row)) {
+    if (!row.error) entries.set(queueKey(row, issue), { row, issue });
   }
-  return groups;
+  return entries;
 }
-
-function checkQueue() {
-  const groups = groupedChecks();
-  return quickGroup ? groups.get(quickGroup) ?? [] : [...groups.values()].flat();
-}
-
-function drawCheckGroups() {
-  const list = ui['check-group-list'];
-  const groups = groupedChecks();
-  ui['check-groups'].hidden = !results.length;
-  if (!groups.size) { list.replaceChildren(cell('p', 'No outstanding check groups.', 'hint')); return; }
-  list.replaceChildren(...[...groups].map(([key, entries]) => {
-    const group = cell('div', '', 'check-group');
-    const label = entries[0].issue.group || entries[0].issue.text;
-    const review = button(`Review ${entries.length}`, () => {
-      quickGroup = key;
-      visited.clear();
-      advanceCheck();
-    }, { 'aria-label': `Review ${label}, ${entries.length} checks` });
-    review.disabled = busy;
-    group.append(cell('span', label), review);
-    return group;
-  }));
-}
-
 function checkEvidence(row, issue) {
   const id = issue.field;
   if (issue.group?.startsWith('Matching text ·')) {
@@ -3195,56 +3218,75 @@ function checkEvidence(row, issue) {
   }
   const reading = fieldReading(row, id);
   const confidence = ocrConfidence(reading);
-  return { value: id === 'history' ? row.history?.revision : valueOf(row, id), source: describeReadSource(reading),
+  return { value: issue.observed ?? (id === 'history' ? row.history?.revision : valueOf(row, id)), expected: issue.expected, source: describeReadSource(reading),
     confidence: confidence == null ? '' : `${confidence}% OCR confidence` };
 }
 
 function openCheck(row, issue, inQueue = false) {
   quick = inQueue;
-  if (!inQueue) quickGroup = '';
   currentCheck = { row, key: issueKey(row, issue) };
   pickRow(row, issue.field || (issue.group?.startsWith('Matching text ·') ? undefined : 'titleBlock'));
   drawCheckReview();
-  if (step === 'review') ui['check-review'].scrollIntoView({ block: 'nearest' });
+  if (step === 'review' && window.matchMedia('(max-width: 950px)').matches) ui['check-review'].scrollIntoView({ block: 'nearest' });
 }
 
-function advanceCheck() {
-  const next = checkQueue().find(({ row, issue }) => !visited.has(queueKey(row, issue)));
-  if (next) openCheck(next.row, next.issue, true);
-  else {
-    currentCheck = undefined;
-    quick = false;
-    drawCheckReview();
-    quickGroup = '';
-    message('Quick review complete for this pass. Rejected checks stay in Needs review.');
+function moveReviewQueue(direction = 1) {
+  const entries = queueEntries();
+  for (let index = quickIndex + direction; index >= 0 && index < quickKeys.length; index += direction) {
+    const key = quickKeys[index];
+    const next = entries.get(key);
+    if (next && (direction < 0 || !visited.has(key))) {
+      quickIndex = index;
+      openCheck(next.row, next.issue, true);
+      return;
+    }
   }
+  if (direction < 0) { message('Already at the first available issue.'); return; }
+  currentCheck = undefined;
+  quick = false;
+  drawRegister();
+  drawCheckReview();
+  message('Quick review complete for this pass. Rejected and skipped checks stay in Needs attention.');
 }
-
-ui['quick-review'].addEventListener('click', () => {
-  quickGroup = '';
+function startReviewQueue(keys) {
+  quickKeys = keys;
+  quickIndex = -1;
   visited.clear();
-  advanceCheck();
+  moveReviewQueue();
+}
+const reviewControls = createReviewControls({
+  ui, cell, button, evidence: checkEvidence,
+  getResults: () => results, getCoverage: currentCoverage, getDocuments: () => documents, getBusy: () => busy,
+  getCurrentKey: currentReviewKey, keyFor: queueKey, open: openCheck,
+  retry(entry) {
+    ui['skipped-drawings'].open = true;
+    setStep('files');
+    message(`Retry ${entry.file} from Pick PDFs, or record an explicit exclusion under Skipped drawings.`);
+  },
+  save: saveDecision, startQueue: startReviewQueue, moveQueue: moveReviewQueue, message,
+  repaint(persist) {
+    if (persist) refresh();
+    else { drawRegister(); drawCheckReview(); }
+  },
 });
 
 function drawCheckReview() {
   const panel = ui['check-review'];
-  ui['quick-review'].disabled = busy || !results.some(isFlagged);
   const row = currentCheck?.row;
   const issue = results.includes(row) ? row.issues.find(item => issueKey(row, item) === currentCheck.key) : null;
-  panel.hidden = !issue;
-  if (!issue) return;
+  panel.hidden = step !== 'review' || !issue;
+  if (panel.hidden) return;
   const decision = decisionFor(row, issue);
   const name = row.input.path || row.input.name;
-  const actionable = documents.has(row.input.key);
-  const remaining = quick ? checkQueue().filter(({ row: sheet, issue: check }) => !visited.has(queueKey(sheet, check))).length : 0;
-  const header = cell('h2', quick ? `Quick review · ${remaining} remaining` : 'Check review');
+  const connected = documents.has(row.input.key);
+  const actionable = connected && !row.error;
+  const header = cell('h2', quick && reviewControls.mode === 'quick' ? `Issue ${quickIndex + 1} of ${quickKeys.length}` : 'Check review');
   const location = cell('p', `${name} · Page ${row.number}`, 'hint');
   const description = cell('p', issue.text);
-  const similar = groupedChecks().get(groupKey(issue)) ?? [];
   const evidence = checkEvidence(row, issue);
   const details = cell('p', [
     evidence.value && `Value: ${evidence.value}`, evidence.source && `Source: ${evidence.source}`,
-    evidence.expected && `Measured PDF: ${evidence.expected}`, evidence.confidence,
+    evidence.expected && `Expected: ${evidence.expected}`, evidence.confidence,
   ].filter(Boolean).join(' · '), 'check-evidence');
   const label = cell('label', issue.blocking !== false ? 'Reason required to approve this exception' : 'Review note (optional)');
   const reason = document.createElement('textarea');
@@ -3253,42 +3295,59 @@ function drawCheckReview() {
   reason.value = decision?.reason ?? '';
   label.append(reason);
   const actions = cell('div', '', 'actions');
-  const approve = button('Approve', () => decide('approve'), {
+  const approve = button('Approve exception', () => decide('approve'), {
     'data-help': 'Record approval. A blocking exception requires a reason.',
   });
   const reject = button('Reject', () => decide('reject'), {
     'data-help': 'Record rejection and keep the check open until it is resolved.',
   });
-  const ignore = button(`Ignore all similar (${similar.length})`, () => {
-    const note = reason.value.trim();
-    if (busy || !note || similar.length < 2) return;
-    for (const item of similar) saveDecision(item.row, item.issue, 'ignore', note);
-    const wasQuick = quick;
-    refresh();
-    if (wasQuick) advanceCheck();
-    else message(`Ignored ${similar.length} checks in this register. Reasons are recorded in the review and exports.`);
-  }, { 'data-help': 'Set one reason for all outstanding checks in this group in the current register.' });
   const close = button('Close check', () => { currentCheck = undefined; quick = false; drawCheckReview(); });
   const reopen = button('Clear decision', () => {
     saveDecision(row, issue, '', '');
     refresh();
   });
-  const next = button('Skip to next check', () => {
+  const next = button('Skip for later', () => {
     visited.add(queueKey(row, issue));
-    advanceCheck();
+    moveReviewQueue();
   });
+  const field = reviewFields(row.template).find(item => item.id === issue.field);
+  const correction = cell('label', 'Correct extracted value', 'stack');
+  const corrected = document.createElement('input');
+  corrected.type = 'text';
+  corrected.value = field ? valueOf(row, field.id) : '';
+  correction.append(corrected);
+  const correct = button(quick && reviewControls.mode === 'quick' ? 'Save correction & next' : 'Save correction', () => {
+    if (!actionable || !field || busy) return;
+    const text = corrected.value.trim();
+    if (text === valueOf(row, field.id)) return;
+    const reading = row.values[field.id] ??= { value: '', source: 'Not mapped' };
+    reading.override = text === reading.value ? undefined : text;
+    row.confirmed = null;
+    visited.add(queueKey(row, issue));
+    const wasQuick = quick && reviewControls.mode === 'quick';
+    refresh();
+    if (wasQuick) moveReviewQueue();
+    else message('Correction saved. Checks recalculated for this drawing.');
+  }, { class: 'primary' });
+  const retrySheet = button('Retry extraction', () => {
+    if (!connected || busy) return;
+    try { void runExtraction([row], availableTemplates()); }
+    catch (error) { message(error.message); }
+  });
+  corrected.addEventListener('input', () => { correct.disabled = !actionable || busy || corrected.value.trim() === valueOf(row, field?.id); });
+  correct.disabled = true;
+  retrySheet.disabled = busy || !connected;
   function decide(outcome) {
     if (!actionable || (outcome === 'approve' && issue.blocking !== false && !reason.value.trim())) return;
     saveDecision(row, issue, outcome, reason.value.trim());
     visited.add(queueKey(row, issue));
-    const wasQuick = quick;
+    const wasQuick = quick && reviewControls.mode === 'quick';
     refresh();
-    if (wasQuick) advanceCheck();
+    if (wasQuick) moveReviewQueue();
   }
   function update() {
     approve.disabled = busy || !actionable || (issue.blocking !== false && !reason.value.trim());
     reject.disabled = busy || !actionable;
-    ignore.disabled = busy || !reason.value.trim();
   }
   reason.addEventListener('input', update);
   update();
@@ -3300,13 +3359,12 @@ function drawCheckReview() {
       setStep('sheet');
     }));
   }
-  actions.append(approve, reject, ...(similar.length > 1 ? [ignore] : []), ...(decision ? [reopen] : []), ...(quick ? [next] : []), close);
+  actions.append(...(row.error ? [retrySheet] : [approve, reject]), ...(decision && !row.error ? [reopen] : []), ...(quick && reviewControls.mode === 'quick' ? [next] : []), close);
   panel.replaceChildren(header, location, cell('p', issue.group || 'Check', 'hint'), description,
     ...(details.textContent ? [details] : []),
-    ...(similar.length > 1 ? [cell('p', `${similar.length} outstanding in this group. Enter a reason to ignore them together.`, 'hint')] : []),
     ...(decision ? [cell('p', `Decision · ${decisionLabels[decision.outcome]}`, 'hint')] : []),
-    ...(!actionable ? [cell('p', 'Reconnect the PDF before recording a check decision.', 'hint')] : []),
-    references, label, actions);
+    ...(!connected ? [cell('p', 'Reconnect the PDF before recording a check decision.', 'hint')] : []),
+    references, ...(actionable && field ? [correction, correct] : []), ...(row.error ? [] : [label]), actions);
 }
 try {
   const saved = localStorage.getItem(workspaceKey);

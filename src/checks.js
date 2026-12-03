@@ -236,7 +236,9 @@ export function checkConfiguredDrawings(rows, rules) {
       } else {
         failure = testDrawingCheck(check, value);
       }
-      return failure ? [{ field: id, text: `${label}${value && check.kind !== 'exists' ? ` “${value}”` : ''}. ${failure}`, group, blocking }] : [];
+      return failure ? [{ field: id, text: `${label}${value && check.kind !== 'exists' ? ` “${value}”` : ''}. ${failure}`, group, blocking, observed: value, expected: check.kind === 'exists' ? 'Present' :
+        ['allowed', 'mask'].includes(check.kind) ? check.values.join(', ') : check.kind === 'unique' ? 'A unique drawing number' :
+          check.kind === 'historyRevision' ? valueOf(row, 'revision') : check.kind === 'required' ? 'A value' : undefined }] : [];
     });
   });
 }

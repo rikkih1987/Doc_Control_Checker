@@ -183,19 +183,55 @@
         </aside>
         <section class="panel results" aria-labelledby="results-title" hidden>
           <div class="panel-header">
-            <div><h2 id="results-title">Drawing register</h2><p class="hint" id="results-summary"></p></div>
-            <div class="actions"><button id="quick-review" type="button" class="primary">Quick review</button><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button></div>
+            <div><h2 id="results-title">Review</h2><p class="hint" id="results-summary"></p></div>
+            <div class="actions"><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button></div>
           </div>
-          <details id="check-groups" class="register-note">
-            <summary>Group by check</summary>
-            <div id="check-group-list"></div>
-          </details>
-          <section id="check-review" class="register-note check-warning" aria-label="Check review" hidden></section>
+          <div id="review-counts" class="review-counts" aria-label="Issue summary"></div>
+          <nav class="review-modes" aria-label="Review views">
+            <button type="button" id="review-issues-tab" aria-pressed="true">Issues</button>
+            <button type="button" id="review-drawings-tab" aria-pressed="false">Drawings</button>
+            <button type="button" id="quick-review" aria-pressed="false">Quick review</button>
+          </nav>
+          <div class="review-tools" aria-label="Search and filter review">
+            <label class="review-search">Search<input id="review-search" type="search" placeholder="Drawing no., title, filename or issue"></label>
+            <label id="review-state-label">Decision<select id="review-state"><option value="attention">Needs attention</option><option value="">All decisions</option><option value="open">Open</option><option value="approve">Approved</option><option value="reject">Rejected</option><option value="ignore">Ignored</option></select></label>
+            <label id="review-severity-label">Severity<select id="review-severity"><option value="">All severities</option><option value="blocking">Blocking</option><option value="warning">Warnings</option><option value="skipped">Skipped</option></select></label>
+            <label>Revision<select id="review-revision"></select></label>
+            <label>Template<select id="review-template"></select></label>
+            <label id="review-discipline-label" hidden>Discipline<select id="review-discipline"></select></label>
+            <label id="review-group-label">Group by<select id="review-group"><option value="check">Check type</option><option value="severity">Severity</option><option value="template">Template</option><option value="revision">Revision</option><option value="discipline">Discipline</option></select></label>
+            <button type="button" id="review-clear">Reset filters</button>
+          </div>
+          <div id="review-issues-pane">
+            <div class="review-section-title"><h3>Open issues</h3><button type="button" id="review-export">Export filtered CSV</button></div>
+            <p id="review-coverage" class="hint" hidden></p>
+            <div class="review-inbox">
+              <aside id="review-groups" aria-label="Issue groups"></aside>
+              <div class="review-list">
+                <div class="table-wrap" id="issue-table-wrap">
+                  <table aria-label="Issue list"><thead><tr><th scope="col">Select</th><th scope="col">Drawing / issue</th><th scope="col">Decision</th></tr></thead><tbody id="review-issue-rows"></tbody></table>
+                </div>
+                <p id="review-issues-empty" class="hint" hidden>No issues match these filters.</p>
+                <div class="review-pager"><button id="review-issue-prev" type="button">Previous</button><span id="review-issue-page" aria-live="polite"></span><button id="review-issue-next" type="button">Next</button></div>
+              </div>
+            </div>
+            <div class="actions review-bulk">
+              <button id="review-select-page" type="button">Select this page</button>
+              <button id="review-select-all" type="button">Select all matching</button>
+              <button id="review-clear-selection" type="button">Clear selection</button>
+              <button id="review-preview-bulk" type="button" class="primary">Preview decisions</button>
+              <span id="review-selection-note" class="hint" aria-live="polite"></span>
+            </div>
+          </div>
+          <section id="review-quick-pane" class="register-note" hidden aria-label="Quick review queue">
+            <h3>Quick review</h3><p id="review-quick-note" role="status"></p>
+            <div class="actions"><button type="button" id="review-quick-prev">Previous issue</button><button type="button" id="review-quick-next">Skip to next</button><button type="button" id="review-quick-back">Back to issues</button></div>
+          </section>
           <details id="issue-readiness" class="register-note readiness" open>
             <summary id="readiness-title">Issue readiness</summary>
             <div id="readiness-list"></div>
           </details>
-          <div class="register-controls">
+          <div id="review-drawings-pane" hidden><div class="register-controls">
             <div class="actions" aria-label="Register filter">
               <button id="filter-all" type="button">All</button>
               <button id="filter-flagged" type="button">Needs review</button>
@@ -215,9 +251,11 @@
             </div>
           </div>
           <p id="prior-pack-status" class="register-note" hidden></p>
+          <div class="actions"><label>Sort drawings <select id="review-drawing-sort"><option value="number">Drawing number</option><option value="title">Title</option><option value="revision">Revision</option><option value="issues">Most open issues</option></select></label><label>Group drawings <select id="review-drawing-group"><option value="">None</option><option value="template">Template</option><option value="revision">Revision</option><option value="discipline">Discipline</option></select></label><details id="review-drawing-columns"><summary>Columns</summary><div id="review-column-options"></div></details><button type="button" id="review-drawing-export">Export filtered CSV</button></div>
           <p id="register-empty" class="register-note" hidden></p>
           <div class="table-wrap"><table id="results-table"><thead><tr id="result-headers"></tr></thead><tbody id="result-rows"></tbody></table></div>
-          <div id="selected-checks" class="register-note" hidden></div>
+          <div class="review-pager"><button id="review-drawing-prev" type="button">Previous</button><span id="review-drawing-page" aria-live="polite"></span><button id="review-drawing-next" type="button">Next</button></div>
+          <div id="selected-checks" class="register-note" hidden></div></div>
           <div class="register-controls"><button type="button" id="next-compare" class="primary">Continue to comparison</button></div>
         </section>
         <section id="compare-panel" class="panel" aria-labelledby="compare-title" hidden>
@@ -284,6 +322,7 @@
           </div>
           <p class="viewer-gestures hint">Scroll to zoom · Hold the mouse wheel and drag to pan</p>
           <div id="capture-loupe" class="capture-loupe" aria-hidden="true" hidden><canvas id="loupe-canvas" width="288" height="288"></canvas></div>
+          <section id="check-review" class="register-note check-warning" aria-label="Check review" hidden></section>
           <div id="preview" class="preview">
             <p id="preview-empty" class="empty">Open a PDF to preview its sheets.</p>
             <div id="sheet" class="sheet" hidden><canvas id="page-canvas"></canvas><div id="regions" class="regions"></div></div>
@@ -294,6 +333,15 @@
           <div id="inspection-body"></div>
         </aside>
       </section>
+      <dialog id="review-bulk-dialog" aria-labelledby="review-bulk-title">
+        <form id="review-bulk-form">
+          <h2 id="review-bulk-title">Preview batch decisions</h2>
+          <p id="review-bulk-summary"></p><ul id="review-bulk-items"></ul><div class="review-pager"><button id="review-bulk-prev" type="button">Previous</button><span id="review-bulk-page" aria-live="polite"></span><button id="review-bulk-next" type="button">Next</button></div>
+          <label class="stack">Decision<select id="review-bulk-outcome"><option value="approve">Approve exceptions</option><option value="reject">Reject issues</option></select></label>
+          <label class="stack">Reason<textarea id="review-bulk-reason" required maxlength="1000" rows="3"></textarea></label>
+          <div class="actions"><button id="review-bulk-apply" type="submit" class="primary">Apply decisions</button><button id="review-bulk-cancel" type="button">Cancel</button></div>
+        </form>
+      </dialog>
       <dialog id="about-dialog" aria-labelledby="about-title">
         <div class="panel-header">
           <div><h2 id="about-title">About DC Wizard</h2><p id="about-build" class="hint"></p></div>

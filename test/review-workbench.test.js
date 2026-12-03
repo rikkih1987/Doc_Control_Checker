@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { bulkReviewProblem, filterReviewIssues, matchesReviewSearch, reviewGroups, reviewIssue, sheetReviewMeta } from '../src/review-workbench.js';
+
+const make = (i = 1, value = 'PO3', expected = 'P03', flags = {}) => {
+  const row = { input: { key: String(i), name: `Plan${i}.pdf` }, number: 1,
+    template: { name: 'Structural' }, values: { number: { value: `S-DR-${i}` }, title: { value: 'Slab plan' }, revision: { value } }, ...flags };
+  const issue = { field: 'revision', text: 'Revision mismatch', group: 'Revision', blocking: true };
+  return reviewIssue(row, issue, { value, expected }, !flags.disconnected, sheetReviewMeta(row));
+};
+test('search and stacked facets work together on large issue sets', () => {
+  const entries = Array.from({ length: 5000 }, (_, index) => make(index + 1));
+  const filters = { query: 's - dr - 4999 slab mismatch', state: 'attention', template: 'Structural', severity: 'blocking' };
+  assert.equal(filterReviewIssues(entries, filters).length, 1);
+  assert.equal(filterReviewIssues(entries, { ...filters, template: 'Architectural' }).length, 0);
+  assert.equal(reviewGroups(entries, 'check')[0][1].length, 5000);
+  assert.equal(matchesReviewSearch('s - dr - 4999', 'S-DR-4999'), true);
+});
+test('equivalent connected issues can be batched; changed evidence, skipped and disconnected cannot', () => {
+  const a = make();
+  assert.equal(bulkReviewProblem([a, make(2)]), '');
+  assert.match(bulkReviewProblem([a, make(2, 'P02')]), /same check/);
+  assert.match(bulkReviewProblem([a, make(2, 'PO3', 'P04')]), /same check/);
+  assert.match(bulkReviewProblem([a, make(2, 'PO3', 'P03', { error: 'Timeout' })]), /unresolved, connected/);
+  assert.match(bulkReviewProblem([a, make(2, 'PO3', 'P03', { disconnected: true })]), /unresolved, connected/);
+});

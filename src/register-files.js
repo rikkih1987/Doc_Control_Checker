@@ -242,10 +242,10 @@ function addCoverageSheet(workbook, coverage) {
   ], [45, 18, 60, 9, 74, 55]);
 }
 
-export async function exportRegister(format, rows, rules, missing, coverage) {
+export async function exportRegister(format, rows, rules, missing, coverage, filename = 'drawing-register') {
   const values = registerRows(rows, rules);
   if (format === 'csv') {
-    download('drawing-register.csv', toCsv(addCoverageColumns(values, coverage)), 'text/csv;charset=utf-8');
+    download(`${filename}.csv`, toCsv(addCoverageColumns(values, coverage)), 'text/csv;charset=utf-8');
     return;
   }
   const workbook = new ExcelJS.Workbook();

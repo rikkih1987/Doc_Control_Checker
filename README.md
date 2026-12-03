@@ -125,3 +125,9 @@ In **Step 1**, map the key-plan or north-arrow area and capture a representative
 Unresolved load, folder-scan and extraction failures block issue readiness. Unmatched reference drawings stay **Not yet verified** until pack processing is complete. A failed sheet cannot match the reference even if a manually entered drawing number is retained. To clear a load failure, retry through the original picker (pick the original folder again for a relative-path entry). If a skipped file or folder is outside this pack, explicitly exclude it with a reason under **Skipped drawings**. An exclusion does not satisfy an expected PDF filename or count as a drawing match. Both CSV and Excel exports record processing gaps and exclusions; look for **Pack processing** in Excel. Drawing-number uniqueness and reference comparison use the same normalisation.
 
 Run the issue-pack regression tests with `npm test`.
+
+### Review large packs
+
+**Review → Issues** opens on **Needs attention**. Search drawing numbers, titles, filenames and issue text, then combine severity, revision and template filters. Discipline is available when it is mapped as a field. Select an issue to see its expected and observed values alongside the PDF crop. The **Drawings** view shows the full register; it supports sorting, grouping, column visibility and exporting the filtered results. Both lists show 50 rows per page. Filter and column preferences are remembered in this browser.
+
+Use **Quick review** from a filtered group to check issues one at a time. Correcting an extracted value recalculates the drawing checks. Approving an exception records a decision without changing the extracted data. To batch equivalent issues, select the current page or all matching issues, review the exact selection and enter a reason. Skipped files and failed extractions cannot be batch-approved; retry them or record a file exclusion where appropriate.
