@@ -73,10 +73,59 @@ function displayEvent(event) {
   return [decision?.outcome ?? event.kind, short(decision?.reason, 180)].filter(Boolean).join(' · ');
 }
 
+function chooseWorkspaceSwitch(save) {
+  return new Promise(resolve => {
+    const dialog = node('dialog');
+    dialog.id = 'shared-workspace-switch';
+    dialog.setAttribute('aria-labelledby', 'shared-workspace-switch-title');
+    dialog.style.width = 'min(32rem, calc(100% - 2rem))';
+    const title = node('h2', 'Switch to the shared review?');
+    title.id = 'shared-workspace-switch-title';
+    const status = node('p', '', 'hint');
+    status.setAttribute('role', 'status');
+    const actions = node('div', '', 'actions');
+    const close = result => { if (dialog.open) dialog.close(result ? 'switch' : 'cancel'); };
+    const cancel = button('Cancel', () => close(false));
+    cancel.autofocus = true;
+    const discard = button('Switch without saving', () => close(true));
+    let saving = false;
+    const saveAndSwitch = button('Save and switch', async () => {
+      saving = true;
+      cancel.disabled = discard.disabled = saveAndSwitch.disabled = true;
+      status.textContent = 'Saving the solo session…';
+      try {
+        if (await save()) { close(true); return; }
+        status.textContent = 'The solo session was not saved. It is still open.';
+      } catch (error) {
+        status.textContent = error?.message || 'The solo session could not be saved. It is still open.';
+      } finally {
+        saving = false;
+        cancel.disabled = discard.disabled = saveAndSwitch.disabled = false;
+        if (dialog.open) saveAndSwitch.focus();
+      }
+    }, {className: 'primary'});
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      if (!saving) close(false);
+    });
+    dialog.addEventListener('close', () => {
+      const result = dialog.returnValue === 'switch';
+      dialog.remove();
+      resolve(result);
+    }, {once:true});
+    actions.append(cancel, discard, saveAndSwitch);
+    dialog.append(title, node('p', 'Opening this shared pack will replace the solo work currently on screen. Save a copy first if you want to reopen it later.'),
+      node('p', 'The session does not include the drawing PDFs. Keep the original files so you can reconnect them after reopening the session.', 'hint'), status, actions);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 /** Browser-only coordination. Identity and role labels are declared, not authenticated. */
 export function createSharedReviewControls({
   mount, getSnapshot, restoreSnapshot, getRows, getRoster = () => [], getBusy = () => false,
   onChanged = () => {}, message = () => {}, canPublish = () => true,
+  hasLocalWorkspace = () => getRows().length > 0, saveLocalWorkspace = async () => false,
 }) {
   let state = null, actor = '', panel = '', working = false, problem = '', poll = null;
   let status, cancellation = 0, query = '', chosenPackage = '', assignee = '', page = 0;
@@ -122,7 +171,8 @@ export function createSharedReviewControls({
   function scopeToken(record) {
     return !record || !actor || actor === record.pack.lead ? '' : Object.keys(record.assignments ?? {}).filter(key => record.assignments[key] === actor).sort().join('\n');
   }
-  async function sync({ force = false } = {}) {
+  async function sync({ force = false, verify = false } = {}) {
+    force ||= verify;
     if (!state || working || (!force && getBusy())) return false;
     const folder = state.folder;
     const before = stateToken(state), scopeBefore = scopeToken(state), hadProblem = Boolean(problem);
@@ -163,6 +213,8 @@ export function createSharedReviewControls({
     try {
       const folder = await pickSharedReviewFolder();
       const next = await readSharedReview(folder);
+      if (hasLocalWorkspace() && !await chooseWorkspaceSwitch(saveLocalWorkspace)) return false;
+      if (getBusy()) { message('Wait for the current operation to finish before switching reviews.'); return false; }
       if (await restoreSnapshot(next.pack.snapshot) === false) return false;
       await inherit(next);
       message('Shared review opened. Choose your name and reconnect the source PDFs if needed.');
@@ -223,6 +275,7 @@ export function createSharedReviewControls({
     return true;
   }
   function eventWithBasis(event, source = state) {
+    if (event.kind === 'dismiss') return { ...event, actor };
     let current;
     if (event.kind === 'assign') current = source.assignmentEvents?.[event.sheetKey];
     else if (event.kind === 'correction') current = source.corrections?.[basisKey(event)] ?? source.corrections?.[event.sheetKey]?.[event.correction?.field];
@@ -275,7 +328,8 @@ export function createSharedReviewControls({
 
   function drawAssignments() {
     const box = node('section', '', 'register-note shared-assignments');
-    box.append(node('h3', 'Assignments'));
+    box.append(node('h3', 'Assignments'),
+      node('p', 'Reassigning moves the drawing out of the previous reviewer’s queue at the next sync. Saved decisions stay on the drawing. Wait for reviewers to sync before moving work they are actively reviewing.', 'hint'));
     const rows = getRows();
     const options = [...new Set(rows.flatMap(row => Array.isArray(row.packages) ? row.packages : []))].sort();
     const scopePackage = chosenPackage && chosenPackage !== '@none' && !options.includes(chosenPackage) ? '' : chosenPackage;
@@ -307,6 +361,13 @@ export function createSharedReviewControls({
       return `${name}: ${drawings.length} drawings / ${drawings.reduce((n, row) => n + openIssues(row).length, 0)} open issues`;
     });
     box.append(node('p', workload.join(' · '), 'hint'));
+    const moving = node('p', '', 'hint');
+    moving.setAttribute('role', 'status');
+    const updateMoving = () => {
+      const overlap = [...selection].filter(key => state.assignments?.[key] && state.assignments[key] !== assignee).length;
+      moving.textContent = overlap ? `${overlap} selected drawing${overlap === 1 ? ' is' : 's are'} already assigned to someone else.` : '';
+    };
+    updateMoving();
     const table = node('table'); const head = node('thead'); const header = node('tr');
     for (const text of ['Select', 'Drawing', 'Package', 'Open issues', 'Assigned to']) header.append(node('th', text));
     head.append(header); table.append(head);
@@ -320,6 +381,7 @@ export function createSharedReviewControls({
       checkbox.addEventListener('change', () => {
         if (checkbox.checked) selection.add(key); else selection.delete(key);
         summary.textContent = `${filtered.length} drawings · ${selection.size} selected`;
+        updateMoving();
         apply.disabled = working || !selection.size;
       });
       td.append(checkbox);
@@ -334,17 +396,21 @@ export function createSharedReviewControls({
     paginate.append(button('Previous', () => { page--; render(); }, {disabled: !page}),
       node('span', `Page ${page + 1} of ${pages}`, 'hint'),
       button('Next', () => { page++; render(); }, {disabled: page + 1 >= pages}));
-    box.append(paginate, summary);
+    box.append(paginate, summary, moving);
     if (!visible.length) return box;
     const action = node('div', '', 'actions');
     const selector = dropdown([['','Unassigned'], ...people.map(name => [name,name])], assignee, 'Assign to');
     selector.disabled = working;
-    selector.addEventListener('change', () => { assignee = selector.value; });
+    selector.addEventListener('change', () => { assignee = selector.value; updateMoving(); });
     const apply = button('Assign selected', async () => {
       if (!selection.size) return;
       const captured = [...selection].filter(key => (state.assignments?.[key] || '') !== assignee);
       if (!captured.length) { message('The selected drawings already have that assignment.'); return; }
-      if (captured.length > 1 && !globalThis.confirm(`Assign ${captured.length} drawings to ${assignee || 'Unassigned'}?`)) return;
+      const overlap = captured.filter(key => state.assignments?.[key]).length;
+      if ((captured.length > 1 || overlap) && !globalThis.confirm(
+        `${assignee ? `Assign to ${assignee}` : 'Remove assignment'} for ${captured.length} drawing${captured.length === 1 ? '' : 's'}?` +
+        (overlap ? ` ${overlap} already assigned; existing decisions are kept. The previous reviewer will see the new assignment at the next sync.` : '')
+      )) return;
       if (await batchWrite(captured.map(sheetKey => ({kind:'assign',sheetKey,assignee})))) {
         selection.clear(); render(); message(`Updated ${captured.length} drawing assignments.`);
       }
@@ -383,11 +449,33 @@ export function createSharedReviewControls({
     }
     if (state.held?.length) {
       box.append(node('h4', `Held events (${state.held.length})`));
+      box.append(node('p', 'Held changes were not applied. Recheck the drawing and record a new decision if appropriate. Dismissing a held action clears the warning, not the drawing issue; the action and dismissal remain in the audit.', 'hint'));
       for (const { event, reason } of state.held.slice(0, 30)) {
         const row = event && rows.get(event.sheetKey);
-        box.append(node('p', [row ? lens(row) : '', event?.actor, reason].filter(Boolean).join(' · '), 'hint'));
+        const item = node('div', '', 'register-note');
+        const heading = [row ? lens(row) : 'Unknown drawing', event?.actor, reason].filter(Boolean).join(' · ');
+        item.append(node('strong', heading));
+        if (event) item.append(node('p', displayEvent(event), 'hint'));
+        if (isLead() && event?.kind !== 'dismiss' && /^[a-z0-9][a-z0-9-]{7,79}$/.test(event?.id ?? '')) {
+          const explanation = node('input');
+          explanation.type = 'text';
+          explanation.maxLength = 1000;
+          explanation.placeholder = 'Why should this held action be dismissed?';
+          const dismiss = button('Dismiss held action', async () => {
+            const note = explanation.value.trim();
+            if (!note) return;
+            if (await write({kind:'dismiss',sheetKey:row ? event.sheetKey : '',heldEventId:event.id,reason:note})) {
+              message('Held action dismissed. The original action and your reason remain in the shared audit.');
+            }
+          }, {disabled:true});
+          explanation.disabled = working;
+          explanation.addEventListener('input', () => { dismiss.disabled = working || !explanation.value.trim(); });
+          const actions = node('div', '', 'actions');
+          actions.append(label('Dismissal reason (required)', explanation), dismiss);
+          item.append(actions);
+        }
+        box.append(item);
       }
-      box.append(node('p', 'Held changes have not changed the drawing. Recheck the drawing and record a new decision if appropriate.', 'hint'));
     }
     return box;
   }

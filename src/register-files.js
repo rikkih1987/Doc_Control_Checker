@@ -16,6 +16,7 @@ const metadata = ['Source PDF', 'Page', 'Template', 'Review outcome', 'Confirmed
   'Previous revision', 'Previous title', 'Previous status', 'History revision', 'History date',
   'History description', 'History source', 'Exceptions', 'Check decisions', 'Relative PDF path', 'Sheet confirmed by'];
 const coverageHeadings = ['Pack processing status', 'Pack processing notes'];
+const sharedExportHeadings = ['Shared review export status', 'Shared pack', 'Last verified or synced (UTC)', 'Exported by (self-declared)'];
 const matchingHeading = 'Matching text';
 const groupingHeading = 'Drawing packages';
 const sizeHeadings = ['Printed sheet size', 'Printed size source', 'PDF page size', 'Sheet-size check'];
@@ -23,7 +24,7 @@ const presenceHeadings = presenceFields.map(field => `${field.label} presence`);
 
 export function validateExportHeadings(rules) {
   if (!rules.columnsConfigured) return;
-  const reserved = new Set([...metadata, ...sizeHeadings, ...presenceHeadings, ...coverageHeadings, matchingHeading, groupingHeading,
+  const reserved = new Set([...metadata, ...sizeHeadings, ...presenceHeadings, ...coverageHeadings, ...sharedExportHeadings, matchingHeading, groupingHeading,
     ...rules.columns.flatMap(({ label }) => [`Evidence · ${label}`, `Source · ${label}`])].map(canonical));
   const conflict = rules.columns.find(({ label }) => reserved.has(canonical(label)));
   if (conflict) throw new Error(`Choose a different export heading for “${conflict.label}”. The register already uses it.`);
@@ -229,12 +230,21 @@ export function addCoverageColumns([headers, ...rows], coverage) {
       (coverage.unidentified ? ` · ${coverage.unidentified} unidentified sheets` : ''),
     ...coverage.items.map(coverageDescription),
   ].join('\n');
-  return [[...headers, ...coverageHeadings],
+  const info = coverage.sharedExport;
+  return [[...headers, ...coverageHeadings, ...(info ? sharedExportHeadings : [])],
     ...(rows.length ? rows : [headers.map(() => '')]).map((row, index) =>
-      [...row, coverageLabel(coverage), index === 0 ? notes : ''])];
+      [...row, coverageLabel(coverage), index === 0 ? notes : '',
+        ...(info ? [info.status, info.pack, info.synced, info.actor] : [])])];
 }
 
 function addCoverageSheet(workbook, coverage) {
+  const info = coverage.sharedExport;
+  if (info) addSheet(workbook, 'Shared export status', [
+    ['Export status', 'Shared pack', 'Last verified or synced (UTC)', 'Exported by', 'Identity', 'Notes'],
+    [info.status, info.pack, info.synced, info.actor, 'Self-declared',
+      info.final ? 'Verified as of this timestamp only. Later shared changes are not reflected. Follow your normal issue authorisation process.' :
+        'Working copy only. Do not use for issue sign-off.'],
+  ], [48, 52, 34, 26, 20, 78]);
   addSheet(workbook, 'Pack processing', [
     ['Status', 'Stage', 'PDF or folder', 'Page', 'Details', 'Exclusion reason'],
     [coverageLabel(coverage), '', '', '', `${coverage.pending} pages awaiting extraction · ${coverage.failed} unresolved skips` +
@@ -265,12 +275,12 @@ export async function exportRegister(format, rows, rules, missing, coverage, fil
   addSheet(workbook, 'Column map', [['Field', 'Heading'], ...rules.columns.map(({ id, label }) => [id, label])], [20, 34]);
   if (reviewEvents.length) addSheet(workbook, 'Shared review history', [
     ['Time', 'Reviewer', 'Identity', 'Action', 'Package sheet key', 'Check or field', 'Decision or value', 'Reason'],
-    ...reviewEvents.map(event => [event.at, event.actor, 'Self-declared', event.kind, event.sheetKey, event.issueKey ?? '',
+    ...reviewEvents.map(event => [event.at, event.actor, 'Self-declared', event.kind, event.sheetKey, event.issueKey ?? event.heldEventId ?? '',
       event.decision?.outcome ?? event.correction?.value ?? event.assignee ?? (event.confirmed == null ? '' : String(event.confirmed)),
-      event.decision?.reason ?? '']),
+      event.decision?.reason ?? event.reason ?? '']),
   ], [25, 30, 18, 18, 58, 58, 26, 55]);
   addCoverageSheet(workbook, coverage);
-  download('drawing-register.xlsx', await workbook.xlsx.writeBuffer(), xlsxType);
+  download(`${filename}.xlsx`, await workbook.xlsx.writeBuffer(), xlsxType);
 }
 
 export function saveSession({ inputs, rows, rules, templates, baseline, expected = [] }) {
@@ -297,13 +307,13 @@ const short = (value, max = 4000) => typeof value === 'string' ? value.slice(0, 
 const rowFields = values => Object.fromEntries(Object.entries(values ?? {})
   .filter(([id, value]) => referenceFieldKey(id) && typeof value === 'string').map(([id, value]) => [id, short(value)]));
 
-export async function exportComparisonWorkbook(summary, exceptions, candidates, coverage) {
+export async function exportComparisonWorkbook(summary, exceptions, candidates, coverage, filename = 'drawing-register-comparison') {
   const workbook = new ExcelJS.Workbook();
   addSheet(workbook, 'Drawing summary', summary, [28, 24, 18, 18, 50, 8, 65, 45]);
   addSheet(workbook, 'Field exceptions', exceptions, [28, 24, 24, 42, 42, 50, 8, 65, 24, 18]);
   addSheet(workbook, 'Similar references', candidates, [28, 28, 18, 52, 55]);
   addCoverageSheet(workbook, coverage);
-  download('drawing-register-comparison.xlsx', await workbook.xlsx.writeBuffer(), xlsxType);
+  download(`${filename}.xlsx`, await workbook.xlsx.writeBuffer(), xlsxType);
 }
 
 export function parseSession(data) {

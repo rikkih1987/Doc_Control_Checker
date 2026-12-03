@@ -100,6 +100,7 @@ const sharedActive = () => Boolean(sharedReview?.active);
 const sharedScope = row => !sharedActive() || sharedReview.inScope(row);
 const sharedWriteAllowed = row => !sharedActive() || Boolean(sharedReview.actor && sharedScope(row));
 let sharedReview, sharedBaseline, sharedPackId, sharedStale = 0;
+let switchingWorkspace = false, verifyingFinal = false;
 function setReviewRoster(value) {
   ui['review-lead-name'].value = typeof value?.lead === 'string' ? value.lead.slice(0, 80) : '';
   ui['review-roster-names'].value = Array.isArray(value?.reviewers) ? value.reviewers
@@ -162,6 +163,48 @@ function button(label, onClick, attributes = {}) {
   return control;
 }
 
+function sharedExportInfo(final = false) {
+  if (!sharedActive()) return null;
+  const { pack, lastSyncedAt } = sharedReview.state;
+  return {
+    final,
+    status: final ? 'Final register · verified snapshot' :
+      sharedReview.lastError || !lastSyncedAt ? 'DRAFT · sync unavailable' : 'DRAFT · last synced snapshot',
+    pack: `${pack.id} / v${pack.version}`,
+    synced: lastSyncedAt ? new Date(lastSyncedAt).toISOString() : '',
+    actor: sharedReview.actor,
+  };
+}
+
+function exportCoverage(coverage = currentCoverage(), final = false) {
+  return { ...coverage, sharedExport: sharedExportInfo(final) };
+}
+
+function finalRegisterBlocker(status = currentReadiness()) {
+  if (!sharedReview?.isLead) return 'Only the named lead can export the final register.';
+  if (sharedReview.lastError || !sharedReview.state.lastSyncedAt) return 'Reconnect or refresh the shared folder.';
+  if (sharedStale || sharedReview.state.conflicts?.length || sharedReview.state.held?.length) {
+    return 'Resolve shared conflicts and held changes first.';
+  }
+  if (!expected.length) return 'The published pack needs an expected PDF list to verify completeness.';
+  if (!status.ready) return 'Resolve the outstanding pack-readiness items first.';
+  return '';
+}
+
+function updateExportControls() {
+  const shared = sharedActive(), actor = sharedReview?.actor;
+  ui['export-csv'].textContent = shared ? 'Export draft CSV' : 'Export CSV';
+  ui['export-excel'].textContent = shared ? 'Export draft Excel' : 'Export Excel';
+  ui['export-csv'].disabled = ui['export-excel'].disabled = busy || (shared && !actor) ||
+    (!results.length && !skippedLoads.size && !excludedLoads.size);
+  ui['review-drawing-export'].textContent = shared ? 'Export filtered draft CSV' : 'Export filtered CSV';
+  const final = ui['export-final-register'];
+  final.hidden = !shared || !sharedReview.isLead;
+  final.disabled = busy || verifyingFinal || !shared || Boolean(finalRegisterBlocker());
+  final.title = shared && sharedReview.isLead ? finalRegisterBlocker() : '';
+  final.textContent = verifyingFinal ? 'Verifying shared folder…' : 'Verify & export final register';
+}
+
 function updateControls() {
   const mapped = Object.keys(template.boxes).length > 0;
   for (const control of document.querySelectorAll('.setup input, .setup select, .setup button, .workflow input, .workflow button')) {
@@ -198,8 +241,8 @@ function updateControls() {
   ui.next.disabled = busy || (reviewing ? !adjacent(1) : !activeDocument || pageNumber >= activeDocument.pdf.numPages);
   ui['zoom-out'].disabled = busy || !activeDocument || zoom <= minZoom;
   ui['zoom-in'].disabled = busy || !activeDocument || zoom >= maxZoom;
-  ui['save-session'].disabled = busy || (!inputs.length && !templates.length && !skippedLoads.size && !excludedLoads.size);
-  ui['export-csv'].disabled = ui['export-excel'].disabled = busy || (!results.length && !skippedLoads.size && !excludedLoads.size);
+  ui['save-session'].disabled = busy || (!sharedActive() && !hasLocalWorkspace());
+  updateExportControls();
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = ui['clear-previous-pdfs'].disabled = busy || sharedActive();
   ui['reference-link-compare'].disabled = busy || sharedActive();
   ui['remove-setup-pdf'].disabled = busy || !setupDocument;
@@ -646,11 +689,11 @@ ui.regions.addEventListener('pointercancel', () => {
   drawRegions();
 });
 
-function currentTemplate() {
+function currentTemplate(draft = false) {
   return parseTemplate({
     ...template, name: ui['template-name'].value,
     historyOrder: ui['history-order'].value, sheetFormat: ui['sheet-format'].value,
-  });
+  }, { draft });
 }
 
 function updateTemplateList() {
@@ -1501,17 +1544,21 @@ function drawRegister() {
   reviewControls.render();
   ui['review-package-label'].hidden = !rules.drawingPackages?.length && !results.some(row => row.packages?.length);
   ui['package-grouping-status'].hidden = !packageRunNeeded;
-  const disconnectedCount = inputs.filter(input => !documents.has(input.key)).length;
-  ui['results-summary'].textContent = `${results.length} sheets · ${results.filter(isFlagged).length} with open checks` +
+  const visibleRows = results.filter(sharedScope);
+  const disconnectedCount = sharedActive() && !sharedReview.isLead
+    ? new Set(visibleRows.filter(row => !documents.has(row.input.key)).map(row => row.input.key)).size
+    : inputs.filter(input => !documents.has(input.key)).length;
+  ui['results-summary'].textContent = sharedActive() && !sharedReview.actor ? 'Choose your name to see your review queue.' :
+    `${visibleRows.length} sheets · ${visibleRows.filter(isFlagged).length} with open checks` +
     (disconnectedCount ? ` · ${disconnectedCount} PDFs to reconnect` : '');
   drawReadiness();
   if (reviewControls.mode !== 'drawings') return;
   const allMatching = filteredDrawings();
   const activeRows = reviewControls.drawingSlice(allMatching);
-  ui['review-drawing-export'].disabled = busy || !allMatching.length;
-  const flagged = results.filter(isFlagged).length;
-  const reviewed = results.filter(row => row.confirmed).length;
-  for (const [id, text] of [['all', `All ${results.length}`], ['flagged', `Needs review ${flagged}`], ['reviewed', `Reviewed ${reviewed}`]]) {
+  ui['review-drawing-export'].disabled = busy || !allMatching.length || (sharedActive() && !sharedReview.actor);
+  const flagged = visibleRows.filter(isFlagged).length;
+  const reviewed = visibleRows.filter(row => row.confirmed).length;
+  for (const [id, text] of [['all', `All ${visibleRows.length}`], ['flagged', `Needs review ${flagged}`], ['reviewed', `Reviewed ${reviewed}`]]) {
     const control = ui[`filter-${id}`];
     control.textContent = text;
     control.setAttribute('aria-pressed', String(filter === id));
@@ -1650,7 +1697,8 @@ for (const id of ['all', 'flagged', 'reviewed']) ui[`filter-${id}`].addEventList
 
 ui['review-drawing-export'].addEventListener('click', async () => {
   if (busy) return;
-  try { await exportRegister('csv', filteredDrawings(), rules, missing, currentCoverage(), 'filtered-drawing-register'); }
+  try { await exportRegister('csv', filteredDrawings(), rules, missing, exportCoverage(scopedExportCoverage()),
+    sharedActive() ? 'draft-filtered-drawing-register' : 'filtered-drawing-register'); }
   catch (error) { message(`Could not export the filtered register. ${error.message}`); }
 });
 
@@ -1836,10 +1884,10 @@ function drawStageStatus() {
     verification,
     files: skipped ? [`${results.length - failed}/${pages} extracted · ${skipped} skipped`, 'todo'] :
       !pages ? ['Choose PDFs', 'todo'] : results.length < pages ? [`${results.length}/${pages} extracted`, 'todo'] : [`${pages} extracted`, 'ready'],
-    review: !results.length ? ['Awaiting extraction', 'todo'] : skipped ? [`${skipped} unresolved skips`, 'todo'] : review ? [`${review} sheets with open checks`, 'todo'] : ['No open drawing checks', 'ready'],
+    review: sharedActive() ? [!sharedReview.actor ? 'Choose your review name' : sharedReview.isLead ? 'Shared pack review' : 'My review queue', 'todo'] : !results.length ? ['Awaiting extraction', 'todo'] : skipped ? [`${skipped} unresolved skips`, 'todo'] : review ? [`${review} sheets with open checks`, 'todo'] : ['No open drawing checks', 'ready'],
     compare: referenceDraftPending ? ['Confirm register mapping', 'todo'] :
       !baseline ? ['Choose a reference', 'todo'] : !results.length ? ['Reference ready', 'todo'] :
-      skipped || results.length < pages ? ['Comparison provisional', 'todo'] : ['Comparison ready', 'ready'],
+      skipped || results.length < pages ? ['Comparison provisional', 'todo'] : ['Comparison available', 'ready'],
   };
   for (const [id, [label, state]] of Object.entries(stages)) {
     const status = ui[`stage-status-${id}`];
@@ -1895,8 +1943,16 @@ function drawComparisonResults() {
   ui['compare-summary'].hidden = !ui['compare-summary'].textContent;
   ui['compare-note'].textContent = coverage && (coverage.incomplete || unidentified) ?
     `${coverage.pending} pages awaiting extraction · ${coverage.failed} unresolved skips · ${unidentified} unidentified sheets. Unmatched reference drawings are provisional.` : '';
+  if (sharedActive()) ui['compare-note'].textContent = [
+    'Register matches are separate from pack sign-off. Shared comparison exports are draft copies.',
+    ui['compare-note'].textContent,
+  ].filter(Boolean).join(' ');
   ui['compare-note'].hidden = !ui['compare-note'].textContent;
-  ui['export-comparison'].disabled = ui['export-comparison-excel'].disabled = busy || !ready || (!drawings.length && !coverage?.items.length);
+  const shared = sharedActive();
+  ui['export-comparison'].textContent = shared ? 'Export draft comparison CSV' : 'Export comparison CSV';
+  ui['export-comparison-excel'].textContent = shared ? 'Export draft comparison Excel' : 'Export comparison Excel';
+  ui['export-comparison'].disabled = ui['export-comparison-excel'].disabled = busy || !ready ||
+    (shared && !sharedReview.actor) || (!drawings.length && !coverage?.items.length);
   drawComparisonReview();
   drawComparisonGrid();
 }
@@ -2041,16 +2097,25 @@ function comparisonExportRow(item, check) {
     item.row?.input.name ?? '', item.row?.number ?? '', item.detail, drawingOutcomes[item.kind].label, item.reference?.sourceRow ?? ''];
 }
 
-ui['export-comparison'].addEventListener('click', () => {
+function comparisonExportData() {
   const { drawings, coverage, unidentified } = comparisonResults();
+  return { drawings: sharedActive() && !sharedReview.isLead ? drawings.filter(item => item.row && sharedScope(item.row)) : drawings,
+    coverage: exportCoverage({ ...scopedExportCoverage(coverage), unidentified }) };
+}
+const comparisonExportName = () => sharedActive() ? 'draft-drawing-register-comparison' : 'drawing-register-comparison';
+
+ui['export-comparison'].addEventListener('click', () => {
+  if (busy || (sharedActive() && !sharedReview.actor)) return;
+  const { drawings, coverage } = comparisonExportData();
   const rows = drawings.flatMap(item => item.checks.map(check => comparisonExportRow(item, check)));
-  download('drawing-register-comparison.csv', toCsv(addCoverageColumns([comparisonHeaders, ...rows], { ...coverage, unidentified })), 'text/csv;charset=utf-8');
+  download(`${comparisonExportName()}.csv`, toCsv(addCoverageColumns([comparisonHeaders, ...rows], coverage)), 'text/csv;charset=utf-8');
 });
 ui['export-comparison-excel'].addEventListener('click', async () => {
+  if (busy || (sharedActive() && !sharedReview.actor)) return;
   busy = true;
   ui['export-comparison-excel'].disabled = true;
   try {
-    const { drawings, coverage, unidentified } = comparisonResults();
+    const { drawings, coverage } = comparisonExportData();
     const summary = drawings.map(item => [item.number, drawingOutcomes[item.kind].label,
       item.kind === 'partial' || item.kind === 'complete' ? `${item.matched} of ${item.checks.length}` : '',
       item.reference?.sourceRow ?? '', item.row?.input.name ?? '', item.row?.number ?? '', item.detail,
@@ -2060,7 +2125,7 @@ ui['export-comparison-excel'].addEventListener('click', async () => {
     const candidates = drawings.flatMap(item => item.candidates.map(candidate => [item.number, candidate.number,
       candidate.sourceRow ?? '', candidate.title ?? '', explainDrawingDifference(item.number, candidate.number)]));
     await exportComparisonWorkbook([['Drawing number', 'Drawing result', 'Fields matched', 'Reference row', 'Source PDF', 'Page', 'Details', 'Scope'], ...summary],
-      [comparisonHeaders, ...exceptions], [['PDF number', 'Reference number', 'Reference row', 'Reference title', 'Difference'], ...candidates], { ...coverage, unidentified });
+      [comparisonHeaders, ...exceptions], [['PDF number', 'Reference number', 'Reference row', 'Reference title', 'Difference'], ...candidates], coverage, comparisonExportName());
   } catch (error) {
     message(`Could not export the comparison. ${error.message}`);
   } finally {
@@ -2404,18 +2469,51 @@ ui['clear-baseline'].addEventListener('click', () => {
   message('Reference comparison cleared.');
 });
 
+function scopedExportCoverage(coverage = currentCoverage()) {
+  if (!sharedActive() || sharedReview.isLead) return coverage;
+  const visible = new Set(results.filter(sharedScope).map(row => JSON.stringify([row.input.path || row.input.name, row.number])));
+  return { ...coverage, items: coverage.items.filter(item =>
+    item.stage === 'Extraction' && visible.has(JSON.stringify([item.file, item.page]))) };
+}
+
 for (const [id, format] of [['export-csv', 'csv'], ['export-excel', 'xlsx']]) ui[id].addEventListener('click', async () => {
+  if (busy || (sharedActive() && !sharedReview.actor)) return;
   busy = true;
   refresh();
-  try { await exportRegister(format, results.filter(sharedScope), rules, missing, currentCoverage(), 'drawing-register', sharedActive() ? sharedReview.state.events.filter(event =>
-    sharedReview.isLead || results.some(row => sharedScope(row) && sharedSheetKey(row) === event.sheetKey)) : []); }
+  try {
+    const scopedRows = results.filter(sharedScope);
+    const visibleKeys = new Set(scopedRows.map(sharedSheetKey));
+    const events = sharedActive() ? sharedReview.state.events.filter(event => sharedReview.isLead || visibleKeys.has(event.sheetKey)) : [];
+    await exportRegister(format, scopedRows, rules, sharedActive() && !sharedReview.isLead ? [] : missing,
+      exportCoverage(scopedExportCoverage()), sharedActive() ? 'draft-drawing-register' : 'drawing-register', events);
+  }
   catch (error) { message(`Could not export the register. ${error.message}`); }
   finally { busy = false; refresh(); }
 });
 
-function snapshot() {
+ui['export-final-register'].addEventListener('click', async () => {
+  if (busy || verifyingFinal || finalRegisterBlocker()) return;
+  verifyingFinal = true;
+  updateExportControls();
+  try {
+    if (!await sharedReview.sync({ force: true })) {
+      message('Final register not exported. Wait for shared sync or reconnect and try again.');
+      return;
+    }
+    const blocker = finalRegisterBlocker();
+    if (blocker) { message(`Final register not exported. ${blocker}`); return; }
+    busy = true;
+    updateControls();
+    await exportRegister('xlsx', results, rules, missing, exportCoverage(currentCoverage(), true),
+      'final-drawing-register', sharedReview.state.events);
+    message('Final register exported from the verified shared snapshot. Later changes are not included.');
+  } catch (error) { message(`Could not export the final register. ${error.message}`); }
+  finally { verifyingFinal = false; busy = false; refresh(); updateControls(); }
+});
+
+function snapshot({ local = false } = {}) {
   let layouts = templates;
-  try { layouts = availableTemplates(); } catch { /* Saved layouts remain usable while the draft is being edited. */ }
+  if (!local) try { layouts = availableTemplates(); } catch { /* Saved layouts remain usable while the draft is being edited. */ }
   const session = saveSession({ inputs, rows: results, rules, templates: layouts, baseline, expected });
   session.profileName = profileName;
   session.reviewRoster = reviewRoster();
@@ -2427,6 +2525,13 @@ function snapshot() {
   session.referenceStats = referenceStats;
   session.excludedReferenceNumbers = excludedReferenceNumbers;
   session.separateReference = true;
+  if (local) {
+    session.localDraft = {
+      template: currentTemplate(true), templateSource, rules: readRuleForm(),
+      expectedText: ui['expected-pdfs'].value,
+      setupDrawing: serialiseProfileDrawing(setupDocument, setupPage) ?? null,
+    };
+  }
   if (previousPack) {
     session.previousPdfPack = {
       ...saveSession({ inputs: previousInputs, rows: previousRows, rules, templates: layouts, baseline: null }),
@@ -2436,13 +2541,41 @@ function snapshot() {
   return session;
 }
 
+function hasLocalWorkspace() {
+  const roster = reviewRoster();
+  return Boolean(inputs.length || results.length || documents.size || skippedLoads.size || excludedLoads.size ||
+    expected.length || ui['expected-pdfs'].value.trim() || previousInputs.length || baseline !== null || referenceDraftPending ||
+    setupDocument || templates.length || profileName || roster.lead || roster.reviewers.length ||
+    columnsEdited || checkDraft.length || packageDraft.length ||
+    ui['template-name'].value !== newTemplate().name || JSON.stringify(template) !== JSON.stringify(newTemplate()));
+}
+
+function localSessionForSave() {
+  if (referenceDraftPending) throw new Error('Apply or cancel the pending reference-register mapping in Step 2 before saving.');
+  return snapshot({ local: !sharedActive() });
+}
+
+async function saveLocalWorkspace() {
+  const data = localSessionForSave();
+  const result = await saveJson({ ...data, name: 'drawing-review' }, 'session');
+  if (result.cancelled) return false;
+  if (!result.handle) throw new Error('A backup download was started. Verify the file saved, then choose Switch without saving, or cancel to keep working.');
+  return true;
+}
+
 ui['save-session'].addEventListener('click', () => {
-  download('drawing-review-session.json', JSON.stringify(snapshot(), null, 2), 'application/json');
-  message('Session saved. Keep the original PDFs to reconnect them later.');
+  try {
+    download(sharedActive() ? 'draft-shared-review-session.json' : 'drawing-review-session.json',
+      JSON.stringify(localSessionForSave(), null, 2), 'application/json');
+    message('Session download started. Keep the original PDFs to reconnect them later.');
+  } catch (error) { message(error.message); }
 });
 
 async function restoreWorkspace(data) {
   const saved = parseSession(data);
+  const local = switchingWorkspace ? null : data.localDraft;
+  const draftTemplate = local?.template ? parseTemplate(local.template, { draft: true }) : null;
+  const draftRules = local?.rules ? parseRules(local.rules) : null;
   reviewControls.resetSession();
   const previous = data.previousPdfPack ? parseSession(data.previousPdfPack) : null;
   const loaded = [...documents.values()];
@@ -2467,8 +2600,10 @@ async function restoreWorkspace(data) {
   rules = saved.rules;
   closeReferenceEditor();
   expected = saved.expected;
-  ui['expected-pdfs'].value = expected.join('\n');
-  if (profileName !== data.profileName) {
+  ui['expected-pdfs'].value = typeof local?.expectedText === 'string' ? local.expectedText : expected.join('\n');
+  if (local && Object.hasOwn(local, 'setupDrawing')) {
+    await restoreProfileDrawing(local.setupDrawing);
+  } else if (switchingWorkspace || profileName !== data.profileName) {
     const profile = profiles.find(item => item.name === data.profileName);
     await restoreProfileDrawing(profile?.setupDrawing);
   }
@@ -2495,10 +2630,23 @@ async function restoreWorkspace(data) {
   activeDocument = undefined;
   pageNumber = 1;
   filter = 'all';
-  loadTemplate(templates[0] ?? newTemplate());
+  const restoredSource = templates.some(item => `saved:${item.name}` === local?.templateSource)
+    ? local.templateSource : '';
+  if (draftTemplate) loadTemplate(draftTemplate, restoredSource);
+  else loadTemplate(templates[0] ?? newTemplate());
   drawRuleForm();
+  if (draftRules) {
+    checkDraft = structuredClone(draftRules.drawingChecks);
+    packageDraft = structuredClone(draftRules.drawingPackages);
+    columnDraft = structuredClone(draftRules.columns);
+    columnsEdited = JSON.stringify(draftRules.columns) !== JSON.stringify(rules.columns) ||
+      draftRules.columnsConfigured !== rules.columnsConfigured;
+    packageControls.render();
+    drawRuleColumns();
+    drawChecks();
+  }
   missing = checkRegister(results, rules, previousPack?.baseline, previousPack);
-  setStep(results.length ? 'review' : 'files');
+  setStep(results.length ? 'review' : draftTemplate && !inputs.length ? 'template' : 'files');
   message('Review restored. Reconnect the original PDFs to see the drawing evidence.');
   await Promise.allSettled(loaded.map(entry => entry.close()));
 }
@@ -2513,16 +2661,34 @@ onFile('open-session', async file => {
   scheduleCheckpoint();
 });
 
+function currentReadiness() {
+  return issueReadiness(inputs, results, documents, expected, skippedLoads, excludedLoads);
+}
+
 function drawReadiness() {
-  const status = issueReadiness(inputs, results, documents, expected, skippedLoads, excludedLoads);
-  const syncOutstanding = sharedActive() && (sharedReview.lastError || !sharedReview.state.lastSyncedAt || sharedStale || sharedReview.state.conflicts?.length || sharedReview.state.held?.length);
-  const title = !inputs.length ? 'Issue readiness · add PDFs' : status.ready && !syncOutstanding
-    ? expected.length ? 'Issue readiness · ready' : 'Issue readiness · checks complete, no expected list'
-    : 'Issue readiness · outstanding';
-  ui['readiness-title'].textContent = title;
-  ui['issue-readiness'].classList.toggle('ready', status.ready && !syncOutstanding);
+  const box = ui['issue-readiness'];
+  const shared = sharedActive();
+  const status = currentReadiness();
+  const title = ui['readiness-title'];
+  const contents = ui['readiness-list'];
+  if (shared && !sharedReview.isLead) {
+    const queue = results.filter(sharedScope);
+    const pending = queue.filter(row => !row.confirmed || blockingIssues(row).length).length;
+    title.textContent = !sharedReview.actor ? 'Shared review · choose your name' : 'My review queue · ' +
+      (!queue.length ? 'no assigned drawings' : pending ? `${pending} awaiting completion` : 'no outstanding assigned drawings');
+    box.classList.remove('ready');
+    contents.replaceChildren(cell('p', sharedReview.lastError ?
+      'Shared folder unavailable. Showing your last synced queue.' :
+      'The lead checks pack readiness and exports the final register separately.', 'hint'));
+    return;
+  }
+  const blocker = shared ? finalRegisterBlocker(status) : '';
+  title.textContent = shared ? (blocker ? 'Shared pack readiness · outstanding' : 'Shared pack readiness · eligible for final export') :
+    !inputs.length ? 'Issue readiness · add PDFs' : status.ready ?
+      expected.length ? 'Issue readiness · ready' : 'Issue readiness · checks complete, no expected list' : 'Issue readiness · outstanding';
+  box.classList.toggle('ready', !shared && status.ready);
   const checks = [];
-  if (syncOutstanding) checks.push('Shared review sync, conflicts or held actions require attention before sign-off.');
+  if (blocker) checks.push(blocker);
   if (status.missingPdfs.length) checks.push(`Missing expected PDFs · ${status.missingPdfs.join(', ')}`);
   if (status.disconnected) checks.push(`PDFs to reconnect · ${status.disconnected}`);
   if (status.coverage.failed) checks.push(`Unresolved skips · ${status.coverage.failed} (see Skipped drawings)`);
@@ -2534,15 +2700,21 @@ function drawReadiness() {
   const list = cell('ul');
   list.append(...checks.map(check => cell('li', check)));
   list.hidden = !checks.length;
-  const checklist = button(expected.length ? 'Edit expected PDFs' : 'Set expected PDFs', () => {
-    setStep('files');
-    ui['expected-pdfs'].closest('details').open = true;
-    ui['expected-pdfs'].focus();
-  });
-  checklist.disabled = busy;
-  const note = !expected.length ? 'Add an expected list to check pack completeness.' :
+  const note = !expected.length ? (shared ? 'The expected list is locked in this pack. Set it in Solo and publish a new pack.' :
+    'Add an expected list to check pack completeness.') :
     `Expected PDFs matched · ${expected.length - status.missingPdfs.length} / ${expected.length}`;
-  ui['readiness-list'].replaceChildren(cell('p', note, 'hint'), list, checklist);
+  contents.replaceChildren(cell('p', note, 'hint'), list);
+  if (shared) {
+    contents.append(cell('p', 'Final export verifies the current shared snapshot. Names are self-declared; follow your usual issue authorisation process.', 'hint'));
+  } else {
+    const checklist = button(expected.length ? 'Edit expected PDFs' : 'Set expected PDFs', () => {
+      setStep('files');
+      ui['expected-pdfs'].closest('details').open = true;
+      ui['expected-pdfs'].focus();
+    });
+    checklist.disabled = busy;
+    contents.append(checklist);
+  }
 }
 
 ui['save-expected'].addEventListener('click', () => {
@@ -2631,12 +2803,12 @@ onFile('import-profile', async file => {
 
 function scheduleCheckpoint() {
   clearTimeout(checkpointTimer);
-  if (!checkpointAvailable || checkpoint) return;
+  if (!checkpointAvailable || checkpoint || switchingWorkspace || sharedActive()) return;
   checkpointTimer = setTimeout(() => void persistCheckpoint(), 400);
 }
 
 async function persistCheckpoint() {
-  if (!checkpointAvailable || checkpoint) return;
+  if (!checkpointAvailable || checkpoint || switchingWorkspace || sharedActive()) return;
   lastCheckpointAt = Date.now();
   const version = checkpointVersion;
   try {
@@ -3340,7 +3512,7 @@ async function recordDecision(row, issue, outcome, reason) {
 const reviewControls = createReviewControls({
   ui, cell, button, evidence: checkEvidence,
   getResults: () => results, getCoverage: currentCoverage, getDocuments: () => documents, getBusy: () => busy,
-  isRowInScope: sharedScope, includePackItems: () => !sharedActive() || sharedReview.isLead,
+  isRowInScope: sharedScope, includePackItems: () => !sharedActive() || sharedReview.isLead, getExportInfo: sharedExportInfo,
   getCurrentKey: currentReviewKey, keyFor: queueKey, open: openCheck,
   retry(entry) {
     ui['skipped-drawings'].open = true;
@@ -3362,7 +3534,7 @@ const reviewControls = createReviewControls({
 
 sharedReview = createSharedReviewControls({
   mount: ui['shared-review-tools'], getSnapshot: snapshot,
-  getRows: () => results, getRoster: reviewRoster, getBusy: () => busy,
+  getRows: () => results, getRoster: reviewRoster, getBusy: () => busy, hasLocalWorkspace, saveLocalWorkspace,
   canPublish() {
     if (!results.length) return 'Extract your pack before sharing it.';
     if (currentCoverage().incomplete) return 'Finish extraction and resolve or explicitly exclude skipped items before publishing the review.';
@@ -3374,7 +3546,10 @@ sharedReview = createSharedReviewControls({
   async restoreSnapshot(data) {
     sharedBaseline = undefined;
     sharedPackId = undefined;
-    await restoreWorkspace(data);
+    switchingWorkspace = true;
+    clearTimeout(checkpointTimer);
+    try { await restoreWorkspace(data); }
+    finally { switchingWorkspace = false; }
     return true;
   },
   onChanged(state, _actor, { scopeChanged } = {}) {

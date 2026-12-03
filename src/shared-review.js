@@ -55,8 +55,9 @@ function validatePack(pack) {
 }
 
 const outcomes = new Set(['approve', 'reject', 'ignore', 'clear', 'return']);
-const kinds = new Set(['assign', 'decision', 'return', 'correction', 'confirm']);
+const kinds = new Set(['assign', 'decision', 'return', 'correction', 'confirm', 'dismiss']);
 function targetOf(event) {
+  if (event.kind === 'dismiss') return event.heldEventId;
   return event.kind === 'assign' || event.kind === 'confirm' ? event.sheetKey :
     sharedDecisionKey(event.sheetKey, event.issueKey);
 }
@@ -66,6 +67,11 @@ function validateEvent(pack, context, event) {
   if (event?.type !== 'dcw-shared-review-event' || event.format !== format || !identifier(event.id) ||
       !kinds.has(event.kind) || !limit(event.at, 40) || !Number.isFinite(Date.parse(event.at))) return 'Invalid event format.';
   if (event.packId !== pack.id || event.packVersion !== pack.version) return 'The action refers to a different pack version.';
+  if (event.kind === 'dismiss') {
+    return event.actor === pack.lead && event.basis === null && event.resolve === undefined &&
+      (event.sheetKey === '' || context.sheets.has(event.sheetKey)) && identifier(event.heldEventId) &&
+      event.heldEventId !== event.id && limit(event.reason, 1000) ? '' : 'Invalid held-action dismissal.';
+  }
   if (!context.sheets.has(event.sheetKey)) return 'The drawing is no longer part of this pack.';
   if (!context.members.includes(event.actor)) return 'The reviewer is not on this pack’s roster.';
   if (event.basis !== null && !identifier(event.basis)) return 'Invalid previous decision reference.';
@@ -74,6 +80,8 @@ function validateEvent(pack, context, event) {
       !event.resolve.every(identifier) || new Set(event.resolve).size !== event.resolve.length)) return 'Invalid conflict resolution.';
   if (event.kind === 'assign') {
     if (event.actor !== pack.lead || event.assignee !== '' && !context.members.includes(event.assignee)) return 'Invalid assignment.';
+    if (event.seenReviewEvents !== undefined && (!Array.isArray(event.seenReviewEvents) ||
+      !event.seenReviewEvents.every(identifier))) return 'Invalid reassignment history.';
     return '';
   }
   if (event.assignmentBasis !== null && !identifier(event.assignmentBasis)) return 'Invalid assignment reference.';
@@ -138,19 +146,41 @@ export function deriveSharedReview(pack, events) {
     if (!matches.some(old => JSON.stringify(old) === JSON.stringify(event))) matches.push(event);
     identifiers.set(event.id, matches);
   }
-  const valid = [];
+  let valid = [];
   for (const matches of identifiers.values()) {
     if (matches.length === 1) valid.push(matches[0]);
     else for (const event of matches) held.push({ event, reason: 'Duplicate event identifier with different content.' });
   }
   valid.sort((a, b) => compare(a.id, b.id));
+  const dismissals = Object.create(null);
+  const targetRecords = new Map(events.filter(event => identifier(event?.id) && event.kind !== 'dismiss')
+    .map(event => [event.id, event]));
+  for (const event of valid.filter(event => event.kind === 'dismiss')) {
+    const target = targetRecords.get(event.heldEventId);
+    const targetSheet = context.sheets.has(target?.sheetKey) ? target.sheetKey : '';
+    if (!target || event.sheetKey !== targetSheet) {
+      held.push({ event, reason: 'The dismissed review action is missing or refers to a different drawing.' });
+    } else dismissals[event.heldEventId] ??= event;
+  }
+  valid = valid.filter(event => event.kind !== 'dismiss' && !own(dismissals, event.id));
   const eligibleAssignmentEvents = new Map(), contestedAssignments = new Set();
+  const handoffFences = new Map();
+  const fenceKey = (sheet, parent) => JSON.stringify([sheet, parent]);
 
   function put(group, store, assignment = false) {
     const { accepted, tips } = component(group, held);
     const { kind, sheetKey, issueKey } = group[0];
     const key = targetOf(group[0]);
-    if (assignment) for (const [id, event] of accepted) eligibleAssignmentEvents.set(id, event);
+    if (assignment) for (const [id, event] of accepted) {
+      eligibleAssignmentEvents.set(id, event);
+      if (event.seenReviewEvents === undefined) continue; // Legacy clients did not record a handoff fence.
+      const seen = new Set(event.seenReviewEvents);
+      for (const parent of event.resolve ?? [event.basis]) {
+        const key = fenceKey(event.sheetKey, parent);
+        if (!handoffFences.has(key)) handoffFences.set(key, []);
+        handoffFences.get(key).push(seen);
+      }
+    }
     if (tips.length > 1) {
       conflicts.push({ key, kind: scopeOf(kind), sheetKey, issueKey, events: tips });
       if (assignment) {
@@ -172,7 +202,12 @@ export function deriveSharedReview(pack, events) {
     const assigned = event.assignmentBasis ? eligibleAssignmentEvents.get(event.assignmentBasis) : null;
     const hasAssignment = event.assignmentBasis ?
       assigned?.sheetKey === event.sheetKey && assigned.assignee === event.actor : pack.assignments[event.sheetKey] === event.actor;
-    if (hasAssignment && !contestedAssignments.has(event.sheetKey)) return true;
+    const fences = handoffFences.get(fenceKey(event.sheetKey, event.assignmentBasis)) ?? [];
+    if (hasAssignment && !contestedAssignments.has(event.sheetKey)) {
+      if (fences.every(seen => seen.has(event.id))) return true;
+      held.push({ event, reason: 'The prior reviewer’s change was not visible when this drawing was reassigned.' });
+      return false;
+    }
     held.push({ event, reason: contestedAssignments.has(event.sheetKey) ?
       'The drawing assignment has conflicting changes.' : 'The reviewer was not assigned to this drawing on the recorded assignment.' });
     return false;
@@ -181,7 +216,8 @@ export function deriveSharedReview(pack, events) {
     const kind = scopeOf(group[0].kind);
     put(group, kind === 'correction' ? corrections : kind === 'confirm' ? confirmations : decisions);
   }
-  return { assignments, assignmentEvents, decisions, corrections, confirmations, conflicts, held };
+  return { assignments, assignmentEvents, decisions, corrections, confirmations, conflicts,
+    dismissals, held: held.filter(({ event }) => !own(dismissals, event?.id)) };
 }
 
 export async function pickSharedReviewFolder() {
@@ -201,8 +237,13 @@ async function entries(folder, prefix) {
 
 async function readEntry(name, handle, file) {
   file ??= await handle.getFile();
-  try { return JSON.parse(await file.text()); }
-  catch { throw new Error(`“${name}” is not readable as a complete review record. Retry sync; if it persists, ask the lead to inspect the shared folder.`); }
+  const raw = await file.text();
+  try { return JSON.parse(raw); }
+  catch {
+    const error = new Error(`“${name}” is not readable as a complete review record. Retry sync; if it persists, ask the lead to inspect the shared folder.`);
+    error.incompleteWrite = true;
+    throw error;
+  }
 }
 
 async function writeNewFile(folder, name, data) {
@@ -244,6 +285,19 @@ export async function publishSharedReview(folder, { snapshot, lead, reviewers = 
 }
 
 export async function readSharedReview(folder, { verify = false } = {}) {
+  const delays = [60, 140, 280, 520];
+  for (let attempt = 0; ; attempt++) {
+    try { return await readSharedReviewOnce(folder, verify); }
+    catch (error) {
+      if ((!error.incompleteWrite && error.name !== 'NotFoundError') || attempt >= delays.length) throw error;
+      // A share can expose an empty or incomplete filename before the writer closes.
+      // Re-enumerate, as a failed writer may remove its placeholder during the wait.
+      await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+    }
+  }
+}
+
+async function readSharedReviewOnce(folder, verify) {
   if (!folder) throw new Error('Choose a shared project folder first.');
   const started = Date.now(), cache = readCache.get(folder);
   const packs = await entries(folder, packPrefix);
@@ -297,7 +351,7 @@ export function sharedSheetReviewBasis(state, sheetKey) {
     .filter(event => event.sheetKey === sheetKey).map(event => event.id).sort(compare);
 }
 
-function prepareEvent(current, expectedPack, action, context) {
+function prepareEvent(current, expectedPack, action, context, seenByDrawing) {
   const { pack } = current;
   if (pack.id !== expectedPack?.id || pack.version !== expectedPack?.version) {
     throw new Error('The shared pack changed. Reopen the published pack before saving.');
@@ -308,8 +362,16 @@ function prepareEvent(current, expectedPack, action, context) {
     basis: action.basis ?? null,
   };
   if (action.resolve !== undefined) event.resolve = [...action.resolve].sort(compare);
-  if (event.kind === 'assign') event.assignee = cleanName(action.assignee);
-  else {
+  if (event.kind === 'assign') {
+    event.assignee = cleanName(action.assignee);
+    event.seenReviewEvents = seenByDrawing.get(event.sheetKey) ?? [];
+  } else if (event.kind === 'dismiss') {
+    const item = current.held.find(({ event }) => event?.id === action.heldEventId)?.event;
+    if (!item || item.kind === 'dismiss') throw new Error('This action is no longer on hold. Refresh to see the latest state.');
+    event.sheetKey = context.sheets.has(item.sheetKey) ? item.sheetKey : '';
+    event.heldEventId = action.heldEventId;
+    event.reason = action.reason ?? '';
+  } else {
     const latestAssignment = current.assignmentEvents[event.sheetKey]?.id ?? null;
     event.assignmentBasis = own(action, 'assignmentBasis') ? action.assignmentBasis : latestAssignment;
     if (event.assignmentBasis !== latestAssignment || current.conflicts.some(item => item.kind === 'assign' && item.sheetKey === event.sheetKey) && event.actor !== pack.lead) {
@@ -334,6 +396,7 @@ function prepareEvent(current, expectedPack, action, context) {
   }
   const problem = validateEvent(pack, context, event);
   if (problem) throw new Error(problem);
+  if (event.kind === 'dismiss') return event;
   const kind = scopeOf(event.kind), key = targetOf(event);
   const conflict = current.conflicts.find(item => item.kind === kind && item.key === key);
   const head = (kind === 'assign' ? current.assignmentEvents :
@@ -352,7 +415,15 @@ export async function writeSharedReviewEvents(folder, expectedPack, actions) {
   }
   const current = await readSharedReview(folder);
   const context = validatePack(current.pack);
-  const events = actions.map(action => prepareEvent(current, expectedPack, action, context));
+  const seenByDrawing = new Map();
+  if (actions.some(action => action.kind === 'assign')) {
+    for (const item of current.events) {
+      if (item.kind === 'assign' || item.kind === 'dismiss' || !identifier(item.id)) continue;
+      if (!seenByDrawing.has(item.sheetKey)) seenByDrawing.set(item.sheetKey, []);
+      seenByDrawing.get(item.sheetKey).push(item.id);
+    }
+  }
+  const events = actions.map(action => prepareEvent(current, expectedPack, action, context, seenByDrawing));
   if (new Set(events.map(event => JSON.stringify([scopeOf(event.kind), targetOf(event)]))).size !== events.length) {
     throw new Error('This batch contains two actions for the same review target. Nothing was written.');
   }

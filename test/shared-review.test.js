@@ -175,3 +175,77 @@ test('new malformed files prevent a successful-sync timestamp, then recovery loa
   await journal.removeEntry('decision-unknown-id.json');
   assert.equal((await readSharedReview(folder)).decisions[key].id, event.id);
 });
+
+test('reassignment preserves reviewed history but holds an old reviewer’s concurrent unseen action', async () => {
+  const { folder, other, pack } = await fixture();
+  const historical = await writeSharedReviewEvent(folder, pack, decision('Alex'));
+  const [late, reassignment] = await Promise.all([
+    writeSharedReviewEvent(folder, pack, { ...decision('Alex'), issueKey: 'second-issue' }),
+    writeSharedReviewEvent(other, pack, { kind: 'assign', actor: 'Rikki', sheetKey: a, assignee: 'Priya' }),
+  ]);
+  const view = await readSharedReview(folder);
+  assert.equal(view.assignments[a], 'Priya');
+  assert.equal(view.decisions[key].id, historical.id);
+  assert.equal(view.decisions[sharedDecisionKey(a, late.issueKey)], undefined);
+  assert.deepEqual(reassignment.seenReviewEvents, [historical.id]);
+  assert.deepEqual(view.held.map(item => item.event.id), [late.id]);
+  await assert.rejects(writeSharedReviewEvent(other, pack, {
+    kind: 'dismiss', actor: 'Priya', sheetKey: a, heldEventId: late.id,
+  }), /Invalid held-action dismissal/);
+  const dismissal = await writeSharedReviewEvent(other, pack, {
+    kind: 'dismiss', actor: 'Rikki', sheetKey: a, heldEventId: late.id, reason: 'Superseded by reassignment',
+  });
+  const latest = await readSharedReview(folder);
+  assert.equal(latest.dismissals[late.id].id, dismissal.id);
+  assert.equal(latest.decisions[sharedDecisionKey(a, late.issueKey)], undefined);
+  assert.deepEqual(latest.held, []);
+  assert.equal(latest.events.length, 4);
+  await assert.rejects(writeSharedReviewEvent(other, pack, {
+    kind: 'dismiss', actor: 'Rikki', sheetKey: a, heldEventId: historical.id,
+  }), /no longer on hold/);
+});
+
+test('lead can acknowledge a well-formed stale-pack record with an unknown drawing without deleting it', async () => {
+  const { folder, other, pack } = await fixture();
+  const original = await writeSharedReviewEvent(folder, pack, decision('Alex'));
+  const foreign = { ...original, id: crypto.randomUUID(), packVersion: pack.version + 1, sheetKey: 'absent' };
+  const journal = await folder.getDirectoryHandle('DC Wizard changes');
+  const file = await journal.getFileHandle(`decision-${foreign.id}.json`, { create: true });
+  const writer = await file.createWritable();
+  await writer.write(JSON.stringify(foreign));
+  await writer.close();
+  assert.match((await readSharedReview(other)).held[0].reason, /different pack version/);
+  const dismissal = await writeSharedReviewEvent(folder, pack, {
+    kind: 'dismiss', actor: 'Rikki', sheetKey: foreign.sheetKey, heldEventId: foreign.id,
+  });
+  const renewed = await readSharedReview(other, { verify: true });
+  assert.deepEqual(renewed.held, []);
+  assert.equal(renewed.dismissals[foreign.id].id, dismissal.id);
+  assert.equal(renewed.events.find(event => event.id === foreign.id).sheetKey, 'absent');
+});
+
+test('a zero-byte temporary placeholder retries and reads the completed record without an interrupted sync', async () => {
+  const { folder, other, pack } = await fixture();
+  const journal = await folder.getDirectoryHandle('DC Wizard changes');
+  const getFileHandle = journal.getFileHandle.bind(journal);
+  let started, resume;
+  const paused = new Promise(resolve => { started = resolve; });
+  const finish = new Promise(resolve => { resume = resolve; });
+  journal.getFileHandle = async (name, opts) => {
+    const handle = await getFileHandle(name, opts);
+    if (opts?.create) {
+      const createWritable = handle.createWritable.bind(handle);
+      handle.createWritable = async () => {
+        const stream = await createWritable();
+        return { ...stream, async close() { started(); await finish; await stream.close(); } };
+      };
+    }
+    return handle;
+  };
+  const saving = writeSharedReviewEvent(folder, pack, decision('Alex'));
+  await paused;
+  const reading = readSharedReview(other);
+  setTimeout(resume, 25);
+  const [saved, view] = await Promise.all([saving, reading]);
+  assert.equal(view.decisions[key].id, saved.id);
+});

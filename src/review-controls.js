@@ -9,7 +9,7 @@ const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', o
 
 export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy,
   getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, startQueue, moveQueue, repaint, message,
-  isRowInScope = () => true, includePackItems = () => true }) {
+  isRowInScope = () => true, includePackItems = () => true, getExportInfo = () => null }) {
   const filters = { ...defaults };
   let mode = 'issues', group = null, issuePage = 0, drawingPage = 0, drawingSort = 'number', drawingGroup = '', batchPage = 0, draft = [];
   let hiddenColumns = new Set();
@@ -141,6 +141,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     byId('coverage').hidden = false;
     byId('coverage').textContent = `${shown.length} issues · ${drawingCount} affected sheets${scope ? ` · ${scope} file or folder skips` : ''}`;
     byId('issues-empty').hidden = shown.length > 0;
+    byId('export').textContent = getExportInfo() ? 'Export filtered draft CSV' : 'Export filtered CSV';
     byId('export').disabled = getBusy() || !shown.length;
     byId('issue-rows').replaceChildren(...pageEntries.map(entry => {
       const key = entryKey(entry);
@@ -313,7 +314,9 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     const visible = new Set(shown.filter(entry => entry.row).map(({ row }) => JSON.stringify([row.input.path || row.input.name, row.number])));
     const scopedCoverage = includePackItems() ? coverage : { ...coverage, items: coverage.items.filter(item =>
       item.stage === 'Extraction' && visible.has(JSON.stringify([item.file, item.page]))) };
-    download('filtered-drawing-issues.csv', toCsv(addCoverageColumns(table, scopedCoverage)), 'text/csv;charset=utf-8');
+    const sharedExport = getExportInfo();
+    download(sharedExport ? 'draft-filtered-drawing-issues.csv' : 'filtered-drawing-issues.csv',
+      toCsv(addCoverageColumns(table, { ...scopedCoverage, sharedExport })), 'text/csv;charset=utf-8');
   });
   return { render, drawingSlice, drawingFilterState, columnVisibility, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; resetPages(); } };
 }

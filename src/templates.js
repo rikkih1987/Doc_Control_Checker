@@ -22,7 +22,7 @@ function parseLayoutEntries(entries, isId, kind) {
   });
 }
 
-export function parseTemplate(value) {
+export function parseTemplate(value, { draft = false } = {}) {
   if (![1, 2, 3, 4].includes(value?.version) || typeof value.name !== 'string' ||
       !value.name.trim() || value.name.trim().length > 80 || !value.boxes || typeof value.boxes !== 'object') {
     throw new Error('This file is not a supported title-block template.');
@@ -67,13 +67,13 @@ export function parseTemplate(value) {
     }
     boxes[id] = { x, y, width, height };
   }
-  if (!Object.keys(boxes).length) throw new Error('The template has no capture boxes.');
+  if (!draft && !Object.keys(boxes).length) throw new Error('The template has no capture boxes.');
   for (const plan of keyPlans) {
-    if (!boxes[plan.id]) throw new Error(`Draw a capture box for key plan type “${plan.label}”.`);
+    if (!draft && !boxes[plan.id]) throw new Error(`Draw a capture box for key plan type “${plan.label}”.`);
   }
   for (const [index, criterion] of criteria.entries()) {
-    if (criterion.scope === 'area' && !boxes[`match-${index}`]) throw new Error(`Draw a matching area for “${criterion.text}”.`);
-    if (criterion.scope === 'titleBlock' && !boxes.titleBlock) throw new Error('Map the title-block area to search inside it.');
+    if (!draft && criterion.scope === 'area' && !boxes[`match-${index}`]) throw new Error(`Draw a matching area for “${criterion.text}”.`);
+    if (!draft && criterion.scope === 'titleBlock' && !boxes.titleBlock) throw new Error('Map the title-block area to search inside it.');
   }
   const presenceReferences = {};
   for (const { id } of presenceFields) {
