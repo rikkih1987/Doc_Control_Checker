@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  deriveSharedReview, publishSharedReview, readSharedReview, sharedDecisionKey, sharedSheetKey,
+  writeSharedReviewEvent, writeSharedReviewEvents,
+} from '../src/shared-review.js';
+
+const missing = () => new DOMException('Missing', 'NotFoundError');
+class Directory {
+  constructor(store = new Map(), behavior = {}) { this.store = store; this.behavior = behavior; this.kind = 'directory'; }
+  async *entries() { for (const [name, entry] of this.store) yield [name, entry]; }
+  async getDirectoryHandle(name, { create } = {}) {
+    if (!this.store.has(name)) {
+      if (!create) throw missing();
+      this.store.set(name, new Directory(new Map(), this.behavior));
+    }
+    return this.store.get(name);
+  }
+  async getFileHandle(name, { create } = {}) {
+    if (!this.store.has(name)) {
+      if (!create) throw missing();
+      const state = { text: '', revision: Date.now() };
+      const behavior = this.behavior;
+      this.store.set(name, {
+        kind: 'file', state,
+        async getFile() { return { size: state.text.length, lastModified: state.revision, text: async () => state.text }; },
+        async createWritable() {
+          if (behavior.denyWrite && name.startsWith('decision-')) throw new DOMException('Test share unavailable', 'NotAllowedError');
+          let draft;
+          return {
+            write: async text => { draft = text; },
+            close: async () => { state.text = draft; state.revision++; },
+            abort: async () => { draft = undefined; },
+          };
+        },
+      });
+    }
+    return this.store.get(name);
+  }
+  async removeEntry(name) { this.store.delete(name); }
+}
+
+const rows = [
+  { inputKey: 'drawing-a', number: 1, values: { number: { value: 'S-1001' } } },
+  { inputKey: 'drawing-b', number: 1, values: { number: { value: 'S-1002' } } },
+];
+const [a, b] = rows.map(sharedSheetKey);
+const key = sharedDecisionKey(a, 'test-issue');
+const snapshot = {
+  type: 'hdr-doc-control-session', version: 1, templates: [], rows,
+  inputs: rows.map((row, i) => ({ key: row.inputKey, name: `${row.inputKey}.pdf`, hash: String(i + 1).repeat(64), pages: 1 })),
+};
+const decision = (actor, sheetKey = a, outcome = 'approve') => ({
+  kind: 'decision', actor, sheetKey, issueKey: 'test-issue', decision: { outcome, reason: 'Test decision' },
+});
+async function fixture() {
+  const folder = new Directory();
+  const { pack } = await publishSharedReview(folder, {
+    snapshot, lead: 'Rikki', reviewers: ['Alex', 'Priya'], assignments: { [a]: 'Alex', [b]: 'Priya' },
+  });
+  return { folder, other: new Directory(folder.store, folder.behavior), pack };
+}
+
+test('workers on separate assigned sheets publish to one immutable journal and see each other’s actions', async () => {
+  const { folder, other, pack } = await fixture();
+  await Promise.all([
+    writeSharedReviewEvent(folder, pack, decision('Alex')),
+    writeSharedReviewEvent(other, pack, decision('Priya', b, 'reject')),
+  ]);
+  const [first, second] = await Promise.all([readSharedReview(folder), readSharedReview(other)]);
+  assert.equal(first.decisions[key].actor, 'Alex');
+  assert.equal(first.decisions[sharedDecisionKey(b, 'test-issue')].decision.outcome, 'reject');
+  assert.equal(first.events.length, 2);
+  assert.deepEqual(first.decisions, second.decisions);
+  assert.deepEqual(first.pack.snapshot, snapshot);
+  assert.match(second.lastSyncedAt, /Z$/);
+});
+
+test('simultaneous incompatible decisions are held; only an explicit lead resolution supersedes both', async () => {
+  const { folder, other, pack } = await fixture();
+  await Promise.all([
+    writeSharedReviewEvent(folder, pack, decision('Alex')),
+    writeSharedReviewEvent(other, pack, decision('Rikki', a, 'reject')),
+  ]);
+  const view = await readSharedReview(folder);
+  assert.equal(view.conflicts.length, 1);
+  assert.equal(view.conflicts[0].events.length, 2);
+  assert.equal(view.decisions[key], undefined);
+  await assert.rejects(writeSharedReviewEvent(folder, pack, decision('Rikki')), /on hold/);
+  await assert.rejects(writeSharedReviewEvent(folder, pack, {
+    ...decision('Alex'), resolve: view.conflicts[0].events.map(event => event.id),
+  }), /Invalid conflict resolution/);
+  const resolved = await writeSharedReviewEvent(folder, pack, {
+    ...decision('Rikki'), resolve: view.conflicts[0].events.map(event => event.id),
+  });
+  const latest = await readSharedReview(other);
+  assert.equal(latest.conflicts.length, 0);
+  assert.equal(latest.decisions[key].id, resolved.id);
+  assert.equal(latest.events.length, 3);
+  await assert.rejects(writeSharedReviewEvent(folder, pack, decision('Alex')), /shared item changed/);
+});
+
+test('assignment changes, corrections, confirmations and deliberate clears have independent histories', async () => {
+  const { folder, pack } = await fixture();
+  const original = await writeSharedReviewEvent(folder, pack, decision('Alex'));
+  await assert.rejects(writeSharedReviewEvent(folder, pack, decision('Priya')), /no longer assigned/);
+  const assignment = await writeSharedReviewEvent(folder, pack, { kind: 'assign', actor: 'Rikki', sheetKey: a, assignee: 'Priya' });
+  await assert.rejects(writeSharedReviewEvent(folder, pack, { ...decision('Alex'), basis: original.id, assignmentBasis: null }), /assignment changed/);
+  const correction = await writeSharedReviewEvent(folder, pack, {
+    kind: 'correction', actor: 'Priya', sheetKey: a, issueKey: 'field:number',
+    correction: { field: 'number', value: 'S-1010' }, assignmentBasis: assignment.id,
+  });
+  await writeSharedReviewEvent(folder, pack, {
+    kind: 'confirm', actor: 'Priya', sheetKey: a, confirmed: true, assignmentBasis: assignment.id,
+  });
+  const clear = await writeSharedReviewEvent(folder, pack, { ...decision('Priya', a, 'clear'), basis: original.id });
+  const latest = await readSharedReview(folder);
+  assert.equal(latest.assignments[a], 'Priya');
+  assert.equal(latest.assignmentEvents[a].id, assignment.id);
+  assert.equal(latest.corrections[sharedDecisionKey(a, 'field:number')].id, correction.id);
+  assert.equal(latest.confirmations[a].confirmed, true);
+  assert.equal(latest.decisions[key].id, clear.id);
+  assert.equal(latest.decisions[key].decision.outcome, 'clear');
+  assert.deepEqual(latest.held, []);
+});
+
+test('batch validates all targets before writing; incompatible pack versions are rejected and old records held', async () => {
+  const { folder, pack } = await fixture();
+  await assert.rejects(writeSharedReviewEvents(folder, pack, [decision('Alex'), decision('Alex')]), /same review target/);
+  assert.equal((await readSharedReview(folder)).events.length, 0);
+  await assert.rejects(writeSharedReviewEvent(folder, { ...pack, version: 2 }, decision('Alex')), /shared pack changed/);
+  const [event] = await writeSharedReviewEvents(folder, pack, [decision('Alex'), decision('Priya', b)]);
+  const held = deriveSharedReview({ ...pack, version: 2 }, [event]);
+  assert.match(held.held[0].reason, /different pack version/);
+  assert.equal(held.decisions[key], undefined);
+  await assert.rejects(publishSharedReview(folder, { snapshot, lead: 'Rikki' }), /already has a review pack/);
+});
+
+test('failed writes do not show as synced; editing or removing existing immutable files is surfaced', async () => {
+  const { folder, pack } = await fixture();
+  folder.behavior.denyWrite = true;
+  await assert.rejects(writeSharedReviewEvent(folder, pack, decision('Alex')), /0 of 1 changes were confirmed saved/);
+  assert.equal((await readSharedReview(folder)).events.length, 0);
+  folder.behavior.denyWrite = false;
+  const event = await writeSharedReviewEvent(folder, pack, decision('Alex'));
+  await readSharedReview(folder);
+  const journal = await folder.getDirectoryHandle('DC Wizard changes');
+  const name = `decision-${event.id}.json`;
+  const file = await journal.getFileHandle(name);
+  file.state.text = JSON.stringify({ ...event, decision: { outcome: 'reject', reason: 'Edited outside app' } });
+  await assert.rejects(readSharedReview(folder, { verify: true }), /edited outside DC Wizard/);
+  await journal.removeEntry(name);
+  await assert.rejects(readSharedReview(folder), /previously synced decision file is missing/);
+});
+
+test('competing publication never overwrites either baseline; readers refuse an ambiguous folder', async () => {
+  const folder = new Directory();
+  await Promise.allSettled([
+    publishSharedReview(folder, { snapshot, lead: 'Rikki' }),
+    publishSharedReview(folder, { snapshot, lead: 'Alex' }),
+  ]);
+  const published = [...folder.store.keys()].filter(name => name.startsWith('DCW-pack-'));
+  assert.equal(published.length, 2);
+  await assert.rejects(readSharedReview(folder), /Multiple shared packs/);
+});
+
+test('new malformed files prevent a successful-sync timestamp, then recovery loads the valid records', async () => {
+  const { folder, pack } = await fixture();
+  const event = await writeSharedReviewEvent(folder, pack, decision('Alex'));
+  const before = await readSharedReview(folder);
+  const journal = await folder.getDirectoryHandle('DC Wizard changes');
+  await journal.getFileHandle('decision-unknown-id.json', { create: true });
+  await assert.rejects(readSharedReview(folder), /not readable as a complete review record/);
+  assert.equal(before.decisions[key].id, event.id);
+  await journal.removeEntry('decision-unknown-id.json');
+  assert.equal((await readSharedReview(folder)).decisions[key].id, event.id);
+});

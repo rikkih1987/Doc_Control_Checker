@@ -3,7 +3,8 @@ import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFWorker, Util } fro
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker, OEM, PSM } from 'tesseract.js';
 import { parsePaperSize } from './sheet-size.js';
-import { canonical, extractionFields, parseRevisionHistory, validFormat } from './checks.js';
+import { matchDrawingPackages } from './drawing-packages.js';
+import { extractionFields, parseRevisionHistory, validFormat } from './checks.js';
 
 const standalone = document.getElementById('standalone-assets');
 GlobalWorkerOptions.workerSrc = pdfWorker;
@@ -210,26 +211,73 @@ export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto'
   return undefined;
 }
 
-export async function verifyMatchingText(page, evidence, template, getOcr, signal) {
-  const results = [];
-  for (const [index, criterion] of (template.criteria ?? []).entries()) {
-    signal?.throwIfAborted();
-    if (criterion.purpose !== 'verify' && criterion.purpose !== 'both') continue;
-    const field = criterion.scope === 'area' ? `match-${index}` : criterion.scope === 'titleBlock' ? 'titleBlock' : '';
-    const box = field ? template.boxes[field] : null;
-    const expected = canonical(criterion.text);
-    let text = canonical(box ? evidence.textIn(box) : evidence.text);
-    let source = text ? 'PDF text / SHX' : '';
-    if (!text && box) {
-      try {
-        const ocr = await readCrop(page, box, 'title', await getOcr(), value => canonical(value).includes(expected), undefined, signal);
-        text = canonical(ocr.text);
-        if (text) source = `OCR · ${Math.round(ocr.confidence)}%`;
-      } catch { /* Report unreadable evidence through the matching-text check. */ }
-    }
-    results.push({ index, field, status: !text ? 'unread' : text.includes(expected) ? 'found' : 'missing', source });
+// Classify using the same embedded PDF/SHX text as field extraction. Optional
+// OCR uses one sparse-text read per requested region and cannot itself create a
+// drawing issue. A separate batch OCR worker is recommended for these calls.
+export async function classifyDrawingPackages(page, evidence, template, drawingPackages, getOcr, signal, { resetOcr, timeoutMs = 8_000 } = {}) {
+  if (!drawingPackages?.length) return [];
+  const whole = { x: 0, y: 0, width: 1, height: 1 };
+  const areaBox = area => area === 'titleBlock' ? template?.boxes?.titleBlock : whole;
+  const readText = area => area === 'titleBlock' ?
+    (areaBox(area) ? evidence.textIn(areaBox(area)) : '') : evidence.text;
+  if (!getOcr || drawingPackages.every(pkg => pkg.source === 'text')) {
+    return matchDrawingPackages(drawingPackages, { readText });
   }
-  return results;
+
+  const controller = new AbortController();
+  let started = false;
+  const abort = () => {
+    if (controller.signal.aborted) return;
+    controller.abort();
+    if (started && resetOcr) {
+      try { resetOcr(); } catch { /* The classification is optional. */ }
+    }
+  };
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, timeoutMs);
+  async function readOcr(area) {
+    const box = areaBox(area);
+    if (!box || controller.signal.aborted) return '';
+    // A PDF render can be cancelled. Tesseract does not cancel an individual
+    // recognition, so the caller can reset its dedicated worker on timeout.
+    return new Promise(resolve => {
+      const done = text => {
+        controller.signal.removeEventListener('abort', cancelled);
+        resolve(text);
+      };
+      const cancelled = () => done('');
+      controller.signal.addEventListener('abort', cancelled, { once: true });
+      started = true;
+      readPackageText(page, box, getOcr, controller.signal).then(done, () => done(''));
+    });
+  }
+  try {
+    return await matchDrawingPackages(drawingPackages, { readText, readOcr });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+async function readPackageText(page, box, getOcr, signal) {
+  const worker = await getOcr();
+  signal.throwIfAborted();
+  const view = page.getViewport({ scale: 1 });
+  const width = view.width * box.width;
+  const height = view.height * box.height;
+  const scale = Math.min(360 / 72, Math.sqrt(maxOcrPixels / (width * height)), 4_800 / Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  try {
+    await waitForRender(renderRegionPreview(page, canvas, box, scale * Math.max(width, height)), signal);
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, user_defined_dpi: String(Math.max(72, Math.round(scale * 72))) });
+    signal.throwIfAborted();
+    const { data } = await worker.recognize(canvas);
+    signal.throwIfAborted();
+    return data.text ?? '';
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
 export async function extractPage(page, evidence, template, rules, getOcr, signal) {

@@ -2,6 +2,30 @@ import { canonical, reviewFields, valueOf } from './checks.js';
 import { decisionFor } from './review-decisions.js';
 
 export const reviewPageSize = 50;
+export const reviewUnpackaged = 'unpackaged';
+export const reviewPackageValue = name => `package:${name}`;
+export const reviewPackageLabel = name => canonical(name) === 'UNPACKAGED' ? `${name} (package)` : name;
+
+export function reviewPackageNames(row) {
+  const names = new Map();
+  for (const raw of Array.isArray(row.packages) ? row.packages : []) {
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    const key = canonical(name);
+    if (key && !names.has(key)) names.set(key, name);
+  }
+  return [...names.values()].sort(compareReviewText);
+}
+
+// The Issues list may show one issue in each of its package groups. The
+// Drawings grid keeps each sheet once (using the combined, sorted label).
+export function reviewDrawingGroup(meta, by, selectedPackage = '') {
+  if (!by) return null;
+  if (by !== 'package') return meta[by] || 'Not specified';
+  const names = meta.packages ?? [];
+  const selected = names.find(name => reviewPackageValue(name) === selectedPackage);
+  if (selected) return reviewPackageLabel(selected);
+  return names.length ? names.map(reviewPackageLabel).join(' + ') : 'Unpackaged';
+}
 const fold = value => canonical(value).replace(/\s*([-_./])\s*/g, '$1');
 const collator = new Intl.Collator(undefined, { numeric: true });
 export const compareReviewText = (a, b) => collator.compare(String(a ?? ''), String(b ?? ''));
@@ -14,10 +38,11 @@ export function matchesReviewSearch(query, text) {
 
 export function sheetReviewMeta(row) {
   const discipline = reviewFields(row.template).find(({ label }) => canonical(label) === 'DISCIPLINE');
+  const packages = reviewPackageNames(row);
   return {
-    revision: valueOf(row, 'revision'), template: row.template?.name ?? '',
+    packages, revision: valueOf(row, 'revision'), template: row.template?.name ?? '',
     discipline: discipline ? valueOf(row, discipline.id) : '',
-    search: [valueOf(row, 'number'), valueOf(row, 'title'), row.input.name, row.input.path,
+    search: [valueOf(row, 'number'), valueOf(row, 'title'), row.input.name, row.input.path, ...(packages.length ? packages : ['Unpackaged']),
       ...reviewFields(row.template).map(({ id }) => valueOf(row, id))].filter(Boolean).join(' '),
   };
 }
@@ -34,30 +59,44 @@ export function reviewIssue(row, issue, evidence, connected, meta) {
 }
 
 export function matchesReviewFacets(meta, filters) {
-  return ['revision', 'template', 'discipline'].every(field => !filters[field] || filters[field] === meta[field]);
+  const names = meta.packages ?? [];
+  return (!filters.package || (filters.package === reviewUnpackaged ? !names.length :
+    names.some(name => reviewPackageValue(name) === filters.package))) &&
+    ['revision', 'template', 'discipline'].every(field => !filters[field] || filters[field] === meta[field]);
 }
 
 export function filterReviewIssues(entries, filters) {
   return entries.filter(entry => matchesReviewFacets(entry.meta, filters) &&
     (!filters.severity || filters.severity === entry.severity) &&
-    (!filters.state || (filters.state === 'attention' ? ['open', 'reject'].includes(entry.state) : filters.state === entry.state)) &&
+    (!filters.state || (filters.state === 'attention' ? ['open', 'reject', 'return'].includes(entry.state) : filters.state === entry.state)) &&
     matchesReviewSearch(filters.query, entry.search));
 }
 
-export function reviewGroups(entries, by) {
+export function reviewGroups(entries, by, selectedPackage = '') {
   const groups = new Map();
   for (const entry of entries) {
-    const name = by === 'check' ? entry.group : by === 'severity' ?
-      ({ skipped: 'Skipped', warning: 'Warning', blocking: 'Blocking' })[entry.severity] : entry.meta[by] || 'Not specified';
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(entry);
+    let groupsForEntry;
+    if (by === 'package') {
+      const packages = entry.meta.packages ?? [];
+      groupsForEntry = packages.length ? packages
+        .filter(name => !selectedPackage || reviewPackageValue(name) === selectedPackage)
+        .map(name => [reviewPackageValue(name), reviewPackageLabel(name)]) : [[reviewUnpackaged, 'Unpackaged']];
+    } else {
+      const name = by === 'check' ? entry.group : by === 'severity' ?
+        ({ skipped: 'Skipped', warning: 'Warning', blocking: 'Blocking' })[entry.severity] : entry.meta[by] || 'Not specified';
+      groupsForEntry = [[name, name]];
+    }
+    for (const [key, name] of groupsForEntry) {
+      if (!groups.has(key)) groups.set(key, [name, [], key]);
+      groups.get(key)[1].push(entry);
+    }
   }
-  return [...groups].sort(([a, aa], [b, bb]) => bb.length - aa.length || compareReviewText(a, b));
+  return [...groups.values()].sort(([a, aa], [b, bb]) => bb.length - aa.length || compareReviewText(a, b));
 }
 
 export function bulkReviewProblem(entries) {
   if (!entries.length) return 'Select issues first.';
-  if (entries.some(entry => !entry.actionable || !['open', 'reject'].includes(entry.state))) {
+  if (entries.some(entry => !entry.actionable || !['open', 'reject', 'return'].includes(entry.state))) {
     return 'Only unresolved, connected issues can be batched. Retry skipped sheets separately.';
   }
   const key = ({ issue, group, evidence, severity }) => JSON.stringify([

@@ -1,14 +1,15 @@
-import { bulkReviewProblem, compareReviewText, filterReviewIssues, reviewGroups, reviewIssue, reviewPageSize, sheetReviewMeta } from './review-workbench.js';
+import { bulkReviewProblem, compareReviewText, filterReviewIssues, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
 import { valueOf } from './checks.js';
 import { addCoverageColumns } from './register-files.js';
 import { download, toCsv } from './templates.js';
 
-const defaults = Object.freeze({ query: '', state: 'attention', severity: '', revision: '', template: '', discipline: '', group: 'check' });
+const defaults = Object.freeze({ query: '', state: 'attention', severity: '', revision: '', template: '', discipline: '', package: '', group: 'check' });
 const storageKey = 'dcw.review.preferences.v1';
-const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', open: 'Open', reject: 'Rejected', approve: 'Approved', ignore: 'Ignored' };
+const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', open: 'Open', reject: 'Rejected', approve: 'Approved', ignore: 'Ignored', return: 'Returned to lead' };
 
 export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy,
-  getCurrentKey, keyFor, evidence, open, retry, save, startQueue, moveQueue, repaint, message }) {
+  getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, startQueue, moveQueue, repaint, message,
+  isRowInScope = () => true, includePackItems = () => true }) {
   const filters = { ...defaults };
   let mode = 'issues', group = null, issuePage = 0, drawingPage = 0, drawingSort = 'number', drawingGroup = '', batchPage = 0, draft = [];
   let hiddenColumns = new Set();
@@ -21,9 +22,9 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       if ([...byId(id).options].some(option => option.value === saved?.[id])) filters[id] = saved[id];
     }
     if (['number', 'title', 'revision', 'issues'].includes(saved?.sort)) drawingSort = saved.sort;
-    if (['template', 'revision', 'discipline'].includes(saved?.drawingGroup)) drawingGroup = saved.drawingGroup;
+    if (['template', 'revision', 'discipline', 'package'].includes(saved?.drawingGroup)) drawingGroup = saved.drawingGroup;
     if (Array.isArray(saved?.hiddenColumns)) hiddenColumns = new Set(saved.hiddenColumns.filter(value => typeof value === 'string'));
-    for (const key of ['revision', 'template', 'discipline', 'query']) if (typeof saved?.[key] === 'string') filters[key] = saved[key];
+    for (const key of ['revision', 'template', 'discipline', 'package', 'query']) if (typeof saved?.[key] === 'string') filters[key] = saved[key];
   } catch { /* Preferences are optional. */ }
   for (const id of ['severity', 'state', 'group']) byId(id).value = filters[id];
   byId('drawing-sort').value = drawingSort;
@@ -38,11 +39,12 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   const selected = () => shown.filter(entry => selection.has(entryKey(entry)));
   function resetPages() { issuePage = drawingPage = groupPage = 0; group = null; selection.clear(); }
   const drawingName = entry => entry.row ? valueOf(entry.row, 'number') || entry.row.input.name : entry.file;
-  function unresolved(entry) { return entry.state === 'open' || entry.state === 'reject'; }
+  function unresolved(entry) { return ['open', 'reject', 'return'].includes(entry.state); }
   function buildIndex() {
     const rows = getResults(), docs = getDocuments();
     const meta = new Map(), entries = [];
     for (const row of rows) {
+      if (!isRowInScope(row)) continue;
       const info = sheetReviewMeta(row);
       const converted = (row.issues ?? []).map(issue => reviewIssue(row, issue, evidence(row, issue), docs.has(row.input.key), info));
       info.search += ' ' + converted.map(entry => entry.search.slice(info.search.length)).join(' ');
@@ -51,11 +53,11 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       meta.set(row, info);
       entries.push(...converted);
     }
-    for (const item of getCoverage().items.filter(item => item.stage !== 'Extraction')) {
+    for (const item of includePackItems() ? getCoverage().items.filter(item => item.stage !== 'Extraction') : []) {
       entries.push({ file: item.file, key: JSON.stringify(['load', item.file]), issue: { text: item.reason },
         group: item.stage, state: item.excluded ? 'ignore' : 'open', severity: 'skipped', actionable: false,
         meta: {}, evidence: { expected: 'Readable PDF or folder' }, decision: item.excluded ? { reason: item.note } : null,
-        search: [item.file, item.stage, item.reason, item.note].filter(Boolean).join(' ') });
+        search: [item.file, item.stage, item.reason, item.note, 'Unpackaged'].filter(Boolean).join(' ') });
     }
     lastEntries = entries;
     lastMeta = meta;
@@ -82,6 +84,18 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       }
     }
   }
+  function updatePackageFacet() {
+    const names = [...new Set([...lastMeta.values()].flatMap(item => item.packages))].sort(compareReviewText);
+    const options = [new Option('All packages', ''), ...names.map(name => new Option(reviewPackageLabel(name), reviewPackageValue(name))),
+      new Option('Unpackaged', reviewUnpackaged)];
+    const control = byId('package');
+    if (!control) return;
+    if (filters.package && !options.some(option => option.value === filters.package)) filters.package = '';
+    if (control.options.length !== options.length || options.some((option, index) => control.options[index].value !== option.value)) {
+      control.replaceChildren(...options);
+    }
+    control.value = filters.package;
+  }
   function updateSelection() {
     const batch = selected();
     const candidate = bulkReviewProblem(batch);
@@ -101,9 +115,10 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   }
   function renderInbox() {
     const filtered = filterReviewIssues(lastEntries, filters);
-    const groups = reviewGroups(filtered, filters.group);
-    if (group !== null && !groups.some(([name]) => group === name)) group = null;
-    shown = group === null ? filtered : groups.find(([name]) => name === group)?.[1] ?? [];
+    const groups = reviewGroups(filtered, filters.group, filters.package);
+    const activeGroup = groups.find(([, , key]) => key === group);
+    if (group !== null && !activeGroup) group = null;
+    shown = activeGroup?.[1] ?? filtered;
     const openSort = { blocking: 0, skipped: 1, warning: 2 };
     shown = [...shown].sort((a, b) => openSort[a.severity] - openSort[b.severity] || compareReviewText(drawingName(a), drawingName(b)));
     const groupButton = (name, count, key) => button(`${name} · ${count}`, () => {
@@ -116,9 +131,9 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     const nav = cell('div', '', 'actions');
     if (groupPage > 0) nav.append(button('Previous groups', () => { groupPage--; renderInbox(); }));
     if ((groupPage + 1) * groupPageSize < groups.length) nav.append(button('More groups', () => { groupPage++; renderInbox(); }));
-    if (group !== null && !options.some(([name]) => name === group)) options.unshift([group, groups.find(([name]) => name === group)[1]]);
+    if (activeGroup && !options.includes(activeGroup)) options.unshift(activeGroup);
     byId('groups').replaceChildren(groupButton('All matching', filtered.length, null),
-      ...options.map(([name, values]) => groupButton(name, values.length, name)), nav);
+      ...options.map(([name, values, key]) => groupButton(name, values.length, key)), nav);
     issuePage = normalPage(issuePage, shown.length, 'issue');
     pageEntries = shown.slice(issuePage * reviewPageSize, (issuePage + 1) * reviewPageSize);
     const drawingCount = new Set(shown.filter(entry => entry.row).map(({ row }) => JSON.stringify([row.input.key, row.number]))).size;
@@ -150,6 +165,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       const badge = cell('span', labels[entry.severity], 'review-badge');
       badge.dataset.kind = entry.severity;
       main.append(action, detail, badge);
+      if (entry.meta.packages?.length) main.append(cell('p', entry.meta.packages.join(' · '), 'hint'));
       tr.append(select, main, cell('td', labels[entry.state]));
       return tr;
     }));
@@ -158,6 +174,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   function render() {
     if (dirty) buildIndex();
     updateFacets();
+    updatePackageFacet();
     const attention = lastEntries.filter(unresolved);
     const summaryButtons = [['blocking', 'blocking'], ['warning', 'warnings'], ['skipped', 'skipped']].map(([kind, text]) => {
       const control = button(`${attention.filter(e => e.severity === kind).length} ${text}`, () => {
@@ -214,14 +231,17 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     return rows.slice(drawingPage * reviewPageSize, (drawingPage + 1) * reviewPageSize);
   }
   for (const id of Object.keys(defaults)) {
-    byId(id === 'query' ? 'search' : id).addEventListener(id === 'query' ? 'input' : 'change', event => {
+    byId(id === 'query' ? 'search' : id)?.addEventListener(id === 'query' ? 'input' : 'change', event => {
       filters[id] = event.target.value;
       resetPages(); persist(); repaint();
     });
   }
   byId('clear').addEventListener('click', () => {
     Object.assign(filters, defaults);
-    for (const [id, value] of Object.entries(defaults)) byId(id === 'query' ? 'search' : id).value = value;
+    for (const [id, value] of Object.entries(defaults)) {
+      const control = byId(id === 'query' ? 'search' : id);
+      if (control) control.value = value;
+    }
     resetPages(); persist(); repaint();
   });
   byId('issues-tab').addEventListener('click', () => setMode('issues'));
@@ -266,7 +286,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   byId('bulk-prev').addEventListener('click', () => { batchPage--; drawBatchPage(); });
   byId('bulk-next').addEventListener('click', () => { batchPage++; drawBatchPage(); });
   byId('bulk-cancel').addEventListener('click', () => byId('bulk-dialog').close());
-  byId('bulk-form').addEventListener('submit', event => {
+  byId('bulk-form').addEventListener('submit', async event => {
     event.preventDefault();
     buildIndex();
     const keys = new Set(draft.map(entryKey));
@@ -277,17 +297,23 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       byId('bulk-dialog').close(); message('The selected issues changed. Please review the selection again.'); return;
     }
     const outcome = byId('bulk-outcome').value;
-    for (const { row, issue } of current) save(row, issue, outcome, reason);
+    if (saveBatch) { if (!(await saveBatch(current, outcome, reason))) return; }
+    else for (const { row, issue } of current) save(row, issue, outcome, reason);
     byId('bulk-dialog').close();
     selection.clear(); repaint(true);
     message(`${current.length} ${outcome === 'approve' ? 'exceptions approved' : 'issues rejected'}. Reasons are saved in review and exports.`);
   });
   byId('export').addEventListener('click', () => {
     const rows = shown.map(entry => [drawingName(entry), entry.row?.input.path || entry.row?.input.name || entry.file,
-      entry.row?.number ?? '', entry.group, labels[entry.severity], entry.issue.text, entry.evidence.value,
-      entry.evidence.expected, labels[entry.state], entry.decision?.reason, entry.decision?.at]);
-    const table = [['Drawing', 'PDF or folder', 'Page', 'Check', 'Severity', 'Issue', 'Observed', 'Expected', 'Decision', 'Reason', 'Decision time'], ...rows];
-    download('filtered-drawing-issues.csv', toCsv(addCoverageColumns(table, getCoverage())), 'text/csv;charset=utf-8');
+      entry.row?.number ?? '', entry.meta.packages?.join(' | ') || 'Unpackaged', entry.group, labels[entry.severity], entry.issue.text, entry.evidence.value,
+      entry.evidence.expected, labels[entry.state], entry.decision?.reason, entry.decision?.at, entry.decision?.actor]);
+    const table = [['Drawing', 'PDF or folder', 'Page', 'Packages', 'Check', 'Severity', 'Issue', 'Observed', 'Expected', 'Decision', 'Reason', 'Decision time', 'Reviewer'], ...rows];
+    const coverage = getCoverage();
+    // Retain pack-level counts/status but don't list other reviewers' file paths.
+    const visible = new Set(shown.filter(entry => entry.row).map(({ row }) => JSON.stringify([row.input.path || row.input.name, row.number])));
+    const scopedCoverage = includePackItems() ? coverage : { ...coverage, items: coverage.items.filter(item =>
+      item.stage === 'Extraction' && visible.has(JSON.stringify([item.file, item.page]))) };
+    download('filtered-drawing-issues.csv', toCsv(addCoverageColumns(table, scopedCoverage)), 'text/csv;charset=utf-8');
   });
   return { render, drawingSlice, drawingFilterState, columnVisibility, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; resetPages(); } };
 }

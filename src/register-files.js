@@ -14,15 +14,16 @@ import { blockingIssues, decisionFor, openIssues } from './review-decisions.js';
 const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const metadata = ['Source PDF', 'Page', 'Template', 'Review outcome', 'Confirmed at', 'Issue comparison',
   'Previous revision', 'Previous title', 'Previous status', 'History revision', 'History date',
-  'History description', 'History source', 'Exceptions', 'Check decisions', 'Relative PDF path'];
+  'History description', 'History source', 'Exceptions', 'Check decisions', 'Relative PDF path', 'Sheet confirmed by'];
 const coverageHeadings = ['Pack processing status', 'Pack processing notes'];
 const matchingHeading = 'Matching text';
+const groupingHeading = 'Drawing packages';
 const sizeHeadings = ['Printed sheet size', 'Printed size source', 'PDF page size', 'Sheet-size check'];
 const presenceHeadings = presenceFields.map(field => `${field.label} presence`);
 
 export function validateExportHeadings(rules) {
   if (!rules.columnsConfigured) return;
-  const reserved = new Set([...metadata, ...sizeHeadings, ...presenceHeadings, ...coverageHeadings, matchingHeading,
+  const reserved = new Set([...metadata, ...sizeHeadings, ...presenceHeadings, ...coverageHeadings, matchingHeading, groupingHeading,
     ...rules.columns.flatMap(({ label }) => [`Evidence · ${label}`, `Source · ${label}`])].map(canonical));
   const conflict = rules.columns.find(({ label }) => reserved.has(canonical(label)));
   if (conflict) throw new Error(`Choose a different export heading for “${conflict.label}”. The register already uses it.`);
@@ -173,7 +174,7 @@ function registerRows(rows, rules) {
   const automaticCustom = rules.columnsConfigured ? new Map() : custom;
   const presenceColumns = presenceFields.filter(({ id }) => rows.some(row => row.template?.boxes?.[id]));
   return [[...rules.columns.map(column => column.label), ...metadata,
-    ...sizeHeadings, matchingHeading,
+    ...sizeHeadings, matchingHeading, groupingHeading,
     ...auditFields.flatMap(field => [`Evidence · ${field.label}`, `Source · ${field.label}`]),
     ...[...automaticCustom.values()].flatMap(label => [`Custom · ${label}`, `Evidence · Custom · ${label}`, `Source · Custom · ${label}`]),
     ...presenceColumns.map(({ label }) => `${label} presence`)],
@@ -188,12 +189,13 @@ function registerRows(rows, rules) {
       row.history?.description ?? '', describeReadSource(row.history), openIssues(row).map(issue => issue.text).join('\n'),
       row.issues.flatMap(issue => {
         const decision = decisionFor(row, issue);
-        return decision ? [`${issue.text} · ${decision.outcome} · ${decision.reason} · ${decision.at}`] : [];
-      }).join('\n'), row.input.path ?? '',
+        return decision ? [`${issue.text} · ${decision.outcome} · ${decision.actor || 'Unattributed'} · ${decision.reason} · ${decision.at}`] : [];
+      }).join('\n'), row.input.path ?? '', row.confirmed?.actor ?? '',
       row.sheetSize?.printed?.code ?? '', row.sheetSize?.printed?.source === 'OCR' ? describeReadSource({ ...row.sheetSize.printed, source: `OCR · ${row.sheetSize.printed.confidence}%` }) : row.sheetSize?.printed?.source ?? '', pdfSizeLabel(row.sheetSize?.pdf),
       rules.drawingChecks.some(check => check.kind === 'printedSize') ?
         sizeCheck(row.sheetSize) || (row.sheetSize?.printed && row.sheetSize?.pdf ? 'Matches' : 'Printed or measured PDF size is missing') : '',
       (row.matchingText ?? []).map(result => `${row.template?.criteria?.[result.index]?.text ?? ''} · ${result.status} · ${result.source}`).join('\n'),
+      row.packages?.join('; ') ?? '',
       ...auditFields.flatMap(({ id }) => [row.values[rowField(id)]?.value ?? '', describeReadSource(row.values[rowField(id)])]),
       ...[...automaticCustom.keys()].flatMap(label => {
         const id = customFields.get(`custom:${label}`);
@@ -242,7 +244,7 @@ function addCoverageSheet(workbook, coverage) {
   ], [45, 18, 60, 9, 74, 55]);
 }
 
-export async function exportRegister(format, rows, rules, missing, coverage, filename = 'drawing-register') {
+export async function exportRegister(format, rows, rules, missing, coverage, filename = 'drawing-register', reviewEvents = []) {
   const values = registerRows(rows, rules);
   if (format === 'csv') {
     download(`${filename}.csv`, toCsv(addCoverageColumns(values, coverage)), 'text/csv;charset=utf-8');
@@ -251,15 +253,22 @@ export async function exportRegister(format, rows, rules, missing, coverage, fil
   const workbook = new ExcelJS.Workbook();
   addSheet(workbook, 'Register', values, [...rules.columns.map(({ id }) => id === 'title' ? 42 : 26), 36, 8]);
   addSheet(workbook, 'Exceptions', [
-    ['Source PDF', 'Page', 'Drawing number', 'Field', 'Check', 'Review outcome', 'Decision', 'Reason', 'Decision time', 'Check group'],
+    ['Source PDF', 'Page', 'Drawing number', 'Field', 'Check', 'Review outcome', 'Decision', 'Reason', 'Decision time', 'Check group', 'Reviewer', 'Identity'],
     ...rows.flatMap(row => row.issues.map(issue => [row.input.name, row.number, valueOf(row, 'number'),
       [...reviewFields(row.template), ...presenceFields].find(field => field.id === issue.field)?.label ??
         (issue.field === 'sheetSize' ? 'Printed sheet size' : issue.field), issue.text, reviewOutcome(row),
-      decisionFor(row, issue)?.outcome ?? '', decisionFor(row, issue)?.reason ?? '', decisionFor(row, issue)?.at ?? '', issue.group ?? ''])),
+      decisionFor(row, issue)?.outcome ?? '', decisionFor(row, issue)?.reason ?? '', decisionFor(row, issue)?.at ?? '', issue.group ?? '',
+      decisionFor(row, issue)?.actor ?? '', decisionFor(row, issue)?.identity ?? ''])),
 
     ...missing.map(row => ['', '', row.number, '', 'Missing from current register', 'Previous issue']),
   ], [36, 8, 28, 22, 82, 20]);
   addSheet(workbook, 'Column map', [['Field', 'Heading'], ...rules.columns.map(({ id, label }) => [id, label])], [20, 34]);
+  if (reviewEvents.length) addSheet(workbook, 'Shared review history', [
+    ['Time', 'Reviewer', 'Identity', 'Action', 'Package sheet key', 'Check or field', 'Decision or value', 'Reason'],
+    ...reviewEvents.map(event => [event.at, event.actor, 'Self-declared', event.kind, event.sheetKey, event.issueKey ?? '',
+      event.decision?.outcome ?? event.correction?.value ?? event.assignee ?? (event.confirmed == null ? '' : String(event.confirmed)),
+      event.decision?.reason ?? '']),
+  ], [25, 30, 18, 18, 58, 58, 26, 55]);
   addCoverageSheet(workbook, coverage);
   download('drawing-register.xlsx', await workbook.xlsx.writeBuffer(), xlsxType);
 }
@@ -277,9 +286,9 @@ export function saveSession({ inputs, rows, rules, templates, baseline, expected
   };
   return {
     version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected, snapshots,
-    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize, matchingText }) => ({
+    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize, matchingText, packages }) => ({
       inputKey: input.key, number, templateIndex: indexTemplate(template), values, history, confirmed,
-      error, templateWarning, presence, decisions, sheetSize, matchingText,
+      error, templateWarning, presence, decisions, sheetSize, matchingText, packages,
     })),
   };
 }
@@ -336,14 +345,15 @@ export function parseSession(data) {
     return {
       input, number, values, history, template, sheetSize: parseSheetSizeEvidence(item.sheetSize),
       decisions: Object.fromEntries(Object.entries(item.decisions ?? {}).slice(0, 300)
-        .filter(([key, decision]) => key.startsWith('[') && key.length < 12_000 && ['approve', 'reject', 'ignore'].includes(decision?.outcome))
-        .map(([key, decision]) => [key, { outcome: decision.outcome, reason: short(decision.reason, 1000), at: short(decision.at, 40) }])),
+        .filter(([key, decision]) => key.startsWith('[') && key.length < 12_000 && ['approve', 'reject', 'ignore', 'return'].includes(decision?.outcome))
+        .map(([key, decision]) => [key, { outcome: decision.outcome, reason: short(decision.reason, 1000), at: short(decision.at, 40), actor: short(decision.actor, 90), identity: short(decision.identity, 25) }])),
       presence: checkedPresence(item.presence),
+      packages: [...new Set((Array.isArray(item.packages) ? item.packages : []).slice(0, 50).map(value => short(value, 80)).filter(Boolean))],
       matchingText: (Array.isArray(item.matchingText) ? item.matchingText : []).slice(0, 40)
         .filter(result => Number.isInteger(result?.index) && template?.criteria?.[result.index] &&
           ['found', 'missing', 'unread'].includes(result.status))
         .map(result => ({ index: result.index, field: short(result.field, 40), status: result.status, source: short(result.source, 120) })),
-      confirmed: item.confirmed ? { at: short(item.confirmed.at), issueKey: short(item.confirmed.issueKey, 40_000) } : null,
+      confirmed: item.confirmed ? { at: short(item.confirmed.at), issueKey: short(item.confirmed.issueKey, 40_000), actor: short(item.confirmed.actor, 90) } : null,
       error: short(item.error), templateWarning: short(item.templateWarning),
     };
   });

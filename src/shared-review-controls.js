@@ -1,0 +1,449 @@
+import { openIssues } from './review-decisions.js';
+import { valueOf } from './checks.js';
+import { pickSharedReviewFolder, publishSharedReview, readSharedReview, writeSharedReviewEvents,
+  sharedDecisionKey, sharedSheetKey } from './shared-review.js';
+
+const pageSize = 30;
+const normal = value => String(value ?? '').trim().toLocaleLowerCase();
+const short = (value, length = 120) => String(value ?? '').slice(0, length);
+const node = (tag, text, className) => {
+  const element = document.createElement(tag);
+  if (text) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+};
+function button(text, clicked, { disabled = false, pressed, className } = {}) {
+  const element = node('button', text, className);
+  element.type = 'button';
+  element.disabled = disabled;
+  if (pressed !== undefined) element.setAttribute('aria-pressed', String(pressed));
+  element.addEventListener('click', clicked);
+  return element;
+}
+function label(text, input) {
+  const element = node('label', text, 'stack');
+  element.append(input);
+  return element;
+}
+function dropdown(values, selected, aria) {
+  const control = node('select');
+  if (aria) control.setAttribute('aria-label', aria);
+  for (const [value, text] of values) control.append(new Option(text, value));
+  control.value = selected;
+  return control;
+}
+function remembered(pack) {
+  try { return localStorage.getItem(`dcwizard.shared.reviewer.${pack.id}`) || ''; }
+  catch { return ''; }
+}
+function remember(pack, name) {
+  try { localStorage.setItem(`dcwizard.shared.reviewer.${pack.id}`, name); }
+  catch { /* Optional convenience only. */ }
+}
+function rosterFor(pack) {
+  return [...new Set([pack.lead, ...(pack.reviewers ?? [])].filter(Boolean))];
+}
+function errorText(error) {
+  if (error?.name === 'NotAllowedError' || error?.name === 'SecurityError') {
+    return 'The browser could not access that folder. Use a desktop browser with shared-folder read/write permission, or continue in Solo review.';
+  }
+  return error?.message || 'The shared folder could not be reached.';
+}
+function timeLabel(value) {
+  if (!value) return 'Not synced yet';
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? `Last synced ${parsed.toLocaleTimeString()}` : 'Last sync time unavailable';
+}
+function eventCollection(brief) {
+  return Array.isArray(brief.events) ? brief.events : Object.values(brief.events ?? {});
+}
+function lens(row) {
+  return valueOf(row, 'number') || row.input.name;
+}
+function basisKey(event) {
+  if (event.kind === 'correction') return sharedDecisionKey(event.sheetKey, event.issueKey ?? `field:${event.correction?.field}`);
+  if (event.kind === 'confirm') return sharedDecisionKey(event.sheetKey, event.issueKey ?? 'confirm');
+  return sharedDecisionKey(event.sheetKey, event.issueKey);
+}
+function displayEvent(event) {
+  if (event.kind === 'assign') return event.assignee ? `Assign to ${event.assignee}` : 'Unassign';
+  if (event.kind === 'correction') return `Correct ${event.correction?.field}: ${short(event.correction?.value)}`;
+  if (event.kind === 'confirm') return event.confirmed ? 'Confirm clean' : 'Reopen';
+  const decision = event.decision;
+  return [decision?.outcome ?? event.kind, short(decision?.reason, 180)].filter(Boolean).join(' · ');
+}
+
+/** Browser-only coordination. Identity and role labels are declared, not authenticated. */
+export function createSharedReviewControls({
+  mount, getSnapshot, restoreSnapshot, getRows, getRoster = () => [], getBusy = () => false,
+  onChanged = () => {}, message = () => {}, canPublish = () => true,
+}) {
+  let state = null, actor = '', panel = '', working = false, problem = '', poll = null;
+  let status, cancellation = 0, query = '', chosenPackage = '', assignee = '', page = 0;
+  let draftLead = '', draftNames = '';
+  let selection = new Set();
+  const supported = typeof globalThis.showDirectoryPicker === 'function';
+  const isLead = () => Boolean(state && actor && actor === state.pack.lead);
+  const inScope = row => !state || isLead() || Boolean(actor && state.assignments?.[sharedSheetKey(row)] === actor);
+  const update = (scopeChanged = false) => onChanged(state, actor, { scopeChanged });
+  const stateToken = state => JSON.stringify([
+    state.pack.id, state.pack.version,
+    eventCollection(state).map(event => event.id).sort(),
+    (state.held ?? []).map(item => item.event?.id ?? item.reason).sort(),
+    (state.conflicts ?? []).map(item => item.key).sort(),
+  ]);
+  function setStatus() {
+    if (!status) return;
+    status.textContent = working ? 'Checking the shared folder…' : state ?
+      [timeLabel(state.lastSyncedAt), problem && `Sync problem: ${problem}`].filter(Boolean).join(' · ') : problem;
+    status.dataset.sync = problem ? 'error' : working ? 'pending' : state ? 'ok' : '';
+  }
+  function clearPoll() {
+    if (poll !== null) globalThis.clearInterval(poll);
+    poll = null;
+  }
+  function startPoll() {
+    clearPoll();
+    poll = globalThis.setInterval(() => {
+      if (!document.hidden && state && !getBusy() && !working) void sync();
+    }, 10_000);
+  }
+  async function inherit(next, name = '') {
+    const persisted = remembered(next.pack);
+    state = next;
+    actor = rosterFor(next.pack).includes(name || persisted) ? name || persisted : '';
+    selection.clear();
+    problem = '';
+    panel = isLead() ? 'assignments' : '';
+    if (actor) remember(next.pack, actor);
+    startPoll();
+    update(true);
+  }
+  function scopeToken(record) {
+    return !record || !actor || actor === record.pack.lead ? '' : Object.keys(record.assignments ?? {}).filter(key => record.assignments[key] === actor).sort().join('\n');
+  }
+  async function sync({ force = false } = {}) {
+    if (!state || working || (!force && getBusy())) return false;
+    const folder = state.folder;
+    const before = stateToken(state), scopeBefore = scopeToken(state), hadProblem = Boolean(problem);
+    const token = cancellation;
+    working = true;
+    setStatus();
+    try {
+      const next = await readSharedReview(folder, { verify: force });
+      if (token !== cancellation) return false;
+      if (next.pack.id !== state.pack.id || next.pack.version !== state.pack.version) {
+        throw new Error('The published pack changed in this folder. Reopen the shared review before recording any more decisions.');
+      }
+      const same = before === stateToken(next);
+      state = next;
+      problem = '';
+      working = false;
+      if (!same || hadProblem) { update(scopeBefore !== scopeToken(next)); render(); }
+      else setStatus();
+      return true;
+    } catch (error) {
+      if (token === cancellation) {
+        problem = errorText(error);
+        working = false;
+        if (!hadProblem) update();
+        setStatus();
+        if (force) message(problem);
+      }
+      return false;
+    }
+  }
+  async function open() {
+    if (working || getBusy()) return false;
+    if (state) { message('Leave this shared review before opening another pack.'); return false; }
+    if (!supported) { message('This browser cannot open a shared review folder. Solo review is still available.'); return false; }
+    working = true;
+    problem = '';
+    setStatus();
+    try {
+      const folder = await pickSharedReviewFolder();
+      const next = await readSharedReview(folder);
+      if (await restoreSnapshot(next.pack.snapshot) === false) return false;
+      await inherit(next);
+      message('Shared review opened. Choose your name and reconnect the source PDFs if needed.');
+      return true;
+    } catch (error) {
+      if (error?.name !== 'AbortError') problem = errorText(error);
+      return false;
+    } finally { working = false; render(); if (problem) message(problem); }
+  }
+  function showPublish() {
+    if (state || working || getBusy()) return;
+    if (!supported) { message('This browser cannot write to a shared review folder. Keep using Solo review or try the approved desktop browser.'); return; }
+    const check = canPublish();
+    if (check !== true || !getRows().length) { message(typeof check === 'string' ? check : 'Load and extract drawings before publishing a shared review.'); return; }
+    const roster = getRoster() || [];
+    draftLead = Array.isArray(roster) ? '' : roster.lead || '';
+    draftNames = (Array.isArray(roster) ? roster : roster.reviewers || []).join('\n');
+    panel = 'publish';
+    render();
+    mount.querySelector('input')?.focus();
+  }
+  async function publish() {
+    if (state || working || getBusy()) return false;
+    const check = canPublish();
+    if (check !== true || !getRows().length) {
+      message(typeof check === 'string' ? check : 'Load and extract drawings before publishing.');
+      return false;
+    }
+    const lead = draftLead.trim();
+    const raw = draftNames.split(/\n|,/).map(name => name.trim()).filter(Boolean);
+    const names = new Map(raw.map(name => [normal(name), name]));
+    names.delete(normal(lead));
+    if (!lead || !names.size) { message('Enter a lead name and at least one other reviewer.'); return false; }
+    working = true;
+    problem = '';
+    setStatus();
+    try {
+      const folder = await pickSharedReviewFolder();
+      const next = await publishSharedReview(folder, { snapshot: getSnapshot(), lead, reviewers: [...names.values()] });
+      await inherit(next, lead);
+      message('Shared review published. Assign drawings, then colleagues can open this folder in DC Wizard.');
+      return true;
+    } catch (error) {
+      if (error?.name !== 'AbortError') problem = errorText(error);
+      return false;
+    } finally { working = false; render(); if (problem) message(problem); }
+  }
+  function leave() {
+    if (!state || working || getBusy()) return false;
+    if (!globalThis.confirm('Leave this shared review? The shared folder will not change. The current view remains as an independent solo copy.')) return false;
+    cancellation++;
+    clearPoll();
+    state = null; actor = ''; problem = ''; panel = '';
+    selection.clear();
+    update(true);
+    render();
+    message('Shared review left. Any further reviews affect only this local copy.');
+    return true;
+  }
+  function eventWithBasis(event, source = state) {
+    let current;
+    if (event.kind === 'assign') current = source.assignmentEvents?.[event.sheetKey];
+    else if (event.kind === 'correction') current = source.corrections?.[basisKey(event)] ?? source.corrections?.[event.sheetKey]?.[event.correction?.field];
+    else if (event.kind === 'confirm') current = source.confirmations?.[event.sheetKey] ?? source.confirmations?.[basisKey(event)];
+    else current = source.decisions?.[basisKey(event)];
+    return {
+      ...event,
+      actor,
+      basis: event.resolve ? null : event.basis !== undefined ? event.basis : current?.id ?? null,
+      ...(event.kind !== 'assign' ? { assignmentBasis: event.assignmentBasis !== undefined ?
+        event.assignmentBasis : source.assignmentEvents?.[event.sheetKey]?.id ?? null } : {}),
+    };
+  }
+  async function batchWrite(events) {
+    if (!state || !actor || !events.length || working || getBusy()) return false;
+    const source = state, hadProblem = Boolean(problem);
+    const writes = events.map(event => eventWithBasis(event, source));
+    if (writes.some(event => event.kind === 'assign' ? !isLead() :
+      !isLead() && source.assignments?.[event.sheetKey] !== actor)) {
+      message('This drawing is no longer in your queue. Refresh before recording a decision.');
+      return false;
+    }
+    working = true;
+    problem = '';
+    setStatus();
+    let count = 0;
+    try {
+      count = (await writeSharedReviewEvents(source.folder, source.pack, writes)).length;
+      const next = await readSharedReview(source.folder);
+      if (next.pack.id !== source.pack.id || next.pack.version !== source.pack.version) {
+        throw new Error('The pack changed while syncing. Reopen it before continuing.');
+      }
+      state = next;
+      working = false;
+      update();
+      render();
+      return true;
+    } catch (error) {
+      working = false;
+      const detail = errorText(error);
+      problem = Array.isArray(error?.saved) ? detail : count ?
+        `${count} of ${writes.length} files written; refresh to confirm the saved changes. ${detail}` : `No changes confirmed. ${detail}`;
+      if (!hadProblem) update();
+      render();
+      message(problem);
+      return false;
+    }
+  }
+  const write = event => batchWrite([event]);
+
+  function drawAssignments() {
+    const box = node('section', '', 'register-note shared-assignments');
+    box.append(node('h3', 'Assignments'));
+    const rows = getRows();
+    const options = [...new Set(rows.flatMap(row => Array.isArray(row.packages) ? row.packages : []))].sort();
+    const scopePackage = chosenPackage && chosenPackage !== '@none' && !options.includes(chosenPackage) ? '' : chosenPackage;
+    const filtered = rows.filter(row => {
+      const pack = row.packages ?? [];
+      const name = [lens(row), row.input.name, valueOf(row, 'title'), ...(pack ?? []), state.assignments?.[sharedSheetKey(row)]].join(' ');
+      return normal(name).includes(normal(query)) && (!scopePackage || (scopePackage === '@none' ? !pack.length : pack.includes(scopePackage)));
+    });
+    const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+    page = Math.min(page, pages - 1);
+    const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
+    const search = node('input'); search.type = 'search'; search.placeholder = 'Drawing number, title or reviewer';
+    search.value = query;
+    const packageFilter = dropdown([['','All packages'], ['@none','Unpackaged'], ...options.map(name => [name, name])], scopePackage, 'Package');
+    const filters = node('div', '', 'actions');
+    filters.append(label('Find drawings', search), label('Package', packageFilter));
+    search.addEventListener('input', () => {
+      const end = search.selectionStart;
+      query = search.value; page = 0; selection.clear(); render();
+      const newSearch = mount.querySelector('.shared-assignments input[type="search"]');
+      newSearch?.focus(); newSearch?.setSelectionRange(end, end);
+    });
+    packageFilter.addEventListener('change', () => { chosenPackage = packageFilter.value; page = 0; selection.clear(); render(); });
+    box.append(filters);
+    const summary = node('p', `${filtered.length} drawings · ${selection.size} selected`, 'hint');
+    const people = rosterFor(state.pack);
+    const workload = people.map(name => {
+      const drawings = rows.filter(row => state.assignments?.[sharedSheetKey(row)] === name);
+      return `${name}: ${drawings.length} drawings / ${drawings.reduce((n, row) => n + openIssues(row).length, 0)} open issues`;
+    });
+    box.append(node('p', workload.join(' · '), 'hint'));
+    const table = node('table'); const head = node('thead'); const header = node('tr');
+    for (const text of ['Select', 'Drawing', 'Package', 'Open issues', 'Assigned to']) header.append(node('th', text));
+    head.append(header); table.append(head);
+    const body = node('tbody');
+    for (const row of visible) {
+      const key = sharedSheetKey(row);
+      const entry = node('tr');
+      const td = node('td');
+      const checkbox = node('input'); checkbox.type = 'checkbox'; checkbox.checked = selection.has(key);
+      checkbox.disabled = working; checkbox.setAttribute('aria-label', `Select ${lens(row)} page ${row.number}`);
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) selection.add(key); else selection.delete(key);
+        summary.textContent = `${filtered.length} drawings · ${selection.size} selected`;
+        apply.disabled = working || !selection.size;
+      });
+      td.append(checkbox);
+      entry.append(td, node('td', `${lens(row)} · page ${row.number}`), node('td', row.packages?.join(', ') || 'Unpackaged'),
+        node('td', String(openIssues(row).length)), node('td', state.assignments?.[key] || 'Unassigned'));
+      body.append(entry);
+    }
+    table.append(body);
+    const scroll = node('div', '', 'table-wrap'); scroll.append(table);
+    if (visible.length) box.append(scroll); else box.append(node('p', 'No drawings match these filters.', 'hint'));
+    const paginate = node('div', '', 'actions');
+    paginate.append(button('Previous', () => { page--; render(); }, {disabled: !page}),
+      node('span', `Page ${page + 1} of ${pages}`, 'hint'),
+      button('Next', () => { page++; render(); }, {disabled: page + 1 >= pages}));
+    box.append(paginate, summary);
+    if (!visible.length) return box;
+    const action = node('div', '', 'actions');
+    const selector = dropdown([['','Unassigned'], ...people.map(name => [name,name])], assignee, 'Assign to');
+    selector.disabled = working;
+    selector.addEventListener('change', () => { assignee = selector.value; });
+    const apply = button('Assign selected', async () => {
+      if (!selection.size) return;
+      const captured = [...selection].filter(key => (state.assignments?.[key] || '') !== assignee);
+      if (!captured.length) { message('The selected drawings already have that assignment.'); return; }
+      if (captured.length > 1 && !globalThis.confirm(`Assign ${captured.length} drawings to ${assignee || 'Unassigned'}?`)) return;
+      if (await batchWrite(captured.map(sheetKey => ({kind:'assign',sheetKey,assignee})))) {
+        selection.clear(); render(); message(`Updated ${captured.length} drawing assignments.`);
+      }
+    }, { disabled: working || !selection.size, className: 'primary' });
+    action.append(button('Select this page', () => { visible.forEach(row => selection.add(sharedSheetKey(row))); render(); }, {disabled: working}),
+      button('Select all matching', () => { filtered.forEach(row => selection.add(sharedSheetKey(row))); render(); }, {disabled: working}),
+      button('Clear selection', () => { selection.clear(); render(); }, {disabled: working}),
+      label('Assign to', selector), apply);
+    box.append(action);
+    return box;
+  }
+  function drawConflicts() {
+    const box = node('section', '', 'register-note shared-conflicts');
+    const rows = new Map(getRows().map(row => [sharedSheetKey(row), row]));
+    box.append(node('h3', 'Sync conflicts'));
+    if (!state.conflicts?.length && !state.held?.length) box.append(node('p', 'No shared conflicts or held events.', 'hint'));
+    for (const conflict of (state.conflicts ?? []).slice(0, 30)) {
+      const row = rows.get(conflict.sheetKey);
+      const area = node('div', '', 'register-note');
+      let subject = '';
+      try { subject = JSON.parse(conflict.issueKey)[1] || ''; } catch { /* Assignment or special field key. */ }
+      area.append(node('strong', `${row ? lens(row) : 'Unknown drawing'} · ${conflict.kind}`));
+      if (subject) area.append(node('p', short(subject, 300), 'hint'));
+      for (const event of conflict.events) {
+        const item = node('div', '', 'actions');
+        const { kind, sheetKey, issueKey, decision, assignee, correction, confirmed, reviewBasis } = event;
+        item.append(node('span', `${event.actor} · ${displayEvent(event)}`));
+        if (isLead()) item.append(button('Keep this change', () => {
+          if (!globalThis.confirm(`Resolve this conflict using ${event.actor}'s change?`)) return;
+          void write({ kind, sheetKey, issueKey, decision, assignee, correction, confirmed, reviewBasis,
+            resolve: conflict.events.map(tip => tip.id) });
+        }, { disabled: working }));
+        area.append(item);
+      }
+      box.append(area);
+    }
+    if (state.held?.length) {
+      box.append(node('h4', `Held events (${state.held.length})`));
+      for (const { event, reason } of state.held.slice(0, 30)) {
+        const row = event && rows.get(event.sheetKey);
+        box.append(node('p', [row ? lens(row) : '', event?.actor, reason].filter(Boolean).join(' · '), 'hint'));
+      }
+      box.append(node('p', 'Held changes have not changed the drawing. Recheck the drawing and record a new decision if appropriate.', 'hint'));
+    }
+    return box;
+  }
+  function render() {
+    if (!mount) return;
+    const tools = node('div', '', 'actions');
+    const body = node('div', '', 'shared-review-body');
+    status = node('p', '', 'hint');
+    status.setAttribute('role', 'status');
+    if (!state) {
+      tools.append(button('Share this review', showPublish, {disabled: working || getBusy()}),
+        button('Open shared review', () => void open(), {disabled: working || getBusy()}));
+      if (panel === 'publish') {
+        const details = node('section', '', 'register-note');
+        details.append(node('h3', 'Publish shared review'),
+          node('p', 'Choose a shared project folder that does not already contain a published pack. Existing solo decisions carry over. Names are self-declared, not verified sign-in.', 'hint'));
+        const name = node('input'); name.value = draftLead; name.maxLength = 100;
+        const names = node('textarea'); names.value = draftNames; names.rows = 3;
+        name.addEventListener('input', () => { draftLead = name.value; });
+        names.addEventListener('input', () => { draftNames = names.value; });
+        const actions = node('div', '', 'actions');
+        actions.append(button('Choose folder & publish', () => void publish(), { disabled: working, className: 'primary' }),
+          button('Cancel', () => { panel = ''; render(); }, { disabled: working }));
+        details.append(label('Lead name (self-declared)', name), label('Reviewer names (one per line)', names), actions);
+        body.append(details);
+      }
+    } else {
+      const names = rosterFor(state.pack);
+      const choose = dropdown([['','Choose your name'], ...names.map(name => [name, name])], actor, 'Reviewing as');
+      choose.disabled = working;
+      choose.addEventListener('change', () => {
+        actor = choose.value; remember(state.pack, actor); panel = isLead() ? 'assignments' : '';
+        selection.clear(); update(true); render();
+      });
+      tools.append(node('strong', isLead() ? 'Shared review · lead view' : actor ? 'Shared review · My queue' : 'Shared review'),
+        label('Reviewing as (self-declared)', choose),
+        button('Refresh now', () => void sync({force:true}), {disabled:working || getBusy()}),
+        button('Leave shared review', leave, {disabled:working || getBusy()}));
+      const name = state.pack.snapshot.profileName || state.folder?.name || 'Published pack';
+      const mine = actor && !isLead() ? ' · ' + getRows().filter(inScope).length + ' assigned drawings' : '';
+      body.append(node('p', `${name} · pack v${state.pack.version}${mine}`, 'hint'));
+      if (!actor) body.append(node('p', 'Choose your name to see the drawings assigned to you.', 'hint'));
+      if (isLead()) tools.append(button('Assignments', () => { panel = panel === 'assignments' ? '' : 'assignments'; render(); },
+        {pressed:panel === 'assignments', disabled:working}));
+      if (actor) tools.append(button(`Sync conflicts (${(state.conflicts?.length || 0) + (state.held?.length || 0)})`,
+        () => { panel = panel === 'conflicts' ? '' : 'conflicts'; render(); }, {pressed:panel === 'conflicts',disabled:working}));
+      if (panel === 'assignments' && isLead()) body.append(drawAssignments());
+      if (panel === 'conflicts' && actor) body.append(drawConflicts());
+    }
+    mount.replaceChildren(tools, status, body);
+    setStatus();
+  }
+  return {
+    render, open, publish: showPublish, leave, sync, inScope, write, batchWrite, writeMany: batchWrite,
+    get active() { return Boolean(state); }, get state() { return state; }, get actor() { return actor; },
+    get isLead() { return isLead(); }, get isSynced() { return Boolean(state?.lastSyncedAt && !problem && !working); },
+    get lastError() { return problem; }, get working() { return working; },
+  };
+}

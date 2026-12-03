@@ -1,3 +1,4 @@
+import { parseDrawingPackages } from './drawing-packages.js';
 import { canonical, drawingNumberKey } from './drawing-identity.js';
 import { numberSegmentIssue, parseNumberSegments } from './number-format.js';
 import { presenceFields } from './presence-fields.js';
@@ -42,7 +43,7 @@ export const checkKinds = {
 };
 const maskPattern = /^[A-Z0-9#@?_. /-]{1,100}\*?$/;
 export const valueOf = (row, id) => row.values[id]?.override ?? row.values[id]?.value ?? '';
-export const defaultRules = { drawingChecks: [], columns: fields.map(field => ({ id: field.id, label: field.label })) };
+export const defaultRules = { drawingChecks: [], drawingPackages: [], columns: fields.map(field => ({ id: field.id, label: field.label })) };
 const list = value => [...new Set((Array.isArray(value) ? value : []).map(canonical).filter(Boolean))].slice(0, 200);
 const fileStem = value => canonical(value).replace(/\.PDF$/, '');
 
@@ -101,7 +102,8 @@ export function parseRules(value = {}, layouts = []) {
   const configured = Array.isArray(value.drawingChecks) ? value.drawingChecks : migrateDrawingChecks(value, layouts);
   const drawingChecks = [...new Map(configured.slice(0, 100).map(parseDrawingCheck)
     .map(check => [JSON.stringify(check), check])).values()];
-  return { drawingChecks, columns, columnsConfigured, referenceMapping: parseReferenceMapping(value.referenceMapping) };
+  return { drawingChecks, drawingPackages: parseDrawingPackages(value.drawingPackages), columns, columnsConfigured,
+    referenceMapping: parseReferenceMapping(value.referenceMapping) };
 }
 
 function matchesMask(value, mask) {
@@ -257,13 +259,7 @@ export function checkRegister(rows, rules, baseline, previousPack) {
       if (source?.review && source.override === undefined) flag(field.id, `Check ${field.label.toLowerCase()} from ${source.source}.`, `${field.label} extraction review`, false);
     }
     const history = row.history;
-    for (const result of row.matchingText ?? []) {
-      const criterion = row.template?.criteria?.[result.index];
-      if (!criterion?.required || result.status === 'found') continue;
-      const text = result.status === 'unread' ? `Could not read text to verify “${criterion.text}”.` :
-        `Required matching text “${criterion.text}” was not found.`;
-      flag(result.field, text, `Matching text · ${criterion.text}`);
-    }
+    // Historical phrase metadata may remain in a saved session; package classification never creates issues.
     const number = canonical(valueOf(row, 'number'));
     if (history?.source?.startsWith('OCR ·')) flag('history', 'Check the revision history read by OCR.', 'Revision history extraction review', false);
     const previous = prior.get(number);

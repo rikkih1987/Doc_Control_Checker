@@ -406,3 +406,16 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 @media (max-width: 480px) {
   .check-editor-selects { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Optional shared review and non-blocking drawing packages */
+#shared-review-tools:not(:empty) { padding: .65rem .8rem; border-bottom: 1px solid var(--border); background: #f1f8f5; }
+.shared-review-body h3 { margin: .2rem 0 .45rem; color: #16433e; }
+#shared-review-tools [data-sync=error] { color: #8e2e38; font-weight: 650; }
+#shared-review-tools [data-sync=ok] { color: #125b51; }
+.shared-assignments, .shared-conflicts { margin-top: .65rem; background: white; border: 1px solid var(--border); border-radius: 7px; }
+.shared-assignments .table-wrap { max-height: 32vh; }
+.shared-assignments ul, .shared-conflicts ul { max-height: 32vh; overflow: auto; }
+.shared-assignments td, .shared-assignments th { min-width: 0; }
+#drawing-package-list fieldset { border-radius: .45rem; background: #f9fcfb; }
+#drawing-package-list textarea { min-height: 4rem; }
+#drawing-packages-settings > .actions { margin-top: .6rem; }

@@ -137,3 +137,21 @@ Use **Quick review** from a filtered group to check issues one at a time. Correc
 In **Drawing checks & verification**, the compact list shows the field, a rule summary and the last test status from this editing session. Use **Add check**, **Edit** or **Duplicate** to open the editor. New checks are always created manually. The wide dialog shows the rule beside its tests; the segmented-number editor shows a live format preview.
 
 Use **Run sample test** for a typed example. **Test on extracted drawings** does not change results or decisions. It separates passed, failed and not-evaluated sheets, and lists drawing numbers, PDF pages and reasons for the last two. Re-run the test when the source drawings change. Presence checks show whether you still need to map the region and capture a reference in Step 1. **Save check** changes only the draft. Select **Apply project rules** in Step 2 to use those changes, then **Save profile** to make them reusable.
+
+### Drawing packages
+
+In Step 2, use **Drawing packages** to name groups such as Zone A, Tender or Phase 2 and provide the phrases to find. Match **any** phrase or **all** phrases in the whole sheet or in the mapped title-block area. **Auto** reads embedded PDF/SHX text and falls back to OCR when the selected area has no readable text; choose **OCR** if the label is baked into an image alongside readable vector text. Unpackaged and multi-package drawings are supported. A missing package phrase does not create an issue or affect pass/fail. Package names appear in Review search, filters, groups and exports.
+
+After changing package rules, **Apply project rules** and **Refresh package groups** to rescan connected PDFs without resetting review decisions. Existing layout-identification phrases still identify legacy templates. Legacy verification phrases no longer raise drawing issues; recreate them as package rules when grouping is wanted.
+
+### Solo or shared review pilot
+
+Solo review is unchanged by default. To pilot the optional shared mode:
+
+1. Add an optional lead name and reviewer list in **Profile set up → Review team**. Extract the pack and apply its rules before sharing.
+2. Open **Review → Share this review** and publish to a dedicated, empty folder on an approved shared drive. The versioned JSON baseline is read-only in DC Wizard. Keep source PDFs accessible to all reviewers.
+3. The lead assigns drawings. Colleagues choose **Open shared review**, select that folder, pick their names and reconnect the original PDFs if needed. Names and lead roles are self-declared, not authenticated or a substitute for file permissions or formal sign-off.
+4. Decisions and assignments are saved as separate immutable records. DC Wizard checks for changes while open and offers **Refresh now**. It does not overwrite one common session file. Competing edits are held rather than silently taking the latest timestamp; inspect them in the lead’s conflict view.
+5. If source PDFs or rules change, leave the old review intact and publish an updated pack to a separate folder. Do not copy old decision files into the new folder. Use **Leave shared review** to continue working on the current view as an independent local copy.
+
+The pilot requires a supported desktop browser and permissions for the exact network folder. Validate with two separate HDR computers before rolling it out. Windows sign-in, an authenticated approval trail and a service-hosted database are not part of this pilot.

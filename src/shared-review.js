@@ -1,0 +1,378 @@
+const format = 1;
+const packPrefix = 'DCW-pack-';
+const eventPrefix = 'decision-';
+const journalName = 'DC Wizard changes';
+const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const readCache = new WeakMap();
+const token = /^[a-z0-9][a-z0-9-]{7,79}$/;
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const own = (record, key) => Object.hasOwn(record, key);
+const cleanName = value => typeof value === 'string' ? value.trim() : '';
+const limit = (value, max) => typeof value === 'string' && value.length <= max;
+const identifier = value => typeof value === 'string' && token.test(value);
+const advanceError = 'The shared item changed. Refresh and review the latest state before trying again.';
+
+export const sharedSheetKey = row => JSON.stringify([row.input?.key ?? row.inputKey, row.number]);
+export const sharedDecisionKey = (sheetKey, issueKey) => JSON.stringify([sheetKey, issueKey]);
+
+function validSnapshot(snapshot) {
+  if (!object(snapshot) || snapshot.type !== 'hdr-doc-control-session' || snapshot.version !== 1 ||
+      !Array.isArray(snapshot.rows) || !Array.isArray(snapshot.inputs) || !Array.isArray(snapshot.templates) ||
+      !snapshot.rows.length) throw new Error('Extract at least one drawing before sharing a DC Wizard pack.');
+  const inputs = new Map();
+  for (const input of snapshot.inputs) {
+    if (!limit(input?.key, 8000) || !input.key || !Number.isSafeInteger(input.pages) || input.pages < 1 ||
+        !/^[0-9a-f]{64}$/.test(input.hash ?? '') || inputs.has(input.key)) throw new Error('Invalid PDF reference in the shared pack.');
+    inputs.set(input.key, input.pages);
+  }
+  const keys = new Set();
+  for (const row of snapshot.rows) {
+    const key = sharedSheetKey(row);
+    if (!Number.isSafeInteger(row.number) || row.number < 1 || row.number > (inputs.get(row.inputKey) ?? 0) || keys.has(key)) {
+      throw new Error('Invalid sheet reference in the shared pack.');
+    }
+    keys.add(key);
+  }
+  return keys;
+}
+
+function validatePack(pack) {
+  if (pack?.type !== 'dcw-shared-review-pack' || pack.format !== format || !identifier(pack.id) ||
+      !Number.isSafeInteger(pack.version) || pack.version < 1 || !limit(pack.createdAt, 40) ||
+      !Array.isArray(pack.reviewers) || pack.reviewers.length > 100 || !object(pack.assignments)) {
+    throw new Error('The shared folder has an invalid or unsupported pack.');
+  }
+  const members = [pack.lead, ...pack.reviewers];
+  if (members.some(name => !limit(name, 90) || !name || name !== name.trim()) ||
+      new Set(members.map(name => name.toLowerCase())).size !== members.length) {
+    throw new Error('Enter a lead and distinct reviewer names (up to 90 characters each).');
+  }
+  const sheets = validSnapshot(pack.snapshot);
+  for (const [sheet, reviewer] of Object.entries(pack.assignments)) {
+    if (!sheets.has(sheet) || !members.includes(reviewer)) throw new Error('An initial assignment has an unknown drawing or reviewer.');
+  }
+  return { members, sheets };
+}
+
+const outcomes = new Set(['approve', 'reject', 'ignore', 'clear', 'return']);
+const kinds = new Set(['assign', 'decision', 'return', 'correction', 'confirm']);
+function targetOf(event) {
+  return event.kind === 'assign' || event.kind === 'confirm' ? event.sheetKey :
+    sharedDecisionKey(event.sheetKey, event.issueKey);
+}
+const scopeOf = kind => kind === 'return' ? 'decision' : kind;
+
+function validateEvent(pack, context, event) {
+  if (event?.type !== 'dcw-shared-review-event' || event.format !== format || !identifier(event.id) ||
+      !kinds.has(event.kind) || !limit(event.at, 40) || !Number.isFinite(Date.parse(event.at))) return 'Invalid event format.';
+  if (event.packId !== pack.id || event.packVersion !== pack.version) return 'The action refers to a different pack version.';
+  if (!context.sheets.has(event.sheetKey)) return 'The drawing is no longer part of this pack.';
+  if (!context.members.includes(event.actor)) return 'The reviewer is not on this pack’s roster.';
+  if (event.basis !== null && !identifier(event.basis)) return 'Invalid previous decision reference.';
+  if (event.resolve !== undefined && (event.actor !== pack.lead || event.basis !== null ||
+      !Array.isArray(event.resolve) || event.resolve.length < 2 || event.resolve.length > 1000 ||
+      !event.resolve.every(identifier) || new Set(event.resolve).size !== event.resolve.length)) return 'Invalid conflict resolution.';
+  if (event.kind === 'assign') {
+    if (event.actor !== pack.lead || event.assignee !== '' && !context.members.includes(event.assignee)) return 'Invalid assignment.';
+    return '';
+  }
+  if (event.assignmentBasis !== null && !identifier(event.assignmentBasis)) return 'Invalid assignment reference.';
+  if (event.kind === 'confirm') return typeof event.confirmed === 'boolean' &&
+    (event.reviewBasis === undefined || Array.isArray(event.reviewBasis) && event.reviewBasis.length <= 1000 &&
+      event.reviewBasis.every(identifier)) ? '' : 'Invalid drawing confirmation.';
+  if (!limit(event.issueKey, 16_000) || !event.issueKey) return 'Invalid issue reference.';
+  if (event.kind === 'correction') {
+    const correction = event.correction;
+    if (!object(correction) || !limit(correction.field, 160) || !correction.field ||
+        event.issueKey !== `field:${correction.field}` || !limit(correction.value, 4000)) return 'Invalid field correction.';
+    return '';
+  }
+  if (!object(event.decision) || !outcomes.has(event.decision.outcome) || !limit(event.decision.reason, 1000) ||
+      (event.kind === 'return' && event.decision.outcome !== 'return')) return 'Invalid review decision.';
+  return '';
+}
+
+function scopeGroups(events) {
+  const out = new Map();
+  for (const event of events) {
+    const k = JSON.stringify([scopeOf(event.kind), targetOf(event)]);
+    if (!out.has(k)) out.set(k, []);
+    out.get(k).push(event);
+  }
+  return [...out.values()].sort((a, b) => compare(a[0].sheetKey, b[0].sheetKey) || compare(targetOf(a[0]), targetOf(b[0])));
+}
+
+function component(events, held) {
+  const accepted = new Map(), tips = new Map();
+  let pending = events;
+  while (pending.length) {
+    const deferred = [];
+    let acceptedAny = false;
+    for (const event of pending) {
+      const parents = event.resolve ?? (event.basis ? [event.basis] : []);
+      if (parents.some(id => !accepted.has(id))) { deferred.push(event); continue; }
+      accepted.set(event.id, event);
+      for (const id of parents) tips.delete(id);
+      tips.set(event.id, event);
+      acceptedAny = true;
+    }
+    if (!acceptedAny) {
+      for (const event of deferred) held.push({ event, reason: 'The earlier action is missing or refers to a different target.' });
+      break;
+    }
+    pending = deferred;
+  }
+  return { accepted, tips: [...tips.values()].sort((a, b) => compare(a.id, b.id)) };
+}
+
+export function deriveSharedReview(pack, events) {
+  const context = validatePack(pack);
+  const assignments = Object.assign(Object.create(null), pack.assignments);
+  const assignmentEvents = Object.create(null), decisions = Object.create(null);
+  const corrections = Object.create(null), confirmations = Object.create(null);
+  const conflicts = [], held = [], identifiers = new Map();
+  for (const event of events) {
+    const error = validateEvent(pack, context, event);
+    if (error) { held.push({ event, reason: error }); continue; }
+    const matches = identifiers.get(event.id) ?? [];
+    if (!matches.some(old => JSON.stringify(old) === JSON.stringify(event))) matches.push(event);
+    identifiers.set(event.id, matches);
+  }
+  const valid = [];
+  for (const matches of identifiers.values()) {
+    if (matches.length === 1) valid.push(matches[0]);
+    else for (const event of matches) held.push({ event, reason: 'Duplicate event identifier with different content.' });
+  }
+  valid.sort((a, b) => compare(a.id, b.id));
+  const eligibleAssignmentEvents = new Map(), contestedAssignments = new Set();
+
+  function put(group, store, assignment = false) {
+    const { accepted, tips } = component(group, held);
+    const { kind, sheetKey, issueKey } = group[0];
+    const key = targetOf(group[0]);
+    if (assignment) for (const [id, event] of accepted) eligibleAssignmentEvents.set(id, event);
+    if (tips.length > 1) {
+      conflicts.push({ key, kind: scopeOf(kind), sheetKey, issueKey, events: tips });
+      if (assignment) {
+        contestedAssignments.add(sheetKey);
+        delete assignments[sheetKey];
+      }
+    } else if (tips.length === 1) {
+      store[key] = tips[0];
+      if (assignment) {
+        if (tips[0].assignee) assignments[sheetKey] = tips[0].assignee;
+        else delete assignments[sheetKey];
+      }
+    }
+  }
+  for (const group of scopeGroups(valid.filter(event => event.kind === 'assign'))) put(group, assignmentEvents, true);
+  const actionable = valid.filter(event => {
+    if (event.kind === 'assign') return false;
+    if (event.actor === pack.lead) return true;
+    const assigned = event.assignmentBasis ? eligibleAssignmentEvents.get(event.assignmentBasis) : null;
+    const hasAssignment = event.assignmentBasis ?
+      assigned?.sheetKey === event.sheetKey && assigned.assignee === event.actor : pack.assignments[event.sheetKey] === event.actor;
+    if (hasAssignment && !contestedAssignments.has(event.sheetKey)) return true;
+    held.push({ event, reason: contestedAssignments.has(event.sheetKey) ?
+      'The drawing assignment has conflicting changes.' : 'The reviewer was not assigned to this drawing on the recorded assignment.' });
+    return false;
+  });
+  for (const group of scopeGroups(actionable)) {
+    const kind = scopeOf(group[0].kind);
+    put(group, kind === 'correction' ? corrections : kind === 'confirm' ? confirmations : decisions);
+  }
+  return { assignments, assignmentEvents, decisions, corrections, confirmations, conflicts, held };
+}
+
+export async function pickSharedReviewFolder() {
+  if (typeof globalThis.showDirectoryPicker !== 'function') {
+    throw new Error('This browser cannot grant shared folder access. Open the standalone HTML in desktop Edge or Chrome, or continue solo.');
+  }
+  return globalThis.showDirectoryPicker({ mode: 'readwrite', id: 'dc-wizard-shared-review' });
+}
+
+async function entries(folder, prefix) {
+  const matches = [];
+  for await (const [name, handle] of folder.entries()) {
+    if (name.startsWith(prefix) && name.endsWith('.json') && handle.kind === 'file') matches.push([name, handle]);
+  }
+  return matches.sort(([a], [b]) => compare(a, b));
+}
+
+async function readEntry(name, handle, file) {
+  file ??= await handle.getFile();
+  try { return JSON.parse(await file.text()); }
+  catch { throw new Error(`“${name}” is not readable as a complete review record. Retry sync; if it persists, ask the lead to inspect the shared folder.`); }
+}
+
+async function writeNewFile(folder, name, data) {
+  try {
+    await folder.getFileHandle(name);
+    throw new Error('A file already uses this review record identifier. Nothing was overwritten.');
+  } catch (error) {
+    if (error.name !== 'NotFoundError') throw error;
+  }
+  const handle = await folder.getFileHandle(name, { create: true });
+  // These filenames are random, and writers never intentionally reuse them. A browser
+  // directory handle does not provide a cross-machine exclusive create primitive.
+  let writer;
+  try {
+    writer = await handle.createWritable();
+    await writer.write(JSON.stringify(data));
+    await writer.close();
+  } catch (error) {
+    try { await writer?.abort(); } catch { /* The original write error is more useful. */ }
+    // Some implementations expose an empty placeholder before closing the writer.
+    // Only clean up an abandoned empty record; a commit can survive a lost reply.
+    try { if (!(await handle.getFile()).size) await folder.removeEntry(name); } catch { /* Retry or inspect the share. */ }
+    throw error;
+  }
+}
+
+export async function publishSharedReview(folder, { snapshot, lead, reviewers = [], assignments = {}, version = 1 }) {
+  if (!folder) throw new Error('Choose a shared project folder first.');
+  const pack = {
+    type: 'dcw-shared-review-pack', format, id: globalThis.crypto.randomUUID(), version,
+    createdAt: new Date().toISOString(), snapshot,
+    lead: cleanName(lead), reviewers: reviewers.map(cleanName), assignments: { ...assignments },
+  };
+  validatePack(pack);
+  if ((await entries(folder, packPrefix)).length) throw new Error('This folder already has a review pack. Connect to it, or choose a separate folder for a new pack.');
+  await folder.getDirectoryHandle(journalName, { create: true });
+  await writeNewFile(folder, `${packPrefix}${pack.id}.json`, pack);
+  return readSharedReview(folder);
+}
+
+export async function readSharedReview(folder, { verify = false } = {}) {
+  if (!folder) throw new Error('Choose a shared project folder first.');
+  const started = Date.now(), cache = readCache.get(folder);
+  const packs = await entries(folder, packPrefix);
+  if (!packs.length) throw new Error('No published DC Wizard pack was found in this folder.');
+  if (packs.length !== 1) throw new Error('Multiple shared packs are present in this folder. Review is stopped until the lead identifies the correct pack.');
+  const [packName, packHandle] = packs[0];
+  const packFile = await packHandle.getFile();
+  let pack;
+  if (cache?.packName === packName && cache.packFile.size === packFile.size && cache.packFile.lastModified === packFile.lastModified && !verify) {
+    pack = cache.pack;
+  } else {
+    pack = await readEntry(packName, packHandle, packFile);
+    validatePack(pack);
+    if (packName !== `${packPrefix}${pack.id}.json`) throw new Error('The shared pack filename does not match its pack identifier.');
+    if (cache?.packName === packName && JSON.stringify(cache.pack) !== JSON.stringify(pack)) {
+      throw new Error('The published pack was edited in place. Ask the lead to publish the revision in a new folder.');
+    }
+  }
+  const journal = await folder.getDirectoryHandle(journalName);
+  const files = await entries(journal, eventPrefix);
+  const currentNames = new Set(files.map(([name]) => name));
+  const prior = cache?.packName === packName ? cache.records : new Map();
+  if ([...prior.keys()].some(name => !currentNames.has(name))) {
+    throw new Error('A previously synced decision file is missing. Ask the lead to check the shared folder before continuing.');
+  }
+  const records = new Map(prior);
+  const queue = verify ? files : files.filter(([name]) => !prior.has(name));
+  // A normal refresh enumerates filenames but reads only new immutable records.
+  // Explicit verification also checks that known records have not been replaced.
+  for (let i = 0; i < queue.length; i += 24) {
+    for (const [name, event] of await Promise.all(queue.slice(i, i + 24).map(async ([name, handle]) => {
+      const event = await readEntry(name, handle);
+      if (name !== `${eventPrefix}${event?.id}.json`) throw new Error(`Shared record “${name}” has a mismatched identifier.`);
+      if (prior.has(name) && JSON.stringify(prior.get(name)) !== JSON.stringify(event)) {
+        throw new Error(`Shared record “${name}” was edited outside DC Wizard. Ask the lead to check the shared folder before continuing.`);
+      }
+      return [name, event];
+    }))) records.set(name, event);
+  }
+  const events = [...records.values()].sort((a, b) => compare(a.id, b.id));
+  const state = { folder, pack, events, ...deriveSharedReview(pack, events), lastSyncedAt: new Date().toISOString() };
+  if (!cache || started >= cache.started) {
+    const newest = readCache.get(folder);
+    if (!newest || started >= newest.started) readCache.set(folder, { started, packName, packFile, pack, records });
+  }
+  return state;
+}
+
+export function sharedSheetReviewBasis(state, sheetKey) {
+  return [...Object.values(state.corrections ?? {}), ...Object.values(state.decisions ?? {})]
+    .filter(event => event.sheetKey === sheetKey).map(event => event.id).sort(compare);
+}
+
+function prepareEvent(current, expectedPack, action, context) {
+  const { pack } = current;
+  if (pack.id !== expectedPack?.id || pack.version !== expectedPack?.version) {
+    throw new Error('The shared pack changed. Reopen the published pack before saving.');
+  }
+  const event = {
+    type: 'dcw-shared-review-event', format, id: globalThis.crypto.randomUUID(), packId: pack.id, packVersion: pack.version,
+    at: new Date().toISOString(), kind: action.kind, actor: cleanName(action.actor), sheetKey: action.sheetKey,
+    basis: action.basis ?? null,
+  };
+  if (action.resolve !== undefined) event.resolve = [...action.resolve].sort(compare);
+  if (event.kind === 'assign') event.assignee = cleanName(action.assignee);
+  else {
+    const latestAssignment = current.assignmentEvents[event.sheetKey]?.id ?? null;
+    event.assignmentBasis = own(action, 'assignmentBasis') ? action.assignmentBasis : latestAssignment;
+    if (event.assignmentBasis !== latestAssignment || current.conflicts.some(item => item.kind === 'assign' && item.sheetKey === event.sheetKey) && event.actor !== pack.lead) {
+      throw new Error('This drawing’s assignment changed. Refresh the shared pack before saving.');
+    }
+    if (event.actor !== pack.lead && current.assignments[event.sheetKey] !== event.actor) {
+      throw new Error('This drawing is no longer assigned to you. Refresh your queue or ask the lead.');
+    }
+    if (event.kind === 'confirm') {
+      event.confirmed = action.confirmed;
+      if (action.reviewBasis !== undefined) event.reviewBasis = [...action.reviewBasis].sort(compare);
+      if (event.confirmed && event.reviewBasis !== undefined &&
+          JSON.stringify(event.reviewBasis) !== JSON.stringify(sharedSheetReviewBasis(current, event.sheetKey))) {
+        throw new Error('The drawing review changed before confirmation. Refresh and review the latest decisions.');
+      }
+    }
+    else {
+      event.issueKey = action.issueKey;
+      if (event.kind === 'correction') event.correction = { field: action.correction?.field, value: action.correction?.value };
+      else event.decision = { outcome: event.kind === 'return' ? 'return' : action.decision?.outcome, reason: action.decision?.reason ?? '' };
+    }
+  }
+  const problem = validateEvent(pack, context, event);
+  if (problem) throw new Error(problem);
+  const kind = scopeOf(event.kind), key = targetOf(event);
+  const conflict = current.conflicts.find(item => item.kind === kind && item.key === key);
+  const head = (kind === 'assign' ? current.assignmentEvents :
+    kind === 'correction' ? current.corrections : kind === 'confirm' ? current.confirmations : current.decisions)[key];
+  if (conflict) {
+    if (JSON.stringify(event.resolve) !== JSON.stringify(conflict.events.map(item => item.id).sort(compare))) {
+      throw new Error('Conflicting actions are on hold. Ask the lead to resolve them before saving.');
+    }
+  } else if (event.resolve !== undefined || event.basis !== (head?.id ?? null)) throw new Error(advanceError);
+  return event;
+}
+
+export async function writeSharedReviewEvents(folder, expectedPack, actions) {
+  if (!Array.isArray(actions) || !actions.length || actions.length > 5000) {
+    throw new Error('Choose between one and 5,000 review actions.');
+  }
+  const current = await readSharedReview(folder);
+  const context = validatePack(current.pack);
+  const events = actions.map(action => prepareEvent(current, expectedPack, action, context));
+  if (new Set(events.map(event => JSON.stringify([scopeOf(event.kind), targetOf(event)]))).size !== events.length) {
+    throw new Error('This batch contains two actions for the same review target. Nothing was written.');
+  }
+  const journal = await folder.getDirectoryHandle(journalName);
+  const saved = [], failed = [];
+  for (let i = 0; i < events.length; i += 6) {
+    const batch = events.slice(i, i + 6);
+    const writes = await Promise.allSettled(batch.map(event =>
+      writeNewFile(journal, `${eventPrefix}${event.id}.json`, event)));
+    for (const [index, write] of writes.entries()) {
+      if (write.status === 'fulfilled') saved.push(batch[index]);
+      else failed.push({ event: batch[index], error: write.reason });
+    }
+  }
+  if (failed.length) {
+    throw Object.assign(new Error(`${saved.length} of ${events.length} changes were confirmed saved. Refresh before retrying the rest. ${failed[0].error.message ?? ''}`), { saved, failed });
+  }
+  return saved;
+}
+
+export async function writeSharedReviewEvent(folder, expectedPack, action) {
+  return (await writeSharedReviewEvents(folder, expectedPack, [action]))[0];
+}

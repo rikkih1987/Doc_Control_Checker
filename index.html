@@ -25,6 +25,7 @@
         </div>
         <div class="actions">
           <label class="file-button">Open session<input id="open-session" type="file" accept=".json" aria-label="Open session"></label>
+          <button type="button" id="open-shared-review">Open shared review</button>
           <button type="button" id="save-session" class="save-action">Save session</button>
         </div>
       </nav>
@@ -77,6 +78,12 @@
               <h3 id="profile-heading" class="section-heading">Project profile</h3>
               <label class="stack">Choose profile<select id="saved-profiles" aria-label="Choose profile"></select></label>
               <p class="hint" id="profile-file"></p>
+              <details class="section-card" id="review-roster-settings">
+                <summary>Review team (optional)</summary>
+                <p class="hint">Used only when you share a review. These names are self-declared, not Windows sign-in.</p>
+                <label class="stack">Lead name<input type="text" id="review-lead-name" maxlength="80" placeholder="e.g. Rikki Hartigan"></label>
+                <label class="stack">Reviewer names, one per line<textarea id="review-roster-names" rows="3" maxlength="1800" placeholder="Alex Morgan"></textarea></label>
+              </details>
               <div class="actions">
                 <button id="save-profile" class="save-action" type="button">Save profile</button>
                 <button id="edit-profile" type="button">Edit profile name</button>
@@ -140,11 +147,18 @@
                   <div id="extra-checks"></div>
                   <p class="hint">Save individual checks to this list, then apply the project rules below.</p>
                 </fieldset>
-                  <p class="hint" id="matching-template"></p>
-                  <details class="section-card">
-                    <summary id="matching-text" class="section-heading">Matching text</summary>
-                    <p class="hint">Choose whether each phrase identifies the layout, verifies the extracted sheet or does both.</p>
-                    <button id="add-match" type="button">Add matching phrase</button>
+                  <details class="section-card" id="drawing-packages-settings">
+                    <summary class="section-heading">Drawing packages</summary>
+                    <p class="hint">Group drawings by phrases found in PDF text or OCR. A drawing can join several packages. No match leaves it unpackaged and never fails a drawing check.</p>
+                    <div id="drawing-package-list"></div>
+                    <div class="actions"><button id="add-drawing-package" type="button">Add package</button><button id="reclassify-drawing-packages" type="button">Refresh package groups</button></div>
+                    <p class="hint">Apply project rules first. Refresh package groups uses connected PDFs without re-extracting fields or resetting review decisions.</p>
+                  </details>
+                  <details class="section-card" id="legacy-matching-settings" hidden>
+                    <summary id="matching-text" class="section-heading">Saved layout identification</summary>
+                    <p class="hint" id="matching-template"></p>
+                    <p class="hint">Older layout phrases still identify the template where configured. They no longer raise drawing-check issues. Create package rules above for grouping.</p>
+                    <button id="add-match" type="button" hidden>Add legacy layout phrase</button>
                     <div id="match-fields"></div>
                   </details>
                 <details class="section-card" id="reference-section">
@@ -190,6 +204,8 @@
             <div><h2 id="results-title">Review</h2><p class="hint" id="results-summary"></p></div>
             <div class="actions"><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button></div>
           </div>
+          <div id="shared-review-tools"></div>
+          <p id="package-grouping-status" class="register-note hint" role="status" hidden>Package rules changed. In Step 2, choose Refresh package groups to regroup connected drawings without clearing reviews.</p>
           <div id="review-counts" class="review-counts" aria-label="Issue summary"></div>
           <nav class="review-modes" aria-label="Review views">
             <button type="button" id="review-issues-tab" aria-pressed="true">Issues</button>
@@ -198,12 +214,13 @@
           </nav>
           <div class="review-tools" aria-label="Search and filter review">
             <label class="review-search">Search<input id="review-search" type="search" placeholder="Drawing no., title, filename or issue"></label>
-            <label id="review-state-label">Decision<select id="review-state"><option value="attention">Needs attention</option><option value="">All decisions</option><option value="open">Open</option><option value="approve">Approved</option><option value="reject">Rejected</option><option value="ignore">Ignored</option></select></label>
+            <label id="review-state-label">Decision<select id="review-state"><option value="attention">Needs attention</option><option value="">All decisions</option><option value="open">Open</option><option value="approve">Approved</option><option value="reject">Rejected</option><option value="return">Returned to lead</option><option value="ignore">Ignored</option></select></label>
             <label id="review-severity-label">Severity<select id="review-severity"><option value="">All severities</option><option value="blocking">Blocking</option><option value="warning">Warnings</option><option value="skipped">Skipped</option></select></label>
             <label>Revision<select id="review-revision"></select></label>
             <label>Template<select id="review-template"></select></label>
+            <label id="review-package-label">Package<select id="review-package"></select></label>
             <label id="review-discipline-label" hidden>Discipline<select id="review-discipline"></select></label>
-            <label id="review-group-label">Group by<select id="review-group"><option value="check">Check type</option><option value="severity">Severity</option><option value="template">Template</option><option value="revision">Revision</option><option value="discipline">Discipline</option></select></label>
+            <label id="review-group-label">Group by<select id="review-group"><option value="check">Check type</option><option value="severity">Severity</option><option value="template">Template</option><option value="revision">Revision</option><option value="discipline">Discipline</option><option value="package">Package</option></select></label>
             <button type="button" id="review-clear">Reset filters</button>
           </div>
           <div id="review-issues-pane">
@@ -255,7 +272,7 @@
             </div>
           </div>
           <p id="prior-pack-status" class="register-note" hidden></p>
-          <div class="actions"><label>Sort drawings <select id="review-drawing-sort"><option value="number">Drawing number</option><option value="title">Title</option><option value="revision">Revision</option><option value="issues">Most open issues</option></select></label><label>Group drawings <select id="review-drawing-group"><option value="">None</option><option value="template">Template</option><option value="revision">Revision</option><option value="discipline">Discipline</option></select></label><details id="review-drawing-columns"><summary>Columns</summary><div id="review-column-options"></div></details><button type="button" id="review-drawing-export">Export filtered CSV</button></div>
+          <div class="actions"><label>Sort drawings <select id="review-drawing-sort"><option value="number">Drawing number</option><option value="title">Title</option><option value="revision">Revision</option><option value="issues">Most open issues</option></select></label><label>Group drawings <select id="review-drawing-group"><option value="">None</option><option value="template">Template</option><option value="revision">Revision</option><option value="discipline">Discipline</option><option value="package">Package</option></select></label><details id="review-drawing-columns"><summary>Columns</summary><div id="review-column-options"></div></details><button type="button" id="review-drawing-export">Export filtered CSV</button></div>
           <p id="register-empty" class="register-note" hidden></p>
           <div class="table-wrap"><table id="results-table"><thead><tr id="result-headers"></tr></thead><tbody id="result-rows"></tbody></table></div>
           <div class="review-pager"><button id="review-drawing-prev" type="button">Previous</button><span id="review-drawing-page" aria-live="polite"></span><button id="review-drawing-next" type="button">Next</button></div>
