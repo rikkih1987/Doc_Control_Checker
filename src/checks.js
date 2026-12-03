@@ -1,3 +1,4 @@
+import { numberSegmentIssue, parseNumberSegments } from './number-format.js';
 import { presenceFields } from './presence-fields.js';
 import { parseReferenceMapping } from './reference-mapping.js';
 import { sizeCheck } from './sheet-size.js';
@@ -61,7 +62,7 @@ export function parseRules(value = {}) {
   });
   return {
     required: list(value.required ?? defaultRules.required).map(id => id.toLowerCase()).filter(id => fields.some(field => field.id === id)),
-    masks, filenameMasks, revisions: list(value.revisions), statuses: list(value.statuses),
+    masks, numberSegments: parseNumberSegments(value.numberSegments), filenameMasks, revisions: list(value.revisions), statuses: list(value.statuses),
     filename: ['off', 'number', 'both'].includes(value.filename) ? value.filename : defaultRules.filename,
     columns, columnsConfigured, extraChecks, referenceMapping: parseReferenceMapping(value.referenceMapping),
   };
@@ -80,6 +81,7 @@ function matchesMask(value, mask) {
 
 export function validFormat(value, id, rules) {
   const text = canonical(value);
+  if (id === 'number' && rules.numberSegments?.length) return !numberSegmentIssue(text, rules.numberSegments);
   if (id === 'number' && rules.masks.length) return rules.masks.some(mask => matchesMask(text, mask));
   if (id === 'revision' && rules.revisions.length) return rules.revisions.includes(text);
   if (id === 'status' && rules.statuses.length) return rules.statuses.includes(text);
@@ -89,7 +91,7 @@ export function validFormat(value, id, rules) {
 const confusable = { O: '0', '0': 'O', I: '1', L: '1', '1': 'IL', B: '8', '8': 'B', S: '5', '5': 'S', Z: '2', '2': 'Z' };
 
 export function ocrSuggestion(text, id, rules) {
-  const constraints = { number: rules.masks, revision: rules.revisions, status: rules.statuses }[id];
+  const constraints = { number: rules.numberSegments?.length ? rules.numberSegments : rules.masks, revision: rules.revisions, status: rules.statuses }[id];
   const value = canonical(text);
   if (!constraints?.length || !value || value.length > 100 || validFormat(value, id, rules)) return '';
   const candidates = new Set();
@@ -162,7 +164,9 @@ export function checkRegister(rows, rules, baseline, previousPack) {
       const current = valueOf(row, id);
       const source = row.values[id];
       if (!current.trim() && (isCustomField(id) ? required : rules.required.includes(id))) flag(id, `${label} is required.`, `${label} required`);
-      else if (current.trim() && !validFormat(current, id, rules)) flag(id, `${label} does not match the project rules.`, `${label} project rules`);
+      else if (current.trim() && !validFormat(current, id, rules)) flag(id,
+        (id === 'number' && numberSegmentIssue(current, rules.numberSegments)) || `${label} does not match the project rules.`,
+        `${label} project rules`);
       if (source?.review && source.override === undefined) flag(id, `Check ${label.toLowerCase()} from ${source.source}.`, `${label} extraction review`, false);
       for (const check of rules.extraChecks ?? []) {
         if (check.field !== ruleFieldKey({ id, label })) continue;
