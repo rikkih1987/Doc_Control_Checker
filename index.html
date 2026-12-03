@@ -126,8 +126,8 @@
             <section id="verification-settings" aria-labelledby="step-verification" hidden>
               <form id="project-form">
                 <h3 class="section-heading">Drawing checks</h3>
-                <fieldset><legend>Required drawing fields</legend><div id="required-fields"></div></fieldset>
-                <fieldset><legend>Additional checks</legend>
+                <fieldset><legend>Checks to run</legend>
+                  <p id="no-drawing-checks" class="hint">No checks configured. Add a check, choose a drawing field or PDF property, and set its rule.</p>
                   <div id="extra-checks"></div>
                   <button type="button" id="add-check">Add check</button>
                 </fieldset>
@@ -162,40 +162,6 @@
                     </fieldset>
                     <div id="reference-preview" class="reference-preview" aria-live="polite"></div>
                     <button type="button" id="apply-reference" class="save-action selection-action">Use mapped register</button>
-                  </div>
-                </details>
-                <details class="section-card"><summary class="section-heading">Advanced options</summary>
-                  <fieldset>
-                    <legend>Drawing number format</legend>
-                    <p class="hint">Add segments to build a format. Each segment can use allowed codes, a mask or a fixed-length number range. A condition can override its default rule based on an earlier segment.</p>
-                    <div id="number-masks-settings">
-                  <label class="stack">Drawing number masks <input name="masks" placeholder="e.g. RX-HDR-@@-##-DR-S-####"></label>
-                  <p class="hint">Optional format check for the extracted drawing number. Leave blank if numbers vary. Use # for a digit, @ for a letter, ? for either and a trailing * for any suffix. Separate alternatives with commas.</p>
-                    </div>
-                    <div id="number-segments"></div>
-                    <button id="add-number-segment" type="button">Add segment</button>
-                    <p class="hint">Segment rules take precedence over the drawing number mask. PDF filename rules are configured separately below.</p>
-                    <div class="number-rule-inputs">
-                      <label class="stack">Test drawing number <input id="number-test-input" placeholder="A-1500-01"></label>
-                      <button id="test-number-format" type="button">Test segments</button>
-                    </div>
-                    <p id="number-test-result" class="hint" role="status"></p>
-                  </fieldset>
-                  <label class="stack">Allowed revisions <input name="revisions" placeholder="e.g. P01, P02, C01"></label>
-                  <label class="stack">Allowed statuses <input name="statuses" placeholder="e.g. S0, S2, A1"></label>
-                  <div class="stack">
-                    <div class="field-heading">
-                      <label for="filename-masks">PDF filename masks</label>
-                      <button class="context-help" type="button" aria-label="Help with PDF filename masks" data-help="Checks the whole filename before .pdf. Use # for digits, @ for letters, ? for either and an optional trailing * for any suffix. Separate masks with commas.">?</button>
-                    </div>
-                    <input id="filename-masks" name="filenameMasks" placeholder="e.g. RX-HDR-@@-##-DR-S-####_P##">
-                  </div>
-                  <div class="stack">
-                    <div class="field-heading">
-                      <label for="filename-check">Title block and filename cross-check</label>
-                      <button class="context-help" type="button" aria-label="Help with the filename cross-check" data-help="Compares the filename with drawing values read from the title block on single-sheet PDFs. Filename masks still apply when this check is off.">?</button>
-                    </div>
-                    <select id="filename-check" name="filename"><option value="number">Drawing number and recognisable revision suffix</option><option value="both">Require drawing number and revision</option><option value="off">Off</option></select>
                   </div>
                 </details>
                 <fieldset><legend>Drawing field export columns</legend>
@@ -377,7 +343,6 @@
             <option value="text">Text or multiple lines</option><option value="line">Single line</option>
           </select></label>
           <label id="capture-read-mode-label" class="stack">Reading mode<select id="capture-read-mode"></select></label>
-          <label id="capture-required-label"><input type="checkbox" id="capture-required"> Required on this layout</label>
           <p id="capture-editor-error" class="review" role="alert" hidden></p>
           <div class="actions editor-actions">
             <button type="submit" class="primary">Apply</button>

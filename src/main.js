@@ -1,10 +1,10 @@
 import { encodeSetupDrawing, readProfileDrawing, serialiseProfileDrawing } from './profile-drawing.js';
 import { fetchReferenceFile, referenceAddress } from './reference-link.js';
-import { createNumberFormatEditor } from './number-format-editor.js';
+import { editNumberSegments } from './number-format-editor.js';
 import { compareAgainstReference, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, verifyMatchingText } from './extraction.js';
-import { canonical, captureFields, checkKinds, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
+import { canonical, captureFields, checkConfiguredDrawings, checkOptions, checkRegister, defaultRules, filenameCheck, fields, metadataFields, ocrSuggestion, parseDrawingCheck, parseRules, reviewFields, ruleFieldKey, testDrawingCheck, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, storageKey, toCsv, workspaceKey } from './templates.js';
 import { exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
 
@@ -17,11 +17,9 @@ import { blockingIssues, decisionFor, issueKey, openIssues, saveDecision } from 
 import { recognisePresence } from './key-recognition.js';
 import { presenceFields, presenceLabel } from './presence-fields.js';
 import { installHelp, updateStepHelp } from './help.js';
-import { paperSizes, pdfSizeLabel, sheetSizeField, sizeCheck } from './sheet-size.js';
+import { paperSizes, pdfSizeLabel, sheetSizeField } from './sheet-size.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
-const numberFormat = createNumberFormatEditor(ui['number-segments'], ui['number-masks-settings'], ui['number-test-result'],
-  ui['number-test-input'], ui['test-number-format'], ui['add-number-segment']);
 ui['capture-read-mode'].replaceChildren(...Object.entries(readModes).map(([mode, label]) => new Option(label, mode)));
 ui['sheet-format'].append(...Object.keys(paperSizes).map(size => new Option(size, size)));
 const resultsPanel = document.querySelector('.results');
@@ -204,7 +202,7 @@ function drawSetup() {
     item.append(open, remove);
     const failure = filenameCheck(input.name, rules);
     if (failure) item.append(cell('p', failure, 'review filename-warning'));
-    else if (rules.filenameMasks.length) item.append(cell('p', 'Filename matches profile', 'hint filename-warning'));
+    else if (rules.drawingChecks.some(check => check.field === 'filename' && ['allowed', 'mask', 'segments'].includes(check.kind))) item.append(cell('p', 'Filename matches profile', 'hint filename-warning'));
     return item;
   }));
   ui.fields.replaceChildren(...template.fields.map(captureControls),
@@ -829,6 +827,7 @@ function updateRuleControls() {
   ui['column-field'].disabled = busy || ui['column-field'].options.length < 2;
   ui['add-column'].disabled = busy || !ui['column-field'].value;
   ui['add-check'].disabled = busy || checkDraft.length >= 100;
+  for (const control of ui['extra-checks'].querySelectorAll('[data-test-pack]')) control.disabled = busy || !results.length;
 }
 
 function drawRuleColumns() {
@@ -871,44 +870,89 @@ function drawRuleColumns() {
   updateRuleControls();
 }
 
-function drawExtraChecks() {
-  const fieldsById = checkableFields();
+function drawChecks() {
+  const fieldsById = new Map([...checkableFields(), ...metadataFields.map(({ id, label }) => [id, label])]);
   ui['extra-checks'].replaceChildren(...checkDraft.map((check, index) => {
     const row = cell('fieldset', '', 'extra-check');
-    row.append(cell('legend', `Check ${index + 1}`));
+    row.append(cell('legend', fieldsById.get(check.field) ?? `Check ${index + 1}`));
     const field = document.createElement('select');
     field.setAttribute('aria-label', `Drawing field for check ${index + 1}`);
-    field.replaceChildren(...[...fieldsById].map(([id, label]) => new Option(label, id)));
-    if (!fieldsById.has(check.field)) field.append(new Option(`${check.field.slice(7)} (unavailable)`, check.field));
+    field.append(new Option('Choose a field', ''), ...[...fieldsById].map(([id, label]) => new Option(label, id)));
+    if (check.field && !fieldsById.has(check.field)) field.append(new Option(`${check.field.slice(7)} (unavailable)`, check.field));
     field.value = check.field;
-    field.addEventListener('change', () => { check.field = field.value; });
+    field.addEventListener('change', () => {
+      check.field = field.value;
+      if (!checkOptions(check.field).some(([id]) => id === check.kind)) check.kind = 'required';
+      drawChecks();
+      ui['extra-checks'].children[index].querySelector('select:nth-of-type(2)')?.focus();
+    });
     const kind = document.createElement('select');
-    kind.setAttribute('aria-label', `Type for check ${index + 1}`);
-    kind.replaceChildren(...Object.entries(checkKinds).map(([id, label]) => new Option(label, id)));
+    kind.setAttribute('aria-label', `Rule for check ${index + 1}`);
+    kind.append(...checkOptions(check.field).map(([id, label]) => new Option(label, id)));
     kind.value = check.kind;
-    const label = cell('label', 'Values or masks, separated by commas', 'stack');
-    const input = document.createElement('input');
-    input.value = check.values.join(', ');
-    input.setAttribute('aria-label', `Expected values for check ${index + 1}`);
-    input.addEventListener('input', () => { check.values = input.value.split(','); });
-    label.append(input);
-    const updateKind = () => {
-      check.kind = kind.value;
-      label.hidden = kind.value === 'required';
-      input.placeholder = kind.value === 'mask' ? 'e.g. @@, @@@' : 'e.g. LH, RB';
-    };
-    kind.addEventListener('change', updateKind);
-    updateKind();
-    const remove = button('Remove check', () => {
+    kind.addEventListener('change', () => { check.kind = kind.value; drawChecks(); });
+    const selectors = cell('div', '', 'check-selects');
+    selectors.append(field, kind);
+    row.append(selectors);
+    const feedback = cell('p', '', 'hint');
+    feedback.setAttribute('role', 'status');
+    const changed = () => { feedback.textContent = ''; drawStageStatus(); };
+    if (['mask', 'allowed'].includes(check.kind)) {
+      const label = cell('label', check.kind === 'mask' ? 'Format masks, separated by commas' : 'Allowed values, separated by commas', 'stack');
+      const input = document.createElement('input');
+      input.value = check.values.join(', ');
+      input.placeholder = check.kind === 'mask' ? 'e.g. S-#### or S-####-@@' : 'e.g. P01, P02';
+      input.addEventListener('input', () => { check.values = input.value.split(','); changed(); });
+      label.append(input);
+      row.append(label);
+    }
+    if (check.kind === 'segments') {
+      const segments = cell('div');
+      const add = cell('button', 'Add segment');
+      add.type = 'button';
+      editNumberSegments(segments, add, check.segments, changed);
+      row.append(segments, add);
+    }
+    if (['required', 'allowed', 'mask', 'segments'].includes(check.kind)) {
+      const label = cell('label', 'Test value', 'stack');
+      const sample = document.createElement('input');
+      sample.addEventListener('input', event => { event.stopPropagation(); feedback.textContent = ''; });
+      label.append(sample);
+      const test = () => {
+        try {
+          const result = testDrawingCheck(parseDrawingCheck(check), sample.value);
+          feedback.textContent = result ? `Fails. ${result}` : 'Passes.';
+        } catch (error) { feedback.textContent = error.message; }
+      };
+      sample.addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); test(); }
+      });
+      const testRow = cell('div', '', 'number-rule-inputs');
+      testRow.append(label, button('Test check', test));
+      row.append(testRow);
+    } else {
+      row.append(cell('p', 'This rule needs values from one or more extracted drawings.', 'hint'));
+    }
+    const packTest = button('Test on extracted drawings', () => {
+      try {
+        const rule = parseDrawingCheck(check);
+        const sample = ['filenameNumber', 'filenameRevision'].includes(rule.kind) ?
+          results.filter(row => row.input.pages === 1) : results;
+        if (!sample.length) { feedback.textContent = 'No applicable extracted drawings. Filename cross-checks use single-sheet PDFs.'; return; }
+        const findings = checkConfiguredDrawings(sample, { drawingChecks: [rule] });
+        const failed = findings.filter(issues => issues.length).length;
+        feedback.textContent = `${sample.length - failed} passed · ${failed} failed${failed ? ` · Example: ${findings.find(issues => issues.length)[0].text}` : ''}`;
+      } catch (error) { feedback.textContent = error.message; }
+    }, { 'data-test-pack': '' });
+    row.append(packTest, feedback);
+    row.append(button('Remove check', () => {
       checkDraft.splice(index, 1);
-      drawExtraChecks();
+      drawChecks();
       ui['add-check'].focus();
-    }, { 'aria-label': `Remove check ${index + 1}`, class: 'destructive-action' });
-    const controls = cell('div', '', 'check-selects');
-    controls.append(field, kind);
-    row.append(controls, label, remove);
+    }, { 'aria-label': `Remove check ${index + 1}`, class: 'destructive-action' }));
     return row;
   }));
+  ui['no-drawing-checks'].hidden = checkDraft.length > 0;
   updateRuleControls();
 }
 
@@ -923,41 +967,23 @@ ui['add-column'].addEventListener('click', () => {
   ui['column-settings'].lastElementChild?.querySelector('input').focus();
 });
 ui['add-check'].addEventListener('click', () => {
-  const id = [...checkableFields().keys()].find(key => key.startsWith('custom:')) ?? 'number';
-  checkDraft.push({ field: id, kind: 'required', values: [] });
-  drawExtraChecks();
+  checkDraft.push({ field: '', kind: 'required', values: [], segments: [] });
+  drawChecks();
   ui['extra-checks'].lastElementChild?.querySelector('select').focus();
 });
 
 function drawRuleForm() {
-  const form = ui['project-form'];
-  numberFormat.reset(rules.numberSegments);
-  for (const name of ['masks', 'filenameMasks', 'revisions', 'statuses']) form.elements[name].value = rules[name].join(', ');
-  form.elements.filename.value = rules.filename;
-  ui['required-fields'].replaceChildren(...fields.map(({ id, label }) => {
-    const item = document.createElement('label');
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.name = 'required';
-    input.value = id;
-    input.checked = rules.required.includes(id);
-    item.append(input, cell('span', label));
-    return item;
-  }));
   columnDraft = structuredClone(rules.columns);
   columnsEdited = false;
-  checkDraft = structuredClone(rules.extraChecks ?? []);
+  checkDraft = structuredClone(rules.drawingChecks);
   drawRuleColumns();
-  drawExtraChecks();
+  drawChecks();
 }
 
 function readRuleForm() {
-  const data = new FormData(ui['project-form']);
-  const split = name => String(data.get(name) ?? '').split(',');
   const next = parseRules({
-    required: data.getAll('required'), masks: split('masks'), numberSegments: numberFormat.read(), filenameMasks: split('filenameMasks'), revisions: split('revisions'),
-    statuses: split('statuses'), filename: data.get('filename'), columns: columnsEdited ? columnDraft : rules.columns,
-    columnsConfigured: columnsEdited || rules.columnsConfigured, extraChecks: checkDraft, referenceMapping: rules.referenceMapping,
+    drawingChecks: checkDraft, columns: columnsEdited ? columnDraft : rules.columns,
+    columnsConfigured: columnsEdited || rules.columnsConfigured, referenceMapping: rules.referenceMapping,
   });
   validateExportHeadings(next);
   return next;
@@ -990,7 +1016,7 @@ function setProfileTab(next) {
   if (next === 'verification') {
     drawReferenceStatus();
     drawRuleColumns();
-    drawExtraChecks();
+    drawChecks();
   }
   if (step === 'template') updateStepHelp(next === 'verification' ? 'verification' : 'template');
   updateControls();
@@ -1163,7 +1189,7 @@ function sheetSizeSummary(row) {
   const { printed, pdf, box } = row.sheetSize;
   return [
     printed ? `Printed ${printed.code} · ${describeReadSource(fieldReading(row, 'sheetSize'))}` : box ? 'Printed size unread' : '',
-    `PDF ${pdfSizeLabel(pdf)}`, sizeCheck(row.sheetSize),
+    `PDF ${pdfSizeLabel(pdf)}`,
   ].filter(Boolean).join(' · ');
 }
 
@@ -1533,7 +1559,7 @@ function drawStageStatus() {
   if (profileName) {
     try {
       const pending = !busy && JSON.stringify(readRuleForm()) !== JSON.stringify(rules);
-      verification = pending ? ['Apply rule changes', 'todo'] : referenceDraftPending ? ['Confirm register mapping', 'todo'] : ['Rules ready', 'ready'];
+      verification = pending ? ['Apply rule changes', 'todo'] : referenceDraftPending ? ['Confirm register mapping', 'todo'] : rules.drawingChecks.length ? ['Rules ready', 'ready'] : ['No checks configured', 'todo'];
     } catch {
       verification = ['Check rule settings', 'todo'];
     }
@@ -2298,7 +2324,7 @@ onFile('import-profile', async file => {
   if (new Set(layouts.map(layout => canonical(layout.name))).size !== layouts.length) {
     throw new Error('The profile contains templates with duplicate names.');
   }
-  const importedRules = parseRules(data.rules);
+  const importedRules = parseRules(data.rules, layouts);
   validateExportHeadings(importedRules);
   if (busy || !window.confirm(`Apply “${data.name}” to this workspace? This replaces its project rules and saved templates.`)) return;
   const profile = { name: data.name.trim().slice(0, 80), templates: layouts, rules: importedRules, setupDrawing: data.setupDrawing };
@@ -2528,7 +2554,6 @@ function openCaptureEditor(field) {
   ui['capture-colour'].value = field?.colour ?? fieldColour(template.fields.length);
   ui['capture-format'].value = field?.format ?? 'text';
   ui['capture-read-mode'].value = field?.readMode ?? 'auto';
-  ui['capture-required'].checked = field?.required ?? false;
   ui['remove-capture-field'].hidden = !field || fixed;
   ui['capture-editor-error'].hidden = true;
   updateCaptureEditor();
@@ -2539,7 +2564,6 @@ function openCaptureEditor(field) {
 function updateCaptureEditor() {
   const custom = editCapture ? isCustomField(editCapture.id) : ui['capture-kind'].value === 'custom';
   ui['capture-format-label'].hidden = !custom;
-  ui['capture-required-label'].hidden = !custom;
 }
 
 ui['capture-kind'].addEventListener('change', () => {
@@ -2579,7 +2603,7 @@ ui['capture-editor-form'].addEventListener('submit', event => {
   updated.readMode = ui['capture-read-mode'].value;
   if (isCustomField(id)) {
     updated.format = ui['capture-format'].value;
-    updated.required = ui['capture-required'].checked;
+
   }
   if (field) entries[entries.indexOf(field)] = updated;
   else entries.push(updated);
@@ -2733,7 +2757,7 @@ async function applyProfile(profile, confirmed = false) {
   quick = false;
   bulkSelection.clear();
   templates = structuredClone(profile.templates);
-  rules = parseRules(profile.rules);
+  rules = parseRules(profile.rules, templates);
   clearPreviousPack();
   baseline = null;
   comparisonMapping = null;
@@ -3102,9 +3126,9 @@ try {
   const saved = localStorage.getItem(workspaceKey);
   if (saved) {
     const settings = JSON.parse(saved);
-    rules = parseRules(settings.rules);
-    setProfileName(settings.profileName);
     templates = settings.templates.map(parseTemplate);
+    rules = parseRules(settings.rules, templates);
+    setProfileName(settings.profileName);
   } else {
     const legacy = localStorage.getItem(storageKey);
     if (legacy) templates = [parseTemplate(JSON.parse(legacy))];

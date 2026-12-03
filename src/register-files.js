@@ -190,7 +190,8 @@ function registerRows(rows, rules) {
         return decision ? [`${issue.text} · ${decision.outcome} · ${decision.reason} · ${decision.at}`] : [];
       }).join('\n'), row.input.path ?? '',
       row.sheetSize?.printed?.code ?? '', row.sheetSize?.printed?.source === 'OCR' ? describeReadSource({ ...row.sheetSize.printed, source: `OCR · ${row.sheetSize.printed.confidence}%` }) : row.sheetSize?.printed?.source ?? '', pdfSizeLabel(row.sheetSize?.pdf),
-      sizeCheck(row.sheetSize) || (row.sheetSize?.printed ? 'Matches' : ''),
+      rules.drawingChecks.some(check => check.kind === 'printedSize') ?
+        sizeCheck(row.sheetSize) || (row.sheetSize?.printed && row.sheetSize?.pdf ? 'Matches' : 'Printed or measured PDF size is missing') : '',
       (row.matchingText ?? []).map(result => `${row.template?.criteria?.[result.index]?.text ?? ''} · ${result.status} · ${result.source}`).join('\n'),
       ...auditFields.flatMap(({ id }) => [row.values[rowField(id)]?.value ?? '', describeReadSource(row.values[rowField(id)])]),
       ...[...automaticCustom.keys()].flatMap(label => {
@@ -320,7 +321,8 @@ export function parseSession(data) {
     ...rowFields(row),
     sourceRow: Number.isSafeInteger(row?.sourceRow) && row.sourceRow > 0 ? row.sourceRow : undefined,
   })).filter(row => row.number) : null;
-  return { inputs: [...inputs.values()], rows, rules: parseRules(data.rules), templates: data.templates.map(parseTemplate), baseline,
+  const templates = data.templates.map(parseTemplate);
+  return { inputs: [...inputs.values()], rows, rules: parseRules(data.rules, templates), templates, baseline,
     comparisonMapping: parseReferenceMapping(data.comparisonMapping),
     expected: expectedPdfNames(Array.isArray(data.expected) ? data.expected.join('\n') : '') };
 }

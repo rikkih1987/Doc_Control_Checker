@@ -1,7 +1,7 @@
 import { numberSegmentIssue, parseNumberSegments } from './number-format.js';
 import { presenceFields } from './presence-fields.js';
 import { parseReferenceMapping } from './reference-mapping.js';
-import { sizeCheck } from './sheet-size.js';
+import { pdfPaperSize, pdfSizeLabel, sizeCheck } from './sheet-size.js';
 import { fieldColour, isCustomField } from './layout-fields.js';
 
 export const fields = [
@@ -25,21 +25,65 @@ export const canonical = value => String(value ?? '').normalize('NFKC').trim().r
 export const ruleFieldKey = field => isCustomField(field.id) ? `custom:${canonical(field.label)}` : field.id;
 export const isRuleField = id => typeof id === 'string' && (fields.some(field => field.id === id) ||
   /^custom:.{1,80}$/u.test(id));
-export const checkKinds = { required: 'Required value', allowed: 'Allowed values', mask: 'Matches a format' };
+export const metadataFields = [
+  { id: 'filename', label: 'PDF filename' },
+  { id: 'pdfSize', label: 'Measured PDF size' },
+  { id: 'sheetSize', label: 'Printed sheet size' },
+  { id: 'history', label: 'Revision history' },
+  ...presenceFields,
+];
+export const checkKinds = {
+  required: 'Has a value', allowed: 'Equals an allowed value', mask: 'Matches a format mask',
+  segments: 'Matches a segmented format', unique: 'Is unique in the pack',
+  filenameNumber: 'Matches the drawing number in the title block',
+  filenameRevision: 'Matches drawing number and revision',
+  printedSize: 'Matches the measured PDF size', historyRevision: 'Matches the title-block revision',
+};
 const maskPattern = /^[A-Z0-9#@?_. /-]{1,100}\*?$/;
 export const valueOf = (row, id) => row.values[id]?.override ?? row.values[id]?.value ?? '';
-export const defaultRules = {
-  required: fields.map(field => field.id), masks: [], filenameMasks: [], revisions: [], statuses: [],
-  filename: 'number', columns: fields.map(field => ({ id: field.id, label: field.label })),
-};
+export const defaultRules = { drawingChecks: [], columns: fields.map(field => ({ id: field.id, label: field.label })) };
 const list = value => [...new Set((Array.isArray(value) ? value : []).map(canonical).filter(Boolean))].slice(0, 200);
+const fileStem = value => canonical(value).replace(/\.PDF$/, '');
 
-export function parseRules(value = {}) {
-  const masks = list(value.masks);
-  const filenameMasks = list(value.filenameMasks).map(mask => mask.replace(/\.PDF$/, ''));
-  if ([...masks, ...filenameMasks].some(mask => !maskPattern.test(mask))) {
-    throw new Error('Use letters, digits, separators, #, @, ?, and an optional trailing * in drawing number and filename masks.');
+export function checkOptions(field) {
+  return Object.entries(checkKinds).filter(([kind]) =>
+    !['unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(kind) ||
+    kind === 'unique' && field === 'number' ||
+    ['filenameNumber', 'filenameRevision'].includes(kind) && field === 'filename' ||
+    kind === 'printedSize' && field === 'sheetSize' || kind === 'historyRevision' && field === 'history');
+}
+
+export function parseDrawingCheck(check) {
+  const { field, kind } = check ?? {};
+  if ((!isRuleField(field) && !metadataFields.some(item => item.id === field)) ||
+      !checkOptions(field).some(([option]) => option === kind)) throw new Error('Choose a field and rule for each drawing check.');
+  const values = ['allowed', 'mask'].includes(kind) ? list(check.values).map(value => field === 'filename' ? fileStem(value) : value) : [];
+  if (['allowed', 'mask'].includes(kind) && !values.length) throw new Error('Enter at least one allowed value or format mask.');
+  if (kind === 'mask' && values.some(value => !maskPattern.test(value))) {
+    throw new Error('Use letters, digits, separators, #, @, ? and an optional trailing * in masks.');
   }
+  const segments = kind === 'segments' ? parseNumberSegments(check.segments) : [];
+  if (kind === 'segments' && !segments.length) throw new Error('Add at least one segment to build the format.');
+  return { field, kind, values, segments };
+}
+
+function migrateDrawingChecks(value, layouts) {
+  const checks = [...(Array.isArray(value.extraChecks) ? value.extraChecks : [])];
+  const add = (field, kind, options = {}) => checks.push({ field, kind, ...options });
+  for (const field of list(value.required).map(id => id.toLowerCase()).filter(id => fields.some(field => field.id === id))) add(field, 'required');
+  if (value.numberSegments?.length) add('number', 'segments', { segments: value.numberSegments });
+  else if (list(value.masks).length) add('number', 'mask', { values: value.masks });
+  for (const [field, values] of [['revision', value.revisions], ['status', value.statuses], ['filename', value.filenameMasks]]) {
+    if (list(values).length) add(field, field === 'filename' ? 'mask' : 'allowed', { values });
+  }
+  if (value.filename === 'number' || value.filename === 'both') add('filename', value.filename === 'both' ? 'filenameRevision' : 'filenameNumber');
+  for (const layout of layouts) {
+    for (const field of reviewFields(layout).filter(field => field.required && isCustomField(field.id))) add(ruleFieldKey(field), 'required');
+  }
+  return checks;
+}
+
+export function parseRules(value = {}, layouts = []) {
   const columnsConfigured = value.columnsConfigured === true;
   const columns = (Array.isArray(value.columns) ? value.columns : defaultRules.columns)
     .filter(column => isRuleField(column?.id))
@@ -52,20 +96,10 @@ export function parseRules(value = {}) {
   if (new Set(columns.map(column => canonical(column.label))).size !== columns.length) {
     throw new Error('Use a different export heading for each field.');
   }
-  const extraChecks = (Array.isArray(value.extraChecks) ? value.extraChecks : []).slice(0, 100).map(check => {
-    const { field, kind } = check ?? {};
-    if (!isRuleField(field) || !Object.hasOwn(checkKinds, kind)) throw new Error('Choose a drawing field and check type for every additional check.');
-    const values = kind === 'required' ? [] : list(check.values);
-    if (kind !== 'required' && !values.length) throw new Error('Enter values or masks for each configured check.');
-    if (kind === 'mask' && values.some(mask => !maskPattern.test(mask))) throw new Error('Use #, @, ?, letters, digits and separators in format checks. A * is allowed at the end.');
-    return { field, kind, values };
-  });
-  return {
-    required: list(value.required ?? defaultRules.required).map(id => id.toLowerCase()).filter(id => fields.some(field => field.id === id)),
-    masks, numberSegments: parseNumberSegments(value.numberSegments), filenameMasks, revisions: list(value.revisions), statuses: list(value.statuses),
-    filename: ['off', 'number', 'both'].includes(value.filename) ? value.filename : defaultRules.filename,
-    columns, columnsConfigured, extraChecks, referenceMapping: parseReferenceMapping(value.referenceMapping),
-  };
+  const configured = Array.isArray(value.drawingChecks) ? value.drawingChecks : migrateDrawingChecks(value, layouts);
+  const drawingChecks = [...new Map(configured.slice(0, 100).map(parseDrawingCheck)
+    .map(check => [JSON.stringify(check), check])).values()];
+  return { drawingChecks, columns, columnsConfigured, referenceMapping: parseReferenceMapping(value.referenceMapping) };
 }
 
 function matchesMask(value, mask) {
@@ -79,21 +113,30 @@ function matchesMask(value, mask) {
   return value.length === mask.length;
 }
 
+const formatRules = ['allowed', 'mask', 'segments'];
+
+export function testDrawingCheck(check, value) {
+  const text = check.field === 'filename' ? fileStem(value) : canonical(value);
+  if (['unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(check.kind)) {
+    return 'Run this check on a PDF or issue pack to test it against the other drawing values.';
+  }
+  if (!text) return 'A value is required.';
+  if (check.kind === 'allowed' && !check.values.includes(text)) return `Must equal one of ${check.values.join(', ')}.`;
+  if (check.kind === 'mask' && !check.values.some(mask => matchesMask(text, mask))) return `Must match ${check.values.join(' or ')}.`;
+  if (check.kind === 'segments') return numberSegmentIssue(text, check.segments);
+  return '';
+}
+
 export function validFormat(value, id, rules) {
-  const text = canonical(value);
-  if (id === 'number' && rules.numberSegments?.length) return !numberSegmentIssue(text, rules.numberSegments);
-  if (id === 'number' && rules.masks.length) return rules.masks.some(mask => matchesMask(text, mask));
-  if (id === 'revision' && rules.revisions.length) return rules.revisions.includes(text);
-  if (id === 'status' && rules.statuses.length) return rules.statuses.includes(text);
-  return true;
+  return (rules.drawingChecks ?? []).filter(check => check.field === id && formatRules.includes(check.kind))
+    .every(check => !testDrawingCheck(check, value));
 }
 
 const confusable = { O: '0', '0': 'O', I: '1', L: '1', '1': 'IL', B: '8', '8': 'B', S: '5', '5': 'S', Z: '2', '2': 'Z' };
 
 export function ocrSuggestion(text, id, rules) {
-  const constraints = { number: rules.numberSegments?.length ? rules.numberSegments : rules.masks, revision: rules.revisions, status: rules.statuses }[id];
   const value = canonical(text);
-  if (!constraints?.length || !value || value.length > 100 || validFormat(value, id, rules)) return '';
+  if (!value || value.length > 100 || validFormat(value, id, rules)) return '';
   const candidates = new Set();
   for (let index = 0; index < value.length; index++) {
     for (const replacement of confusable[value[index]] ?? '') {
@@ -117,69 +160,90 @@ export function parseRevisionHistory(text, order) {
 }
 
 export function filenameCheck(name, rules) {
-  if (!rules.filenameMasks.length) return '';
-  const stem = canonical(name).replace(/\.PDF$/, '');
-  return rules.filenameMasks.some(mask => matchesMask(stem, mask)) ? '' :
-    `Filename “${name}” does not match any configured filename mask.`;
+  return (rules.drawingChecks ?? []).filter(check => check.field === 'filename' && !check.kind.startsWith('filename'))
+    .map(check => testDrawingCheck(check, name)).filter(Boolean).join(' ');
 }
 
-function filenameIssues(row, rules) {
+function filenameIssues(row, rules, requireRevision) {
   const drawing = canonical(valueOf(row, 'number'));
-  if (rules.filename === 'off' || row.input.pages !== 1 || !drawing) return [];
+  if (row.input.pages !== 1) return [];
+  if (!drawing) return [{ field: 'number', group: 'Filename drawing number', text: 'Read a drawing number before checking it against the filename.' }];
   const stem = canonical(row.input.name).replace(/\.PDF$/, '');
   if (stem !== drawing && !['_', '-', ' '].some(separator => stem.startsWith(drawing + separator))) {
     return [{ field: 'number', group: 'Filename drawing number', text: `Filename “${row.input.name}” differs from drawing number “${valueOf(row, 'number')}”.` }];
   }
+  if (!requireRevision) return [];
   const suffix = stem.slice(drawing.length).replace(/^[-_ ]+/, '');
   const revision = canonical(valueOf(row, 'revision'));
-  if (!revision) return [];
-  const known = new Set([revision, ...rules.revisions]);
+  if (!revision) return [{ field: 'revision', group: 'Filename revision', text: 'Read a revision before checking it against the filename.' }];
+  const known = new Set([revision, ...(rules.drawingChecks ?? []).filter(check => check.field === 'revision' && check.kind === 'allowed').flatMap(check => check.values)]);
   const leading = suffix.split(/\s+[-–]\s+|_/)[0].trim();
   const candidate = known.has(leading) || /^[A-Z]{0,3}\d{1,3}(?:[.\-]\d+)?$/.test(leading) ? leading : '';
-  if ((candidate || rules.filename === 'both') && candidate !== revision) {
+  if (candidate !== revision) {
     return [{ field: 'revision', group: 'Filename revision',
       text: `Filename revision ${candidate ? '“' + candidate + '”' : 'missing'}; title block “${valueOf(row, 'revision')}”.` }];
   }
   return [];
 }
 
-export function checkRegister(rows, rules, baseline, previousPack) {
+const drawingCheckSources = ['filenameNumber', 'filenameRevision'];
+export function checkConfiguredDrawings(rows, rules) {
+  const checks = rules.drawingChecks ?? [];
   const counts = new Map();
+  if (checks.some(check => check.kind === 'unique')) {
+    for (const row of rows) {
+      const key = canonical(valueOf(row, 'number'));
+      if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return rows.map(row => {
+    const history = row.history;
+    const sources = new Map(reviewFields(row.template).map(field =>
+      [ruleFieldKey(field), { ...field, value: valueOf(row, field.id) }]));
+    const values = {
+      filename: row.input.name, pdfSize: pdfPaperSize(row.sheetSize?.pdf) || pdfSizeLabel(row.sheetSize?.pdf),
+      sheetSize: row.sheetSize?.printed?.code, history: [history?.revision, history?.date, history?.description].filter(Boolean).join(' '),
+    };
+    for (const field of metadataFields) {
+      sources.set(field.id, { ...field, value: values[field.id] ?? row.presence?.[field.id]?.status ?? '' });
+    }
+    return checks.flatMap(check => {
+      const { id, label, value } = sources.get(check.field) ??
+        { id: check.field, label: check.field.slice(7), value: '' };
+      const group = `${label} · ${checkKinds[check.kind]}`;
+      if (drawingCheckSources.includes(check.kind)) return filenameIssues(row, rules, check.kind === 'filenameRevision');
+      let failure = '';
+      if (check.kind === 'unique') {
+        if (!canonical(value)) failure = 'A drawing number is required to check for duplicates.';
+        else if (counts.get(canonical(value)) > 1) failure = `Duplicate drawing number “${value}”.`;
+      } else if (check.kind === 'printedSize') {
+        failure = row.sheetSize?.printed && row.sheetSize?.pdf ? sizeCheck(row.sheetSize) : 'Both printed size and measured PDF size are required.';
+      } else if (check.kind === 'historyRevision') {
+        const revision = valueOf(row, 'revision');
+        if (!history?.revision || !revision) failure = 'Both revision history and the title-block revision are required.';
+        else if (canonical(history.revision) !== canonical(revision)) failure = `History shows “${history.revision}” and title block shows “${revision}”.`;
+      } else {
+        failure = testDrawingCheck(check, value);
+      }
+      return failure ? [{ field: id, text: `${label}${value ? ` “${value}”` : ''}. ${failure}`, group, blocking: true }] : [];
+    });
+  });
+}
+
+export function checkRegister(rows, rules, baseline, previousPack) {
+  const configured = checkConfiguredDrawings(rows, rules);
   const prior = new Map((baseline ?? []).map(row => [canonical(row.number), row]));
   const seen = new Set();
-  for (const row of rows) {
-    const key = canonical(valueOf(row, 'number'));
-    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  for (const row of rows) {
-    const issues = [];
+  for (const [index, row] of rows.entries()) {
+    const issues = [...configured[index]];
     const flag = (field, text, group, blocking = true) => issues.push({ field, text, group, blocking });
     if (row.error) flag('', row.error, 'PDF extraction');
-    const filenameFailure = filenameCheck(row.input.name, rules);
-    if (filenameFailure) flag('filename', filenameFailure, 'Filename format');
     if (row.templateWarning) flag('', row.templateWarning, 'Template assignment');
-    const sizeWarning = sizeCheck(row.sheetSize);
-    if (sizeWarning) flag('sheetSize', sizeWarning, 'Printed sheet size');
-    for (const { id, label, required } of row.template && !row.error ? reviewFields(row.template) : []) {
-      const current = valueOf(row, id);
-      const source = row.values[id];
-      if (!current.trim() && (isCustomField(id) ? required : rules.required.includes(id))) flag(id, `${label} is required.`, `${label} required`);
-      else if (current.trim() && !validFormat(current, id, rules)) flag(id,
-        (id === 'number' && numberSegmentIssue(current, rules.numberSegments)) || `${label} does not match the project rules.`,
-        `${label} project rules`);
-      if (source?.review && source.override === undefined) flag(id, `Check ${label.toLowerCase()} from ${source.source}.`, `${label} extraction review`, false);
-      for (const check of rules.extraChecks ?? []) {
-        if (check.field !== ruleFieldKey({ id, label })) continue;
-        const actual = canonical(current);
-        if (check.kind === 'required' && !actual && !issues.some(issue => issue.field === id && issue.text === `${label} is required.`)) {
-          flag(id, `${label} is required.`, `${label} required`);
-        } else if (actual && (check.kind === 'allowed' && !check.values.includes(actual) ||
-            check.kind === 'mask' && !check.values.some(mask => matchesMask(actual, mask)))) {
-          const description = check.kind === 'allowed' ? 'allowed values' : 'format masks';
-          flag(id, `${label} “${current}” does not match the ${description}: ${check.values.join(', ')}.`, `${label} · ${description}: ${check.values.join(', ')}`);
-        }
-      }
+    for (const field of reviewFields(row.template)) {
+      const source = row.values[field.id];
+      if (source?.review && source.override === undefined) flag(field.id, `Check ${field.label.toLowerCase()} from ${source.source}.`, `${field.label} extraction review`, false);
     }
+    const history = row.history;
     for (const result of row.matchingText ?? []) {
       const criterion = row.template?.criteria?.[result.index];
       if (!criterion?.required || result.status === 'found') continue;
@@ -187,23 +251,7 @@ export function checkRegister(rows, rules, baseline, previousPack) {
         `Required matching text “${criterion.text}” was not found.`;
       flag(result.field, text, `Matching text · ${criterion.text}`);
     }
-    for (const { id, label } of presenceFields) {
-      if (!row.template?.boxes?.[id] || row.error) continue;
-      const result = row.presence?.[id];
-      if (result?.status === 'present') continue;
-      const text = result?.status === 'missing' ? `${label} is missing from the mapped area.` :
-        !result ? `Re-extract to check for a ${label.toLowerCase()}.` :
-          `Verify that the ${label.toLowerCase()} is present in the mapped area.`;
-      flag(id, text, `${label} presence`);
-    }
     const number = canonical(valueOf(row, 'number'));
-    if (counts.get(number) > 1) flag('number', `Duplicate drawing number “${valueOf(row, 'number')}”.`, 'Duplicate drawing number');
-    issues.push(...filenameIssues(row, rules));
-    const history = row.history;
-    if (history && !history.revision) flag('history', 'No revision row could be read from the mapped history.', 'Revision history missing');
-    if (history?.revision && canonical(history.revision) !== canonical(valueOf(row, 'revision'))) {
-      flag('history', `Revision history shows “${history.revision}”; title block shows “${valueOf(row, 'revision') || 'blank'}”.`, 'Revision history discrepancy');
-    }
     if (history?.source?.startsWith('OCR ·')) flag('history', 'Check the revision history read by OCR.', 'Revision history extraction review', false);
     const previous = prior.get(number);
     const changes = previous ? ['revision', 'title', 'status'].filter(id => previous[id] !== undefined &&

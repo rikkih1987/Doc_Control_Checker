@@ -145,8 +145,8 @@ const stepHelp = {
     'Use Drawing checks & verification to choose required fields, validation rules and export columns.',
   ]],
   verification: ['Configure drawing checks', [
-    'Tick the required drawing fields. Add rules for other extracted fields, such as allowed initials or a required checker name.',
-    'Set matching phrases for the open template and use Advanced options for revision, suitability and filename rules.',
+    'Choose Add check and select an extracted field, PDF filename or measured PDF size. Build the rule and try a test value on the same card.',
+    'Use a segmented format for drawing numbers with conditional ranges. Add allowed-value checks for codes such as revision or suitability.',
     'Choose the reference workbook, map its worksheet, rows and columns, and check the preview. Step 5 uses that workbook automatically. Save the profile to reuse the mapping on later runs.',
     'Drawing number masks are optional. S-MY#-####@-#.# matches S-MY2-2022A-6.1. Leave it blank if the project has no fixed format.',
   ]],

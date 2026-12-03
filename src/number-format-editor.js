@@ -1,5 +1,3 @@
-import { numberSegmentIssue, parseNumberSegments } from './number-format.js';
-
 const ruleKinds = [['allowed', 'Allowed codes'], ['mask', 'Letter and digit mask'], ['range', 'Number range']];
 const makeRule = (kind = 'allowed') => ({ kind, value: '', digits: '', min: '', max: '' });
 
@@ -42,10 +40,9 @@ function select(text, options, value, update) {
   return label(text, node);
 }
 
-export function createNumberFormatEditor(root, masks, status, testInput, testButton, addButton) {
-  let segments = [];
-  const clearTest = () => { status.textContent = ''; };
-  root.addEventListener('input', clearTest);
+export function editNumberSegments(root, addButton, segments, changed) {
+  root.addEventListener('input', changed);
+  root.addEventListener('change', changed);
 
   function ruleControls(rule) {
     const panel = element('div', '', 'number-rule-inputs');
@@ -65,8 +62,6 @@ export function createNumberFormatEditor(root, masks, status, testInput, testBut
   }
 
   function draw() {
-    clearTest();
-    masks.hidden = Boolean(segments.length);
     addButton.disabled = segments.length >= 20;
     root.replaceChildren(...segments.map((segment, index) => {
       const section = element('fieldset', '', 'number-segment');
@@ -77,6 +72,7 @@ export function createNumberFormatEditor(root, masks, status, testInput, testBut
           for (const item of remaining.conditions) if (item.source > index) item.source--;
         }
         draw();
+        changed();
       }, 'destructive-action');
       section.append(element('legend', `Segment ${index + 1}`), input('Segment name', segment.name, name => { segment.name = name; }),
         remove);
@@ -94,12 +90,13 @@ export function createNumberFormatEditor(root, masks, status, testInput, testBut
         card.append(element('legend', `Conditional rule ${i + 1}`),
           input('When that segment is one of these codes', condition.values, value => { condition.values = value; }, 'A, S'),
           ruleControls(condition.rule),
-          button(`Remove conditional rule ${i + 1}`, () => { segment.conditions.splice(i, 1); draw(); }, 'destructive-action'));
+          button(`Remove conditional rule ${i + 1}`, () => { segment.conditions.splice(i, 1); draw(); changed(); }, 'destructive-action'));
         section.append(card);
       }
       const add = button('Add conditional rule', () => {
         segment.conditions.push({ source: segment.conditions[0]?.source ?? index - 1, values: '', rule: makeRule('range') });
         draw();
+        changed();
         root.children[index].querySelector('fieldset:last-of-type input')?.focus();
       });
       add.disabled = segment.conditions.length >= 50;
@@ -111,23 +108,8 @@ export function createNumberFormatEditor(root, masks, status, testInput, testBut
   addButton.addEventListener('click', () => {
     segments.push({ name: '', separator: '-', rule: makeRule(), conditions: [] });
     draw();
+    changed();
     root.lastElementChild?.querySelector('input').focus();
   });
-  testButton.addEventListener('click', () => {
-    try {
-      if (!segments.length) throw new Error('Add a segment to test a segmented drawing number.');
-      if (!testInput.value.trim()) throw new Error('Enter a drawing number to test.');
-      status.textContent = numberSegmentIssue(testInput.value, parseNumberSegments(segments)) || 'Passes the segment rules.';
-    } catch (error) { status.textContent = error.message; }
-  });
-  testInput.addEventListener('input', clearTest);
-  testInput.addEventListener('keydown', event => {
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    testButton.click();
-  });
-  return {
-    reset(value) { segments = structuredClone(value ?? []); testInput.value = ''; draw(); },
-    read() { return segments; },
-  };
+  draw();
 }
