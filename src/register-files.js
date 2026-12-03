@@ -135,13 +135,11 @@ export function mappedReferenceRows(book, value, limit = Infinity) {
   return rows;
 }
 
-export function baselineFromBook(book, rules, mapping = rules.referenceMapping) {
-  if (!mapping) {
-    const sheet = book.sheets.find(item => item.name === 'Register') ?? book.sheets[0];
-    mapping = { sheet: sheet.name, header: 1, first: 2, columns: suggestedReferenceColumns(sheet, 1,
-      book.headings.length ? book.headings : rules.columns) };
-  }
-  return mappedReferenceRows(book, mapping);
+export function referenceMappingForBook(book, rules) {
+  if (rules.referenceMapping) return rules.referenceMapping;
+  const sheet = book.sheets.find(item => item.name === 'Register') ?? book.sheets[0];
+  return parseReferenceMapping({ sheet: sheet.name, header: 1, first: 2, columns: suggestedReferenceColumns(sheet, 1,
+    book.headings.length ? book.headings : rules.columns) });
 }
 
 function reviewOutcome(row) {
@@ -301,5 +299,6 @@ export function parseSession(data) {
     sourceRow: Number.isSafeInteger(row?.sourceRow) && row.sourceRow > 0 ? row.sourceRow : undefined,
   })).filter(row => row.number) : null;
   return { inputs: [...inputs.values()], rows, rules: parseRules(data.rules), templates: data.templates.map(parseTemplate), baseline,
+    comparisonMapping: parseReferenceMapping(data.comparisonMapping),
     expected: expectedPdfNames(Array.isArray(data.expected) ? data.expected.join('\n') : '') };
 }

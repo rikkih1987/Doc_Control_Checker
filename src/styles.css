@@ -264,7 +264,13 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 #compare-filters button { background: var(--outcome-bg, #fff); color: var(--outcome-ink, inherit); }
 #compare-filters button[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; border-color: currentColor; }
 #compare-filters span { font-weight: 700; margin-left: .2rem; }
-#comparison-results .compare-value { background: var(--outcome-bg); }
+#compare-search-controls { justify-content: flex-start; align-items: flex-end; }
+#compare-search-controls label { flex: 1 1 14rem; }
+.comparison-detail summary { cursor: pointer; color: var(--accent); font-weight: 650; }
+.comparison-detail dl { margin: .5rem 0; }
+.comparison-detail dt { padding-top: .5rem; font-weight: 650; border-top: 1px solid var(--border); }
+.comparison-detail dd { margin: 0 0 .5rem; }
+.comparison-detail p { margin: .18rem 0; }
 .comparison-badge {
   display: inline-block;
   border-radius: .35rem;
