@@ -1,3 +1,5 @@
+import { encodeSetupDrawing, readProfileDrawing, serialiseProfileDrawing } from './profile-drawing.js';
+import { fetchReferenceFile, referenceAddress } from './reference-link.js';
 import { createNumberFormatEditor } from './number-format-editor.js';
 import { compareAgainstReference, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
@@ -62,6 +64,7 @@ const documents = new Map();
 let activeDocument;
 let setupDocument;
 let setupPage = 1;
+let registerLinkStep = 'setup';
 let pageNumber = 1;
 const wholeSheet = { x: 0, y: 0, width: 1, height: 1 };
 let zoom = 1;
@@ -147,7 +150,7 @@ function updateControls() {
   ui['set-title-block'].textContent = template.boxes.titleBlock ? 'Redraw title block area' : 'Set title block area';
   ui['set-title-block'].setAttribute('aria-pressed', String(activeField === titleBlockField.id));
   ui['clear-title-block'].disabled = busy || !template.boxes.titleBlock;
-  ui['save-profile'].disabled = busy || !profileName;
+  ui['save-profile'].disabled = ui['edit-profile'].disabled = ui['remove-profile'].disabled = busy || !profileName;
   ui['save-template'].disabled = ui['export-template'].disabled = busy || !mapped;
   ui['delete-template'].disabled = busy || !templateSource.startsWith('saved:');
   ui['use-sheet-size'].disabled = busy || !setupReady;
@@ -164,6 +167,8 @@ function updateControls() {
   ui['save-session'].disabled = busy || (!inputs.length && !templates.length);
   ui['export-csv'].disabled = ui['export-excel'].disabled = busy || !results.length;
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = ui['clear-previous-pdfs'].disabled = busy;
+  ui['reference-link-compare'].disabled = busy;
+  ui['remove-setup-pdf'].disabled = busy || !setupDocument;
   ui['clear-reference-mapping'].disabled = busy || !rules.referenceMapping;
   ui['review-reference-mapping'].disabled = busy;
   ui['apply-reference'].disabled = busy || !referenceDraftPending || !referenceSelectionReady;
@@ -185,7 +190,7 @@ function updateControls() {
 function drawSetup() {
   drawStageStatus();
   ui['setup-pdf-status'].textContent = setupDocument
-    ? `${setupDocument.file.name} · setup only`
+    ? `${setupDocument.file.name} · included when you save this profile`
     : 'No setup PDF selected.';
   ui.documents.replaceChildren(...inputs.map(input => {
     const item = document.createElement('li');
@@ -417,18 +422,18 @@ async function addFiles(files) {
       }
       message(`Opening ${file.name}…`);
       try {
-        const { pdf, hash } = await openPdf(file);
+        const { pdf, hash, close } = await openPdf(file);
         const path = file.webkitRelativePath || '';
         const matches = inputs.filter(input => input.hash === hash && input.pages === pdf.numPages && !documents.has(input.key));
         const exact = matches.find(input => (input.path || input.name) === (path || file.name));
         const input = exact ?? (matches.length === 1 && (!path || !matches[0].path || matches[0].path.split('/').slice(1).join('/') === path.split('/').slice(1).join('/')) ? matches[0] : null);
         if (!input && inputs.some(candidate => candidate.hash === hash && (candidate.path || candidate.name) === (path || file.name))) {
-          await pdf.destroy();
+          await close();
           continue;
         }
         const reference = input ?? { key: JSON.stringify([hash, path || file.name]), path, name: file.name, hash, pages: pdf.numPages };
         if (!input) inputs.push(reference);
-        documents.set(reference.key, { input: reference, file, pdf });
+        documents.set(reference.key, { input: reference, file, pdf, close });
         connected++;
       } catch (error) {
         failures.push(`${file.name} ${error.name === 'PasswordException' ? 'requires a password' : 'could not be opened'}.`);
@@ -453,7 +458,7 @@ async function removeDocument(input) {
   for (const row of bulkSelection) if (row.input === input) bulkSelection.delete(row);
   if (entry && activeDocument === entry) void showPage(documents.values().next().value, 1);
   refresh();
-  if (entry) await entry.pdf.destroy().catch(() => {});
+  if (entry) await entry.close().catch(() => {});
 }
 
 function position(event) {
@@ -661,27 +666,58 @@ function onFile(id, handler) {
   });
 }
 
+async function replaceSetupDrawing(drawing) {
+  const previous = setupDocument;
+  if (drawing) {
+    const { pdf, close } = await openPdf(drawing.file);
+    setupDocument = { pdf, close, file: drawing.file, data: drawing.data };
+    setupPage = Math.min(drawing.page, pdf.numPages);
+  } else {
+    setupDocument = undefined;
+    setupPage = 1;
+  }
+  ui['setup-test'].hidden = true;
+  zoom = 1;
+  if (step === 'template') await showPage(setupDocument, setupPage);
+  if (previous) await previous.close().catch(() => {});
+}
+
+async function restoreProfileDrawing(attachment) {
+  try {
+    await replaceSetupDrawing(readProfileDrawing(attachment));
+    return '';
+  } catch {
+    await replaceSetupDrawing(null);
+    return ' The setup PDF could not be opened. Choose it again in Step 1.';
+  }
+}
+
 onFile('setup-pdf', async file => {
   if (!/\.pdf$/i.test(file.name)) throw new Error('Choose a PDF for the setup drawing.');
   busy = true;
   drawSetup();
   message(`Opening setup drawing “${file.name}”…`);
   try {
-    const { pdf } = await openPdf(file);
-    const previous = setupDocument;
-    setupDocument = { pdf, file };
-    ui['setup-test'].hidden = true;
-    zoom = 1;
-    await showPage(setupDocument, 1);
-    if (previous) await previous.pdf.destroy().catch(() => {});
-    message(!ui.sheet.hidden ? 'Setup drawing loaded. Choose a template and map the capture areas.' :
-      'This setup drawing could not be previewed. Choose another page or PDF.');
+    await replaceSetupDrawing({ file, data: await encodeSetupDrawing(file), page: 1 });
+    message('Setup drawing loaded. Use Save profile to keep the PDF and selected page with it.');
   } catch (error) {
-    throw new Error(error.name === 'PasswordException' ? 'Choose an unlocked PDF for setup.' :
-      'This setup PDF could not be opened.');
+    throw new Error(error.name === 'PasswordException' ? 'Choose an unlocked PDF for setup.' : 'This setup PDF could not be opened.');
   } finally {
     busy = false;
     drawSetup();
+  }
+});
+
+ui['remove-setup-pdf'].addEventListener('click', async () => {
+  if (busy) return;
+  busy = true;
+  updateControls();
+  try {
+    await replaceSetupDrawing(null);
+    message('Setup PDF removed. Save the profile to keep the change.');
+  } finally {
+    busy = false;
+    refresh();
   }
 });
 
@@ -1918,7 +1954,7 @@ function editReferenceBook(book, name, saved = rules.referenceMapping) {
   drawReferenceColumns(mapping);
 }
 
-onFile('reference-file', async file => {
+async function loadReferenceForSetup(file) {
   busy = true;
   updateControls();
   try {
@@ -1933,7 +1969,8 @@ onFile('reference-file', async file => {
     busy = false;
     refresh();
   }
-});
+}
+onFile('reference-file', loadReferenceForSetup);
 for (const id of ['reference-sheet', 'reference-header']) ui[id].addEventListener('change', () => {
   const header = ui['reference-header'].valueAsNumber;
   if (header >= ui['reference-first'].valueAsNumber) ui['reference-first'].value = header + 1;
@@ -1975,7 +2012,7 @@ ui['clear-reference-mapping'].addEventListener('click', () => {
   message('Saved mapping cleared. Your current comparison stays open.');
 });
 
-onFile('previous-register', async file => {
+async function loadReferenceForComparison(file) {
   busy = true;
   refresh();
   try {
@@ -2005,7 +2042,58 @@ onFile('previous-register', async file => {
     if (referenceBook) drawReferencePreview();
     refresh();
   }
+}
+onFile('previous-register', loadReferenceForComparison);
+for (const [id, target] of [['reference-link-setup', 'setup'], ['reference-link-compare', 'compare']]) {
+  ui[id].addEventListener('click', () => {
+    registerLinkStep = target;
+    ui['register-link-status'].textContent = '';
+    ui['register-link-dialog'].showModal();
+    ui['register-address'].focus();
+  });
+}
+
+ui['close-register-link'].addEventListener('click', () => ui['register-link-dialog'].close());
+ui['register-link-dialog'].addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+ui['choose-path-register'].addEventListener('click', () => {
+  if (busy) return;
+  const id = registerLinkStep === 'setup' ? 'reference-file' : 'previous-register';
+  ui['register-link-dialog'].close();
+  ui[id].click();
 });
+ui['open-register-link'].addEventListener('click', () => {
+  if (busy) return;
+  try {
+    const address = referenceAddress(ui['register-address'].value);
+    if (address.kind === 'file') throw new Error('Copy the path, select Choose file and paste it into the file picker.');
+    window.open(address.value, '_blank', 'noopener,noreferrer');
+  } catch (error) { ui['register-link-status'].textContent = error.message; }
+});
+ui['register-link-form'].addEventListener('submit', async event => {
+  event.preventDefault();
+  if (busy) return;
+  const status = ui['register-link-status'];
+  const controls = [...event.target.querySelectorAll('input, select, button')];
+  try {
+    const address = referenceAddress(ui['register-address'].value);
+    if (address.kind === 'file') throw new Error('Copy the path, select Choose file and paste it into the file picker.');
+    busy = true;
+    controls.forEach(control => { control.disabled = true; });
+    status.textContent = 'Downloading the reference register…';
+    const file = await fetchReferenceFile(address.value, ui['register-link-format'].value);
+    const loader = registerLinkStep === 'setup' ? loadReferenceForSetup : loadReferenceForComparison;
+    await loader(file);
+    ui['register-link-dialog'].close();
+    ui['register-address'].value = '';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    busy = false;
+    controls.forEach(control => { control.disabled = false; });
+    updateControls();
+  }
+});
+
 ui['clear-baseline'].addEventListener('click', () => {
   baseline = null;
   comparisonMapping = null;
@@ -2068,6 +2156,10 @@ async function restoreWorkspace(data) {
   closeReferenceEditor();
   expected = saved.expected;
   ui['expected-pdfs'].value = expected.join('\n');
+  if (profileName !== data.profileName) {
+    const profile = profiles.find(item => item.name === data.profileName);
+    await restoreProfileDrawing(profile?.setupDrawing);
+  }
   setProfileName(data.profileName);
   baseline = previous && !data.separateReference ? null : saved.baseline;
   comparisonMapping = baseline ? saved.comparisonMapping : null;
@@ -2095,7 +2187,7 @@ async function restoreWorkspace(data) {
   missing = checkRegister(results, rules, previousPack?.baseline, previousPack);
   setStep(results.length ? 'review' : 'files');
   message('Review restored. Reconnect the original PDFs to see the drawing evidence.');
-  await Promise.allSettled(loaded.map(entry => entry.pdf.destroy()));
+  await Promise.allSettled(loaded.map(entry => entry.close()));
 }
 
 onFile('open-session', async file => {
@@ -2209,11 +2301,11 @@ onFile('import-profile', async file => {
   const importedRules = parseRules(data.rules);
   validateExportHeadings(importedRules);
   if (busy || !window.confirm(`Apply “${data.name}” to this workspace? This replaces its project rules and saved templates.`)) return;
-  const profile = { name: data.name.trim().slice(0, 80), templates: layouts, rules: importedRules };
-  if (applyProfile(profile)) {
+  const profile = { name: data.name.trim().slice(0, 80), templates: layouts, rules: importedRules, setupDrawing: data.setupDrawing };
+  if (await applyProfile(profile)) {
     try { await rememberProfile(profile); }
     catch { message('Profile applied. Browser storage was unavailable. Keep the exported JSON.'); return; }
-    message(`Project profile “${profileName}” applied.`);
+    message(`Project profile “${profileName}” applied.${setupDrawingNotice}`);
   }
 });
 
@@ -2265,7 +2357,7 @@ document.addEventListener('visibilitychange', () => {
 
 function clearPreviousPack() {
   closeComparison();
-  for (const entry of previousDocuments.values()) void entry.pdf.destroy().catch(() => {});
+  for (const entry of previousDocuments.values()) void entry.close().catch(() => {});
   previousDocuments.clear();
   previousRows = [];
   previousInputs = [];
@@ -2298,16 +2390,16 @@ ui['previous-pdfs'].addEventListener('change', async event => {
       message(`${reconnecting ? 'Reconnecting' : 'Reading previous PDF'} · ${file.name}`);
       let entry;
       try {
-        const { pdf, hash } = await openPdf(file);
+        const { pdf, hash, close } = await openPdf(file);
         const matching = previousInputs.filter(input => input.hash === hash && input.pages === pdf.numPages);
         const saved = matching.find(input => input.name === file.name) ?? (matching.length === 1 ? matching[0] : null);
         if ((reconnecting && !saved) || (saved && previousDocuments.has(saved.key))) {
-          await pdf.destroy();
+          await close();
           if (!saved) failures.push(file.name);
           continue;
         }
         const input = saved ?? { key: JSON.stringify([hash, file.name]), name: file.name, hash, pages: pdf.numPages };
-        entry = { input, file, pdf };
+        entry = { input, file, pdf, close };
         if (!saved) previousInputs.push(input);
         previousDocuments.set(input.key, entry);
       } catch {
@@ -2618,18 +2710,19 @@ function drawProfiles() {
     ...profiles.map(profile => new Option(profile.name, profile.name)), new Option('New profile…', newProfileOption));
   ui['profile-file'].textContent = profileHandle ? `Profile file · ${profileHandle.name}` :
     profileName ? `Active profile · ${profileName}` : 'Choose an existing profile or create a new one.';
-  ui['save-profile'].disabled = busy || !profileName;
+  ui['save-profile'].disabled = ui['edit-profile'].disabled = ui['remove-profile'].disabled = busy || !profileName;
   selector.value = profiles.find(profile => profile.name === profileName)?.name ?? '';
 }
 
-async function rememberProfile(profile, handle = profileHandle) {
-  const saved = profiles.filter(item => canonical(item.name) !== canonical(profile.name)).concat({ ...profile, handle });
+async function rememberProfile(profile, handle = profileHandle, previousName = profile.name) {
+  const saved = profiles.filter(item => ![canonical(profile.name), canonical(previousName)].includes(canonical(item.name))).concat({ ...profile, handle });
   profiles = saved;
   drawProfiles();
   await writeProfiles(saved);
 }
 
-function applyProfile(profile, confirmed = false) {
+let setupDrawingNotice = '';
+async function applyProfile(profile, confirmed = false) {
   if (!confirmed && results.length && !window.confirm('Apply this profile and clear the extracted register? The PDFs stay loaded.')) {
     drawProfiles();
     return false;
@@ -2652,6 +2745,14 @@ function applyProfile(profile, confirmed = false) {
   drawReferenceStatus();
   setProfileName(profile.name);
   profileHandle = profile.handle;
+  const wasBusy = busy;
+  busy = true;
+  updateControls();
+  try {
+    setupDrawingNotice = await restoreProfileDrawing(profile.setupDrawing);
+  } finally {
+    busy = wasBusy;
+  }
   loadTemplate(templates[0] ?? newTemplate());
   drawRuleForm();
   drawProfiles();
@@ -2661,7 +2762,7 @@ function applyProfile(profile, confirmed = false) {
   return true;
 }
 
-ui['saved-profiles'].addEventListener('change', () => {
+ui['saved-profiles'].addEventListener('change', async () => {
   if (ui['saved-profiles'].value === newProfileOption) {
     drawProfiles();
     ui['new-profile-name'].value = '';
@@ -2671,7 +2772,7 @@ ui['saved-profiles'].addEventListener('change', () => {
     return;
   }
   const saved = profiles.find(item => item.name === ui['saved-profiles'].value);
-  if (saved && applyProfile(saved)) message(`Project profile “${saved.name}” applied.`);
+  if (saved && await applyProfile(saved)) message(`Project profile “${saved.name}” applied.${setupDrawingNotice}`);
 });
 ui['cancel-new-profile'].addEventListener('click', () => ui['new-profile-dialog'].close());
 ui['new-profile-dialog'].addEventListener('cancel', event => { if (busy) event.preventDefault(); });
@@ -2690,10 +2791,11 @@ ui['new-profile-form'].addEventListener('submit', async event => {
   updateControls();
   try {
     const profile = { version: 1, type: 'hdr-doc-control-profile', name,
-      rules: profileName ? defaultRules : rules, templates: profileName ? [] : availableTemplates() };
+      rules: profileName ? defaultRules : rules, templates: profileName ? [] : availableTemplates(),
+      setupDrawing: profileName ? undefined : serialiseProfileDrawing(setupDocument, setupPage) };
     const saved = await saveJson(profile, 'profile');
     if (saved.cancelled) { message(saved.message); return; }
-    applyProfile({ ...profile, handle: saved.handle }, true);
+    await applyProfile({ ...profile, handle: saved.handle }, true);
     setStep('template');
     ui['new-profile-dialog'].close();
     try { await rememberProfile(profile, saved.handle); } catch { /* The named file is already available. */ }
@@ -2708,38 +2810,79 @@ ui['new-profile-form'].addEventListener('submit', async event => {
     refresh();
   }
 });
-ui['save-profile'].addEventListener('click', async () => {
-  if (busy) return;
+async function saveActiveProfile(name = profileName) {
+  if (busy) return false;
+  const previousName = profileName;
   try {
-    const name = profileName;
     if (!name) throw new Error('Enter a project profile name.');
     const layouts = availableTemplates();
     const mappingNote = applyReferenceDraft() ? '' : ` Check the reference mapping in Step 2. ${referenceDraftError}`;
     const projectRules = readRuleForm();
     const draft = Object.keys(template.boxes).length ? layouts.at(-1) : null;
-    const profile = { version: 1, type: 'hdr-doc-control-profile', name, rules: projectRules, templates: layouts };
+    const profile = { version: 1, type: 'hdr-doc-control-profile', name, rules: projectRules, templates: layouts, setupDrawing: serialiseProfileDrawing(setupDocument, setupPage) };
     busy = true;
     updateControls();
     const saved = await saveJson(profile, 'profile', profileHandle);
-    if (saved.cancelled) { message(saved.message); return; }
+    if (saved.cancelled) { message(saved.message); return false; }
+    setProfileName(name);
     profileHandle = saved.handle;
     templates = layouts;
     rules = projectRules;
-    setProfileName(name);
     if (draft) loadTemplate(draft);
     else updateTemplateList();
     drawRuleForm();
     storeSettings();
     scheduleCheckpoint();
     try {
-      await rememberProfile(profile);
+      await rememberProfile(profile, saved.handle, previousName);
       message(saved.message + mappingNote);
     } catch {
       message(`${saved.message} Import the JSON to reopen the profile if browser storage is unavailable.${mappingNote}`);
     }
-  } catch (error) { message(`Could not save the profile. ${error.message}`); }
+    return true;
+  } catch (error) { message(`Could not save the profile. ${error.message}`); return false; }
   finally {
     busy = false;
+    refresh();
+  }
+}
+
+ui['save-profile'].addEventListener('click', () => void saveActiveProfile());
+ui['edit-profile'].addEventListener('click', () => {
+  ui['edit-profile-name'].value = profileName;
+  ui['edit-profile-name'].setCustomValidity('');
+  ui['edit-profile-dialog'].showModal();
+  ui['edit-profile-name'].select();
+});
+ui['edit-profile-name'].addEventListener('input', () => ui['edit-profile-name'].setCustomValidity(''));
+ui['cancel-edit-profile'].addEventListener('click', () => { if (!busy) ui['edit-profile-dialog'].close(); });
+ui['edit-profile-dialog'].addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+ui['edit-profile-form'].addEventListener('submit', async event => {
+  event.preventDefault();
+  const control = ui['edit-profile-name'];
+  const name = control.value.trim();
+  if (!name || name === newProfileOption || profiles.some(item => item.name !== profileName && canonical(item.name) === canonical(name))) {
+    control.setCustomValidity('Enter a unique profile name.');
+    control.reportValidity();
+    return;
+  }
+  if (await saveActiveProfile(name)) ui['edit-profile-dialog'].close();
+});
+ui['remove-profile'].addEventListener('click', async () => {
+  if (busy || !profileName || !window.confirm(`Remove “${profileName}” from the saved profile list and clear the active profile and register? Saved files on disk will still be available.`)) return;
+  const remaining = profiles.filter(item => canonical(item.name) !== canonical(profileName));
+  busy = true;
+  updateControls();
+  try {
+    await writeProfiles(remaining);
+    profiles = remaining;
+    await applyProfile({ name: '', templates: [], rules: defaultRules }, true);
+    message('Profile removed from DC Wizard.');
+  } catch (error) {
+    message(`Could not remove the profile. ${error.message}`);
+  } finally {
+    busy = false;
+    drawProfiles();
     refresh();
   }
 });
@@ -2982,9 +3125,21 @@ readCheckpoint().then(saved => {
   message('Automatic checkpoints are unavailable in this browser. You can save a session manually.');
 });
 
-readProfiles().then(saved => {
+readProfiles().then(async saved => {
   profiles = Array.isArray(saved) ? saved : [];
-  profileHandle ??= profiles.find(profile => profile.name === profileName)?.handle;
+  const profile = profiles.find(item => item.name === profileName);
+  profileHandle ??= profile?.handle;
+  if (profile?.setupDrawing && !busy && !setupDocument) {
+    busy = true;
+    updateControls();
+    try {
+      const notice = await restoreProfileDrawing(profile.setupDrawing);
+      if (notice) message(notice.trim());
+    } finally {
+      busy = false;
+      refresh();
+    }
+  }
   drawProfiles();
 }).catch(() => drawProfiles());
 installHelp();

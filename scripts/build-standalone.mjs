@@ -87,7 +87,7 @@ const standalonePolicy = [
   "default-src 'none'",
   `script-src 'sha256-${hash}' blob: 'wasm-unsafe-eval'`,
   "style-src 'unsafe-inline'",
-  'connect-src data: blob:',
+  'connect-src data: blob: https:',
   'worker-src blob:',
   'img-src data: blob:',
   'font-src data: blob:',

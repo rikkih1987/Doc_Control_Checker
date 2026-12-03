@@ -53,7 +53,7 @@ export async function openPdf(file) {
     enableXfa: false,
   });
   try {
-    return { pdf: await task.promise, hash };
+    return { pdf: await task.promise, hash, close: () => task.destroy() };
   } catch (error) {
     await task.destroy();
     throw error;
