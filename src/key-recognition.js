@@ -1,4 +1,4 @@
-import { renderRegionPreview } from './extraction.js';
+import { renderRegionPreview, waitForRender } from './extraction.js';
 
 const edge = 96;
 const imageCache = new Map();
@@ -46,10 +46,10 @@ function coverage(sheet, reference, quarterTurn) {
   return (.86 * aligned / target + .14 * exact / Math.max(1, actual)) * plausibleInk;
 }
 
-export async function recognisePresence(page, box, reference, allowRotation = false) {
+export async function recognisePresence(page, box, reference, allowRotation = false, signal) {
   const canvas = document.createElement('canvas');
   try {
-    await renderRegionPreview(page, canvas, box, 320).promise;
+    await waitForRender(renderRegionPreview(page, canvas, box, 320), signal);
     const image = imageMask(canvas);
     if (image.reduce((sum, pixel) => sum + pixel, 0) < 12) return { status: 'missing' };
     if (!reference) return { status: 'uncertain' };

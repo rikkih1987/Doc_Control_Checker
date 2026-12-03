@@ -33,7 +33,7 @@ export const metadataFields = [
   ...presenceFields,
 ];
 export const checkKinds = {
-  required: 'Has a value', allowed: 'Equals an allowed value', mask: 'Matches a format mask',
+  exists: 'Exists', required: 'Has a value', allowed: 'Equals an allowed value', mask: 'Matches a format mask',
   segments: 'Matches a segmented format', unique: 'Is unique in the pack',
   filenameNumber: 'Matches the drawing number in the title block',
   filenameRevision: 'Matches drawing number and revision',
@@ -47,7 +47,8 @@ const fileStem = value => canonical(value).replace(/\.PDF$/, '');
 
 export function checkOptions(field) {
   return Object.entries(checkKinds).filter(([kind]) =>
-    !['unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(kind) ||
+    !['exists', 'unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(kind) ||
+    kind === 'exists' && presenceFields.some(item => item.id === field) ||
     kind === 'unique' && field === 'number' ||
     ['filenameNumber', 'filenameRevision'].includes(kind) && field === 'filename' ||
     kind === 'printedSize' && field === 'sheetSize' || kind === 'historyRevision' && field === 'history');
@@ -117,7 +118,7 @@ const formatRules = ['allowed', 'mask', 'segments'];
 
 export function testDrawingCheck(check, value) {
   const text = check.field === 'filename' ? fileStem(value) : canonical(value);
-  if (['unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(check.kind)) {
+  if (['exists', 'unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(check.kind)) {
     return 'Run this check on a PDF or issue pack to test it against the other drawing values.';
   }
   if (!text) return 'A value is required.';
@@ -208,12 +209,20 @@ export function checkConfiguredDrawings(rows, rules) {
       sources.set(field.id, { ...field, value: values[field.id] ?? row.presence?.[field.id]?.status ?? '' });
     }
     return checks.flatMap(check => {
+      if (row.error && (check.field !== 'filename' || drawingCheckSources.includes(check.kind))) return [];
       const { id, label, value } = sources.get(check.field) ??
         { id: check.field, label: check.field.slice(7), value: '' };
       const group = `${label} · ${checkKinds[check.kind]}`;
       if (drawingCheckSources.includes(check.kind)) return filenameIssues(row, rules, check.kind === 'filenameRevision');
       let failure = '';
-      if (check.kind === 'unique') {
+      let blocking = true;
+      if (check.kind === 'exists') {
+        if (value === 'missing') failure = 'Missing from the mapped area.';
+        else if (value === 'uncertain') {
+          failure = 'Presence could not be confirmed. Inspect the mapped area.';
+          blocking = false;
+        } else if (value !== 'present') failure = 'Presence was not checked. Map the area and re-extract the drawing.';
+      } else if (check.kind === 'unique') {
         if (!canonical(value)) failure = 'A drawing number is required to check for duplicates.';
         else if (counts.get(canonical(value)) > 1) failure = `Duplicate drawing number “${value}”.`;
       } else if (check.kind === 'printedSize') {
@@ -225,7 +234,7 @@ export function checkConfiguredDrawings(rows, rules) {
       } else {
         failure = testDrawingCheck(check, value);
       }
-      return failure ? [{ field: id, text: `${label}${value ? ` “${value}”` : ''}. ${failure}`, group, blocking: true }] : [];
+      return failure ? [{ field: id, text: `${label}${value && check.kind !== 'exists' ? ` “${value}”` : ''}. ${failure}`, group, blocking }] : [];
     });
   });
 }

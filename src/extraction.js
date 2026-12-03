@@ -31,18 +31,38 @@ const labels = {
   status: /^(?:status\s*\/\s*suitability|suitability|status)(?=\s|[:#]|$)\s*[:#]?\s*/i,
 };
 
-export async function openPdf(file) {
-  const data = await file.arrayBuffer();
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+function readPdfBytes(file, signal) {
+  if (!signal) return file.arrayBuffer();
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    const cancel = () => {
+      signal.removeEventListener('abort', cancel);
+      reader.abort();
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    reader.onloadend = () => signal.removeEventListener('abort', cancel);
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+export async function openPdf(file, { signal, isolated = false, knownHash } = {}) {
+  const data = await readPdfBytes(file, signal);
+  signal?.throwIfAborted();
+  const digest = knownHash ? null : await crypto.subtle.digest('SHA-256', data);
+  const hash = knownHash || Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  signal?.throwIfAborted();
   const pdfAssets = standalone ? new URL('https://pdf-assets.invalid/') : new URL('pdf/', assets);
-  if (standalone && !standalonePdfWorker) {
-    const port = new Worker(embeddedWorker('pdfWorker'));
-    standalonePdfWorker = new PDFWorker({ port });
+  const port = isolated ? new Worker(standalone ? embeddedWorker('pdfWorker') : pdfWorker, { type: standalone ? 'classic' : 'module' }) : null;
+  if (!isolated && standalone && !standalonePdfWorker) {
+    standalonePdfWorker = new PDFWorker({ port: new Worker(embeddedWorker('pdfWorker')) });
   }
+  const worker = isolated ? new PDFWorker({ port }) : standalone ? standalonePdfWorker : undefined;
   const task = getDocument({
-    data,
-    worker: standalonePdfWorker,
+    data, worker,
     cMapUrl: new URL('cmaps/', pdfAssets).href,
     cMapPacked: true,
     standardFontDataUrl: new URL('standard_fonts/', pdfAssets).href,
@@ -52,11 +72,43 @@ export async function openPdf(file) {
     useSystemFonts: standalone ? false : undefined,
     enableXfa: false,
   });
+  let closing;
+  let stopped = false;
+  const stopWorker = () => {
+    if (!port || stopped) return;
+    stopped = true;
+    worker.destroy();
+    port.terminate();
+  };
+  const close = () => closing ??= task.destroy().finally(stopWorker);
+  const abort = () => {
+    // Future opens use a fresh worker if a shared worker stopped responding.
+    if (!isolated && worker === standalonePdfWorker) standalonePdfWorker = undefined;
+    void close().catch(() => {});
+    stopWorker();
+  };
+  signal?.addEventListener('abort', abort, { once: true });
   try {
-    return { pdf: await task.promise, hash, close: () => task.destroy() };
+    const pdf = await task.promise;
+    signal?.throwIfAborted();
+    return { pdf, hash, close, abort };
   } catch (error) {
-    await task.destroy();
+    if (!signal?.aborted) void close().catch(() => {});
     throw error;
+  } finally {
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+export async function waitForRender(task, signal) {
+  const cancel = () => task.cancel();
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    if (signal?.aborted) cancel();
+    await task.promise;
+    signal?.throwIfAborted();
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
@@ -143,7 +195,7 @@ export async function readPageEvidence(page) {
   };
 }
 
-export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto') {
+export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto', signal) {
   for (const [items, source] of mode === 'ocr' ? [] : mode === 'text' ? [[evidence.items, 'PDF text']] :
     [[evidence.items, 'PDF text'], [evidence.shxItems, 'SHX comment']]) {
     const code = parsePaperSize(readRegion(items, box));
@@ -151,16 +203,17 @@ export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto'
   }
   if (mode === 'text') return undefined;
   try {
-    const ocr = await readCrop(page, box, 'sheetSize', await getOcr(), parsePaperSize, text => parsePaperSize(text) || text);
+    const ocr = await readCrop(page, box, 'sheetSize', await getOcr(), parsePaperSize, text => parsePaperSize(text) || text, signal);
     const code = parsePaperSize(ocr.text);
     if (code) return { code, source: 'OCR', confidence: Math.round(ocr.confidence), ocrAgreement: ocr.ocrAgreement };
   } catch { /* The missing size is reported with the other drawing checks. */ }
   return undefined;
 }
 
-export async function verifyMatchingText(page, evidence, template, getOcr) {
+export async function verifyMatchingText(page, evidence, template, getOcr, signal) {
   const results = [];
   for (const [index, criterion] of (template.criteria ?? []).entries()) {
+    signal?.throwIfAborted();
     if (criterion.purpose !== 'verify' && criterion.purpose !== 'both') continue;
     const field = criterion.scope === 'area' ? `match-${index}` : criterion.scope === 'titleBlock' ? 'titleBlock' : '';
     const box = field ? template.boxes[field] : null;
@@ -169,7 +222,7 @@ export async function verifyMatchingText(page, evidence, template, getOcr) {
     let source = text ? 'PDF text / SHX' : '';
     if (!text && box) {
       try {
-        const ocr = await readCrop(page, box, 'title', await getOcr(), value => canonical(value).includes(expected));
+        const ocr = await readCrop(page, box, 'title', await getOcr(), value => canonical(value).includes(expected), undefined, signal);
         text = canonical(ocr.text);
         if (text) source = `OCR · ${Math.round(ocr.confidence)}%`;
       } catch { /* Report unreadable evidence through the matching-text check. */ }
@@ -179,11 +232,12 @@ export async function verifyMatchingText(page, evidence, template, getOcr) {
   return results;
 }
 
-export async function extractPage(page, evidence, template, rules, getOcr) {
+export async function extractPage(page, evidence, template, rules, getOcr, signal) {
   const { boxes, historyOrder } = template;
   const { items, shxItems } = evidence;
   const values = {};
   for (const { id, format, readMode } of extractionFields(template)) {
+    signal?.throwIfAborted();
     if (!boxes[id]) continue;
     const native = readMode === 'ocr' ? '' : cleanValue(readRegion(items, boxes[id]), id);
     const shx = ['ocr', 'text'].includes(readMode) ? '' : cleanValue(readRegion(shxItems, boxes[id]), id);
@@ -202,7 +256,7 @@ export async function extractPage(page, evidence, template, rules, getOcr) {
       continue;
     }
     try {
-      const ocr = await readCrop(page, boxes[id], format === 'text' && !labels[id] ? 'title' : id, await getOcr(), text => accepts(cleanValue(text, id)), text => cleanValue(text, id));
+      const ocr = await readCrop(page, boxes[id], format === 'text' && !labels[id] ? 'title' : id, await getOcr(), text => accepts(cleanValue(text, id)), text => cleanValue(text, id), signal);
       const value = cleanValue(ocr.text, id);
       values[id] = {
         value: value || native || shx,
@@ -225,7 +279,7 @@ export async function extractPage(page, evidence, template, rules, getOcr) {
     } else {
       try {
         const ocr = await readCrop(page, boxes.history, 'history', await getOcr(),
-          text => Boolean(parseRevisionHistory(text, historyOrder)));
+          text => Boolean(parseRevisionHistory(text, historyOrder)), undefined, signal);
         const parsed = parseRevisionHistory(ocr.text, historyOrder);
         history = parsed ? { ...parsed, source: `OCR · ${Math.round(ocr.confidence)}%`, ocrAgreement: ocr.ocrAgreement } :
           { source: 'OCR could not read a revision row' };
@@ -263,7 +317,8 @@ function validValue(value, field) {
   return /^[a-z0-9][a-z0-9._/–-]*(?:\s*[-–/]\s*[a-z0-9._/–-]+)*$/i.test(value);
 }
 
-async function readCrop(page, box, field, worker, accepts, normalise = text => text) {
+async function readCrop(page, box, field, worker, accepts, normalise = text => text, signal) {
+  signal?.throwIfAborted();
   const base = page.getViewport({ scale: 1 });
   const regionWidth = base.width * box.width;
   const regionHeight = base.height * box.height;
@@ -275,19 +330,21 @@ async function readCrop(page, box, field, worker, accepts, normalise = text => t
   canvas.height = Math.ceil(viewport.height * box.height);
   const image = document.createElement('canvas');
   try {
-    await page.render({
+    await waitForRender(page.render({
       canvas,
       viewport,
       annotationMode: AnnotationMode.DISABLE,
       transform: [1, 0, 0, 1, -box.x * viewport.width, -box.y * viewport.height],
-    }).promise;
+    }), signal);
     const block = ['title', 'history'].includes(field);
     const primaryMode = block ? PSM.SINGLE_BLOCK : PSM.SINGLE_LINE;
     const alternateMode = block ? PSM.SPARSE_TEXT : ['sheetSize', 'revision'].includes(field) ? PSM.SINGLE_WORD : PSM.RAW_LINE;
     const dpi = String(Math.max(72, Math.round(scale * 72)));
     const margin = 16;
     async function recognise(angle, contrast, mode) {
+      signal?.throwIfAborted();
       await worker.setParameters({ tessedit_pageseg_mode: mode, user_defined_dpi: dpi });
+      signal?.throwIfAborted();
       const rotated = Math.abs(angle) === 90;
       image.width = (rotated ? canvas.height : canvas.width) + margin * 2;
       image.height = (rotated ? canvas.width : canvas.height) + margin * 2;

@@ -37,6 +37,10 @@
         <p id="status" class="status" role="status" aria-live="polite">Choose or create a project profile.</p>
         <progress id="progress" aria-label="Extraction progress" hidden></progress>
       </div>
+      <details id="skipped-drawings" class="register-note" hidden>
+        <summary id="skipped-drawings-title">Skipped drawings</summary>
+        <ul id="skipped-drawings-list"></ul>
+      </details>
       <section class="workspace" id="workspace" data-step="template" aria-label="Drawing workspace">
         <aside class="panel step-help" aria-label="Contextual help">
           <details id="step-help">
@@ -54,7 +58,8 @@
               <input id="files" type="file" accept=".pdf,application/pdf" multiple aria-label="Choose drawing PDFs">
             </label>
             <div class="actions">
-              <label class="file-button selection-action">Pick folder<input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder"></label>
+              <button type="button" id="pick-folder" class="selection-action">Pick folder</button>
+              <input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder with the browser file picker" hidden>
             </div>
             <ul id="documents" class="documents"></ul>
             <details class="section-card"><summary class="section-heading">Expected PDFs</summary>

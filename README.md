@@ -114,3 +114,10 @@ In Step 5, open the details for an unmatched drawing to see the exact PDF number
 Use **Edit profile name** to change the name shown in DC Wizard. Change the profile's templates, fields or rules in Steps 1 and 2 and save to keep them. **Remove profile** removes the saved browser entry after confirmation, and clears the active profile and review. You can still import a previously exported JSON file.
 
 Use **Use register link or path** in Step 2 or Step 5. Paste a direct HTTPS workbook or CSV link and select **Load link**. The server must allow cross-origin downloads. For SharePoint, OneDrive or other sign-in links, use **Open in browser**, sign in, download the workbook and use **Choose file**. For a shared network path or a synced cloud folder, use **Choose file** and paste the path into the Windows picker. The link is used on demand.
+
+
+### Large drawing packs and presence checks
+
+Pick a folder to see activity while DC Wizard lists its PDFs. The progress indicator switches to a count once loading starts. PDF loading has a 60-second limit per file and extraction has a separate 60-second limit per page. The batch continues after a failure. Expand **Skipped drawings** to see the filenames, page numbers and reasons. Extraction failures also appear in **Needs review**. Select the PDF again to retry loading, or re-extract a skipped sheet to retry extraction.
+
+In **Step 1**, map the key-plan or north-arrow area and capture a representative image. In **Step 2 → Add check**, choose **Key plan** or **North arrow** and select **Exists**. A detected feature passes. An empty crop is flagged as missing and an uncertain image match is flagged for review.

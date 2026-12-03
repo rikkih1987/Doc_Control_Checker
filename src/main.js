@@ -1,3 +1,4 @@
+import { createBatchOcr, withDrawingDeadline } from './drawing-deadline.js';
 import { encodeSetupDrawing, readProfileDrawing, serialiseProfileDrawing } from './profile-drawing.js';
 import { fetchReferenceFile, referenceAddress } from './reference-link.js';
 import { editNumberSegments } from './number-format-editor.js';
@@ -58,6 +59,8 @@ let profileHandle;
 const newProfileOption = '__dumbledoc_new_profile__';
 let missing = [];
 let inputs = [];
+let skippedLoads = new Map();
+let useNativeFolderPicker = typeof window.showDirectoryPicker !== 'function';
 const documents = new Map();
 let activeDocument;
 let setupDocument;
@@ -162,7 +165,7 @@ function updateControls() {
   ui.next.disabled = busy || (reviewing ? !adjacent(1) : !activeDocument || pageNumber >= activeDocument.pdf.numPages);
   ui['zoom-out'].disabled = busy || !activeDocument || zoom <= minZoom;
   ui['zoom-in'].disabled = busy || !activeDocument || zoom >= maxZoom;
-  ui['save-session'].disabled = busy || (!inputs.length && !templates.length);
+  ui['save-session'].disabled = busy || (!inputs.length && !templates.length && !skippedLoads.size);
   ui['export-csv'].disabled = ui['export-excel'].disabled = busy || !results.length;
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = ui['clear-previous-pdfs'].disabled = busy;
   ui['reference-link-compare'].disabled = busy;
@@ -406,42 +409,67 @@ async function showPage(entry, number, result) {
   }
 }
 
+function beginDrawingProgress(label, total) {
+  ui.progress.hidden = false;
+  ui.progress.setAttribute('aria-label', label);
+  ui.progress.max = total;
+  ui.progress.value = 0;
+}
+
+function drawSkippedDrawings() {
+  const unread = results.filter(row => row.error);
+  const skipped = [...skippedLoads].map(([name, reason]) => `PDF load · ${name} · ${reason}`);
+  skipped.push(...unread.map(row => `Extraction · ${row.input.path || row.input.name} · Page ${row.number} · ${row.error}`));
+  ui['skipped-drawings'].hidden = !skipped.length;
+  ui['skipped-drawings-title'].textContent = `Skipped drawings (${skipped.length})`;
+  ui['skipped-drawings-list'].replaceChildren(...skipped.map(text => cell('li', text)));
+}
+
 async function addFiles(files) {
   if (busy || !files.length) return;
   busy = true;
   drawSetup();
-  const failures = [];
+  beginDrawingProgress('PDF loading progress', files.length);
+  let failures = 0;
   let connected = 0;
   try {
-    for (const file of files) {
-      if (!/\.pdf$/i.test(file.name)) {
-        failures.push(`${file.name} is not a PDF.`);
-        continue;
-      }
-      message(`Opening ${file.name}…`);
+    for (const [index, file] of files.entries()) {
+      const path = file.path || file.webkitRelativePath || '';
+      const label = path || file.name;
+      message(`Loading PDF ${index + 1} of ${files.length} · ${label}`);
       try {
-        const { pdf, hash, close } = await openPdf(file);
-        const path = file.webkitRelativePath || '';
+        if (!/\.pdf$/i.test(file.name)) throw new Error('The file is not a PDF.');
+        const { pdf, hash, close, readable } = await withDrawingDeadline(async signal => {
+          const readable = typeof file.getFile === 'function' ? await file.getFile() : file;
+          signal.throwIfAborted();
+          return { ...await openPdf(readable, { signal }), readable };
+        });
         const matches = inputs.filter(input => input.hash === hash && input.pages === pdf.numPages && !documents.has(input.key));
-        const exact = matches.find(input => (input.path || input.name) === (path || file.name));
+        const exact = matches.find(input => (input.path || input.name) === label);
         const input = exact ?? (matches.length === 1 && (!path || !matches[0].path || matches[0].path.split('/').slice(1).join('/') === path.split('/').slice(1).join('/')) ? matches[0] : null);
-        if (!input && inputs.some(candidate => candidate.hash === hash && (candidate.path || candidate.name) === (path || file.name))) {
-          await close();
+        skippedLoads.delete(label);
+        if (!input && inputs.some(candidate => candidate.hash === hash && (candidate.path || candidate.name) === label)) {
+          void close().catch(() => {});
           continue;
         }
-        const reference = input ?? { key: JSON.stringify([hash, path || file.name]), path, name: file.name, hash, pages: pdf.numPages };
+        const reference = input ?? { key: JSON.stringify([hash, label]), path, name: file.name, hash, pages: pdf.numPages };
         if (!input) inputs.push(reference);
-        documents.set(reference.key, { input: reference, file, pdf, close });
+        documents.set(reference.key, { input: reference, file: readable, pdf, close });
         connected++;
       } catch (error) {
-        failures.push(`${file.name} ${error.name === 'PasswordException' ? 'requires a password' : 'could not be opened'}.`);
+        failures++;
+        skippedLoads.set(label, error.name === 'TimeoutError' || !/\.pdf$/i.test(file.name) ? error.message :
+          error.name === 'PasswordException' ? 'This PDF requires a password.' : 'This PDF could not be opened.');
+      } finally {
+        ui.progress.value = index + 1;
       }
     }
   } finally {
     busy = false;
     if (step === 'files' && !activeDocument && documents.size) void showPage(documents.values().next().value, 1);
     refresh();
-    message([`${connected} PDF${connected === 1 ? '' : 's'} connected.`, ...failures].join(' '));
+    if (skippedLoads.size) ui['skipped-drawings'].open = true;
+    message(`${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.`);
   }
 }
 
@@ -727,14 +755,90 @@ onFile('import-template', async file => {
   rememberTemplate(parsed, existing?.name);
   message(`Loaded “${parsed.name}”.`);
 });
-for (const [id, folder] of [['files', false], ['pdf-folder', true]]) {
-  ui[id].addEventListener('change', event => {
-    const files = [...event.target.files].filter(file => !folder || /\.pdf$/i.test(file.name));
-    event.target.value = '';
-    if (!files.length && folder) message('No PDFs found in the selected folder.');
-    else void addFiles(files);
-  });
+function showFolderScan(text) {
+  ui.progress.value = 0;
+  ui.progress.removeAttribute('value');
+  ui.progress.hidden = false;
+  ui.progress.setAttribute('aria-label', 'Folder scan in progress');
+  message(text);
 }
+
+async function discoverFolderPdfs(folder) {
+  const directories = [[folder, folder.name]];
+  const files = [];
+  let visited = 0;
+  let lastUpdate = performance.now();
+  for (const [directory, path] of directories) {
+    showFolderScan(`Scanning ${path} · ${files.length} PDFs found so far…`);
+    const entries = directory.values();
+    try {
+      while (true) {
+        const { value: entry, done } = await withDrawingDeadline(() => entries.next());
+        if (done) break;
+        const childPath = `${path}/${entry.name}`;
+        if (entry.kind === 'directory') directories.push([entry, childPath]);
+        else if (/\.pdf$/i.test(entry.name)) files.push({ name: entry.name, path: childPath, getFile: () => entry.getFile() });
+        visited++;
+        if (performance.now() - lastUpdate >= 120) {
+          showFolderScan(`Scanning folder · ${visited} items checked · ${files.length} PDFs found…`);
+          await new Promise(resolve => setTimeout(resolve, 0));
+          lastUpdate = performance.now();
+        }
+      }
+      skippedLoads.delete(path);
+    } catch (error) {
+      skippedLoads.set(path, error.name === 'TimeoutError' ? 'Folder scan timed out.' : 'This folder could not be listed.');
+    }
+  }
+  return files;
+}
+
+ui['pick-folder'].addEventListener('click', async () => {
+  if (busy) return;
+  showFolderScan('Choose a folder. Large folders may take a moment to list.');
+  if (useNativeFolderPicker) { ui['pdf-folder'].click(); return; }
+  let files = [];
+  busy = true;
+  updateControls();
+  try {
+    const folder = await window.showDirectoryPicker({ mode: 'read' });
+    files = await discoverFolderPdfs(folder);
+    if (!files.length) message('No readable PDFs found in the selected folder.');
+  } catch (error) {
+    if (error.name === 'AbortError') message('Folder selection cancelled or unavailable.');
+    else {
+      useNativeFolderPicker = true;
+      message('This browser could not scan the folder directly. Pick the folder again to use the standard file picker.');
+    }
+  } finally {
+    busy = false;
+    if (!files.length) {
+      ui.progress.hidden = true;
+      refresh();
+      if (skippedLoads.size) ui['skipped-drawings'].open = true;
+    }
+  }
+  if (files.length) void addFiles(files);
+});
+
+ui['files'].addEventListener('change', event => {
+  const files = [...event.target.files];
+  event.target.value = '';
+  void addFiles(files);
+});
+ui['pdf-folder'].addEventListener('change', event => {
+  const files = [...event.target.files].filter(file => /\.pdf$/i.test(file.name));
+  event.target.value = '';
+  if (files.length) void addFiles(files);
+  else {
+    ui.progress.hidden = true;
+    message('No PDFs found in the selected folder.');
+  }
+});
+ui['pdf-folder'].addEventListener('cancel', () => {
+  ui.progress.hidden = true;
+  message('Folder selection cancelled.');
+});
 for (const type of ['dragover', 'dragleave', 'drop']) {
   ui['drop-zone'].addEventListener(type, event => {
     event.preventDefault();
@@ -931,7 +1035,9 @@ function drawChecks() {
       testRow.append(label, button('Test check', test));
       row.append(testRow);
     } else {
-      row.append(cell('p', 'This rule needs values from one or more extracted drawings.', 'hint'));
+      row.append(cell('p', check.kind === 'exists' ?
+        'Map the area and capture a reference on the setup drawing in Step 1. Blank areas and uncertain matches are flagged for review.' :
+        'This rule needs values from one or more extracted drawings.', 'hint'));
     }
     const packTest = button('Test on extracted drawings', () => {
       try {
@@ -1038,22 +1144,26 @@ function pendingSheets() {
     results.filter(row => documents.has(row.input.key)).length;
 }
 
-async function readSheet(entry, target, candidates, chosen, getOcr) {
+async function readSheet(entry, target, candidates, chosen, getOcr, signal) {
   const { input, number } = target;
   const row = { input, number, template: null, values: {}, history: null, confirmed: null };
   let page;
   try {
     page = await entry.pdf.getPage(number);
+    signal?.throwIfAborted();
     const evidence = await readPageEvidence(page);
+    signal?.throwIfAborted();
     const sizes = new Map();
     const crops = new Map();
     for (const layout of chosen ? [chosen] : candidates) {
+      signal?.throwIfAborted();
       const box = layout.boxes.sheetSize;
       if (!box) continue;
       const key = [box.x, box.y, box.width, box.height, layout.sheetSizeReadMode].join(',');
-      if (!crops.has(key)) crops.set(key, await readPrintedSize(page, evidence, box, getOcr, layout.sheetSizeReadMode));
+      if (!crops.has(key)) crops.set(key, await readPrintedSize(page, evidence, box, getOcr, layout.sheetSizeReadMode, signal));
       sizes.set(layout, crops.get(key));
     }
+    signal?.throwIfAborted();
     const matched = chosen ? { template: chosen } : matchTemplate(candidates, evidence, sizes);
     row.template = matched.template ?? null;
     const reliable = [...sizes].filter(([, reading]) => reading?.confidence >= 65);
@@ -1063,12 +1173,13 @@ async function readSheet(entry, target, candidates, chosen, getOcr) {
     row.sheetSize = { pdf: evidence.size, box: sizeLayout?.boxes.sheetSize, printed: sizes.get(sizeLayout) };
     row.templateWarning = matched.warning ?? '';
     if (row.template) {
-      Object.assign(row, await extractPage(page, evidence, row.template, rules, getOcr));
-      row.matchingText = await verifyMatchingText(page, evidence, row.template, getOcr);
+      Object.assign(row, await extractPage(page, evidence, row.template, rules, getOcr, signal));
+      row.matchingText = await verifyMatchingText(page, evidence, row.template, getOcr, signal);
       row.presence = {};
       for (const { id } of presenceFields) {
+        signal?.throwIfAborted();
         const box = row.template.boxes[id];
-        if (box) row.presence[id] = await recognisePresence(page, box, row.template.presenceReferences[id], id === 'northArrow');
+        if (box) row.presence[id] = await recognisePresence(page, box, row.template.presenceReferences[id], id === 'northArrow', signal);
       }
       for (const { id } of reviewFields(row.template)) {
         const override = target.values?.[id]?.override;
@@ -1101,21 +1212,50 @@ function availableTemplates() {
   return [...templates.filter(item => item.name !== source), draft];
 }
 
+async function readTimedSheet(entry, target, candidates, chosen, batch, isolated = false) {
+  try {
+    if (!entry) throw new Error('The PDF is disconnected.');
+    return await withDrawingDeadline(async signal => {
+      const read = source => readSheet(source, target, candidates, chosen, () => batch.get(signal), signal);
+      if (!isolated) return read(entry);
+      // A fresh worker lets the batch proceed after a PDF worker or OCR job stalls.
+      const source = await openPdf(entry.file, { signal, isolated: true, knownHash: entry.input.hash });
+      signal.addEventListener('abort', source.abort, { once: true });
+      try { return await read(source); }
+      finally {
+        signal.removeEventListener('abort', source.abort);
+        void source.close().catch(() => {});
+      }
+    });
+  } catch (error) {
+    const timedOut = error.name === 'TimeoutError';
+    if (timedOut) batch.reset();
+    return {
+      input: target.input, number: target.number, template: chosen ?? target.template ?? null, confirmed: null,
+      values: Object.fromEntries(Object.entries(target.values ?? {}).filter(([, value]) => value.override !== undefined)
+        .map(([id, value]) => [id, { value: '', override: value.override, source: 'Manual edit' }])),
+      error: timedOut ? 'Extraction skipped after 60 seconds. Re-extract this sheet to retry.' : 'Could not read this sheet.',
+      extractionTimedOut: timedOut,
+    };
+  }
+}
+
 async function runExtraction(queue, candidates, chosen) {
   if (busy || !queue.length) return;
   busy = true;
   refresh();
-  ui.progress.hidden = false;
-  ui.progress.max = queue.length;
-  ui.progress.value = 0;
-  let worker;
+  beginDrawingProgress('Extraction progress', queue.length);
+  const batch = createBatchOcr(createOcr);
+  let isolated = false;
+  let skipped = 0;
   try {
     for (const [index, target] of queue.entries()) {
       const { input, number } = target;
       const entry = documents.get(input.key);
-      if (!entry) continue;
-      message(`Extracting sheet ${index + 1} of ${queue.length} · ${input.name}`);
-      const row = await readSheet(entry, target, candidates, chosen, () => worker ??= createOcr());
+      message(`Extracting sheet ${index + 1} of ${queue.length} · ${input.name} · Page ${number}`);
+      const row = await readTimedSheet(entry, target, candidates, chosen, batch, isolated);
+      isolated ||= row.extractionTimedOut === true;
+      if (row.error) skipped++;
       if (results.includes(target)) {
         results[results.indexOf(target)] = row;
         if (bulkSelection.delete(target)) bulkSelection.add(row);
@@ -1124,17 +1264,17 @@ async function runExtraction(queue, candidates, chosen) {
         results.push(row);
       }
       ui.progress.value = index + 1;
-      if (Date.now() - lastCheckpointAt > 1800) await persistCheckpoint();
+      if (Date.now() - lastCheckpointAt > 1800) void persistCheckpoint();
     }
   } finally {
-    if (worker) await worker.then(instance => instance.terminate()).catch(() => {});
+    batch.reset();
     busy = false;
-    ui.progress.hidden = true;
     refresh();
     if (step !== 'sheet') setStep('review');
     else if (selectedRow) pickRow(selectedRow);
-    refresh();
-    message(`${queue.length} sheet${queue.length === 1 ? '' : 's'} processed. ${results.filter(isFlagged).length} need review.`);
+    if (skipped) ui['skipped-drawings'].open = true;
+    const extracted = queue.length - skipped;
+    message(`${extracted} sheet${extracted === 1 ? '' : 's'} extracted · ${skipped} skipped this batch · ${results.filter(isFlagged).length} need review.`);
   }
 }
 
@@ -1150,15 +1290,15 @@ ui.rescan.addEventListener('click', () => {
   } catch (error) { message(error.message); }
 });
 ui['test-template'].addEventListener('click', async () => {
-  let worker;
+  const batch = createBatchOcr(createOcr);
   try {
     const layout = currentTemplate();
     busy = true;
     refresh();
     message('Reading the setup drawing…');
-    const row = await readSheet(setupDocument, {
+    const row = await readTimedSheet(setupDocument, {
       input: { name: setupDocument.file.name }, number: setupPage,
-    }, [], layout, () => worker ??= createOcr());
+    }, [], layout, batch);
     const panel = ui['setup-test'];
     const list = cell('dl');
     for (const { id, label } of reviewFields(layout).filter(field => layout.boxes[field.id])) {
@@ -1178,7 +1318,7 @@ ui['test-template'].addEventListener('click', async () => {
     message(row.error || 'Setup drawing tested. Review the values shown before extracting your issue pack.');
   } catch (error) { message(error.message); }
   finally {
-    if (worker) await worker.then(instance => instance.terminate()).catch(() => {});
+    batch.reset();
     busy = false;
     refresh();
   }
@@ -1566,10 +1706,13 @@ function drawStageStatus() {
   }
   const pages = inputs.reduce((total, input) => total + input.pages, 0);
   const review = results.filter(isFlagged).length;
+  const failed = results.filter(row => row.error).length;
+  const skipped = skippedLoads.size + failed;
   const stages = {
     template: !profileName ? ['Choose a profile', 'todo'] : hasLayout ? ['Layout ready', 'ready'] : ['Map a layout', 'todo'],
     verification,
-    files: !pages ? ['Choose PDFs', 'todo'] : results.length < pages ? [`${results.length}/${pages} extracted`, 'todo'] : [`${pages} extracted`, 'ready'],
+    files: skipped ? [`${results.length - failed}/${pages} extracted · ${skipped} skipped`, 'todo'] :
+      !pages ? ['Choose PDFs', 'todo'] : results.length < pages ? [`${results.length}/${pages} extracted`, 'todo'] : [`${pages} extracted`, 'ready'],
     review: !results.length ? ['Awaiting extraction', 'todo'] : review ? [`${review} sheets with open checks`, 'todo'] : ['No open drawing checks', 'ready'],
     compare: referenceDraftPending ? ['Confirm register mapping', 'todo'] :
       !baseline ? ['Choose a reference', 'todo'] : !results.length ? ['Reference ready', 'todo'] : ['Comparison ready', 'ready'],
@@ -1587,6 +1730,7 @@ ui['project-form'].addEventListener('click', () => queueMicrotask(drawStageStatu
 
 function refresh(inspect = true) {
   missing = checkRegister(results, rules, previousPack?.baseline, previousPack);
+  drawSkippedDrawings();
   drawSetup();
   drawRegister();
   if (inspect && step === 'sheet') drawInspector();
@@ -2147,6 +2291,7 @@ function snapshot() {
   const session = saveSession({ inputs, rows: results, rules, templates: layouts, baseline, expected });
   session.profileName = profileName;
   session.comparisonSource = comparisonSource;
+  session.skippedLoads = [...skippedLoads];
   session.comparisonMapping = comparisonMapping;
   session.referenceStats = referenceStats;
   session.excludedReferenceNumbers = excludedReferenceNumbers;
@@ -2176,6 +2321,9 @@ async function restoreWorkspace(data) {
   currentCheck = undefined;
   quick = false;
   inputs = saved.inputs;
+  skippedLoads = new Map((Array.isArray(data.skippedLoads) ? data.skippedLoads : [])
+    .filter(item => Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'string')
+    .map(([name, reason]) => [name.slice(0, 2048), reason.slice(0, 500)]));
   results = saved.rows;
   templates = saved.templates;
   rules = saved.rules;
@@ -2346,7 +2494,7 @@ async function persistCheckpoint() {
   lastCheckpointAt = Date.now();
   const version = checkpointVersion;
   try {
-    if (inputs.length || results.length || expected.length || previousInputs.length) await writeCheckpoint(snapshot());
+    if (inputs.length || results.length || expected.length || previousInputs.length || skippedLoads.size) await writeCheckpoint(snapshot());
     else await clearCheckpoint();
   } catch {
     if (!checkpointWarning && version === checkpointVersion) {
@@ -2409,18 +2557,19 @@ ui['previous-pdfs'].addEventListener('change', async event => {
   } catch (error) { message(error.message); return; }
   busy = true;
   refresh();
-  let worker;
+  const batch = createBatchOcr(createOcr);
+  let isolated = false;
   const failures = [];
   try {
     for (const file of files) {
       message(`${reconnecting ? 'Reconnecting' : 'Reading previous PDF'} · ${file.name}`);
       let entry;
       try {
-        const { pdf, hash, close } = await openPdf(file);
+        const { pdf, hash, close } = await withDrawingDeadline(signal => openPdf(file, { signal }));
         const matching = previousInputs.filter(input => input.hash === hash && input.pages === pdf.numPages);
         const saved = matching.find(input => input.name === file.name) ?? (matching.length === 1 ? matching[0] : null);
         if ((reconnecting && !saved) || (saved && previousDocuments.has(saved.key))) {
-          await close();
+          void close().catch(() => {});
           if (!saved) failures.push(file.name);
           continue;
         }
@@ -2428,21 +2577,23 @@ ui['previous-pdfs'].addEventListener('change', async event => {
         entry = { input, file, pdf, close };
         if (!saved) previousInputs.push(input);
         previousDocuments.set(input.key, entry);
-      } catch {
-        failures.push(file.name);
+      } catch (error) {
+        failures.push(error.name === 'TimeoutError' ? `${file.name} (load timed out)` : file.name);
         if (!reconnecting) previousReadFailures++;
       }
       if (!entry || reconnecting) continue;
       for (let number = 1; number <= entry.input.pages; number++) {
-        previousRows.push(await readSheet(entry, { input: entry.input, number }, candidates, null,
-          () => worker ??= createOcr()));
+        const row = await readTimedSheet(entry, { input: entry.input, number }, candidates, null, batch, isolated);
+        isolated ||= row.extractionTimedOut === true;
+        if (row.error) failures.push(`${file.name} page ${number} (${row.extractionTimedOut ? 'extraction timed out' : 'unreadable'})`);
+        previousRows.push(row);
       }
     }
     previousPack = indexPreviousPack(previousRows, previousReadFailures);
     message(`${previousPack.matches.size} previous drawing numbers matched to their PDFs.` +
       (failures.length ? ` Could not use ${failures.join(', ')}.` : ''));
   } finally {
-    if (worker) await worker.then(instance => instance.terminate()).catch(() => {});
+    batch.reset();
     busy = false;
     refresh();
   }
