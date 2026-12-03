@@ -189,8 +189,8 @@ function filenameIssues(row, rules, requireRevision) {
 }
 
 const drawingCheckSources = ['filenameNumber', 'filenameRevision'];
-export function checkConfiguredDrawings(rows, rules) {
-  const checks = rules.drawingChecks ?? [];
+export function checkConfiguredDrawings(rows, rules, { only } = {}) {
+  const checks = only ? [only] : rules.drawingChecks ?? [];
   const counts = new Map();
   if (checks.some(check => check.kind === 'unique')) {
     for (const row of rows) {

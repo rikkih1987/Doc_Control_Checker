@@ -131,3 +131,9 @@ Run the issue-pack regression tests with `npm test`.
 **Review → Issues** opens on **Needs attention**. Search drawing numbers, titles, filenames and issue text, then combine severity, revision and template filters. Discipline is available when it is mapped as a field. Select an issue to see its expected and observed values alongside the PDF crop. The **Drawings** view shows the full register; it supports sorting, grouping, column visibility and exporting the filtered results. Both lists show 50 rows per page. Filter and column preferences are remembered in this browser.
 
 Use **Quick review** from a filtered group to check issues one at a time. Correcting an extracted value recalculates the drawing checks. Approving an exception records a decision without changing the extracted data. To batch equivalent issues, select the current page or all matching issues, review the exact selection and enter a reason. Skipped files and failed extractions cannot be batch-approved; retry them or record a file exclusion where appropriate.
+
+### Build and test drawing checks
+
+In **Drawing checks & verification**, the compact list shows the field, a rule summary and the last test status from this editing session. Use **Add check**, **Edit** or **Duplicate** to open the editor. New checks are always created manually. The wide dialog shows the rule beside its tests; the segmented-number editor shows a live format preview.
+
+Use **Run sample test** for a typed example. **Test on extracted drawings** does not change results or decisions. It separates passed, failed and not-evaluated sheets, and lists drawing numbers, PDF pages and reasons for the last two. Re-run the test when the source drawings change. Presence checks show whether you still need to map the region and capture a reference in Step 1. **Save check** changes only the draft. Select **Apply project rules** in Step 2 to use those changes, then **Save profile** to make them reusable.

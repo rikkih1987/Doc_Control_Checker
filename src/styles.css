@@ -358,3 +358,51 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .workspace[data-step=review] .viewer { display: flex; flex-direction: column; }
 .workspace[data-step=review] #check-review { order: 1; }
 .review-counts, .review-modes, .review-tools, #review-issues-pane { padding-inline: .7rem; }
+
+/* Compact drawing-check list and focused editor */
+.check-list-toolbar { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: .55rem; margin: .35rem 0 .6rem; }
+.check-list-toolbar label { display: grid; gap: .2rem; min-width: 0; flex: 1 1 10rem; font-size: .8rem; color: var(--muted); }
+.check-list-scroll { overflow: auto; max-height: 24rem; margin-bottom: .55rem; }
+.check-list-table { min-width: 30rem; }
+.check-list-table th { position: sticky; top: 0; z-index: 1; }
+.check-list-table td { overflow-wrap: anywhere; vertical-align: middle; }
+.check-list-table td:first-child { font-weight: 650; }
+.check-list-table td:last-child { min-width: 9rem; }
+.check-list-table button { font-size: .78rem; padding: .28rem .42rem; }
+.check-test-badge { display: inline-block; padding: .18rem .44rem; border-radius: .35rem; background: #edf3f2; color: #395954; font-size: .77rem; }
+.check-test-badge[data-kind=tested] { background: #def2eb; color: #035f50; }
+.check-test-badge[data-kind=attention] { background: #fff1d7; color: #795011; }
+#drawing-check-dialog { width: min(62rem, calc(100% - 2rem)); max-width: none; max-height: min(88vh, 52rem); padding: 0; margin: auto; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 60px #0e353044; }
+#drawing-check-dialog::backdrop { background: #153837a8; }
+#drawing-check-form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: min(88vh, 52rem); }
+.check-dialog-header, .check-dialog-footer { display: flex; align-items: center; justify-content: space-between; gap: .7rem; padding: .9rem 1.1rem; background: #fff; }
+.check-dialog-header { border-bottom: 1px solid var(--border); }
+.check-dialog-header h2 { margin: 0 0 .2rem; color: #16433e; }
+.check-dialog-footer { border-top: 1px solid var(--border); flex-wrap: wrap; }
+#drawing-check-error { color: #912c38; font-size: .84rem; font-weight: 650; margin-top: .3rem; }
+.check-dialog-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(15rem, 1fr); gap: .95rem; padding: 1rem 1.1rem; min-height: 0; overflow: auto; }
+.check-editor-selects { display: grid; grid-template-columns: 1fr 1.25fr; gap: .65rem; }
+.check-editor-selects label { margin-top: 0; }
+.check-test-panel { align-self: start; padding: .75rem; border: 1px solid var(--border); border-radius: 8px; min-width: 0; background: #f8fbfa; }
+.check-test-panel h3 { margin: 0 0 .3rem; color: #16433e; font-size: 1rem; }
+#drawing-check-test-controls > button { margin: .2rem .3rem .2rem 0; }
+.check-format-preview { display: block; padding: .58rem; margin: .25rem 0 .65rem; border-radius: 6px; background: #edf6f3; color: #16433e; overflow-wrap: anywhere; }
+.check-mapping-note { padding: .65rem; border-radius: 6px; background: #fff2db; color: #65430e; font-size: .84rem; margin-bottom: .5rem; }
+.check-mapping-note button { margin-top: .45rem; }
+.check-samples, .check-pack-details { margin: .38rem 0; padding-left: 1.2rem; font-size: .82rem; overflow-wrap: anywhere; }
+.check-samples li, .check-pack-details li { padding: .28rem 0; border-bottom: 1px solid var(--border); }
+.check-samples strong { margin-right: .5rem; }
+.check-samples [data-result=pass] { color: #006553; }
+.check-samples [data-result=fail] { color: #942a37; }
+.check-pack-counts { font-weight: 650; margin: .45rem 0; }
+@media (min-width: 790px) {
+  .check-test-panel { position: sticky; top: 0; max-height: min(65vh, 38rem); overflow: auto; }
+}
+@media (max-width: 789px) {
+  #drawing-check-dialog { width: calc(100% - 1rem); max-height: 95vh; }
+  #drawing-check-form { max-height: 95vh; }
+  .check-dialog-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  .check-editor-selects { grid-template-columns: minmax(0, 1fr); }
+}

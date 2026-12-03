@@ -133,8 +133,12 @@
                 <h3 class="section-heading">Drawing checks</h3>
                 <fieldset><legend>Checks to run</legend>
                   <p id="no-drawing-checks" class="hint">No checks configured. Add a check, choose a drawing field or PDF property, and set its rule.</p>
+                  <div class="check-list-toolbar">
+                    <label>Find a check<input type="search" id="drawing-check-search" placeholder="Search field or rule"></label>
+                    <button type="button" id="add-check" class="primary">Add check</button>
+                  </div>
                   <div id="extra-checks"></div>
-                  <button type="button" id="add-check">Add check</button>
+                  <p class="hint">Save individual checks to this list, then apply the project rules below.</p>
                 </fieldset>
                   <p class="hint" id="matching-template"></p>
                   <details class="section-card">
@@ -340,6 +344,34 @@
           <label class="stack">Decision<select id="review-bulk-outcome"><option value="approve">Approve exceptions</option><option value="reject">Reject issues</option></select></label>
           <label class="stack">Reason<textarea id="review-bulk-reason" required maxlength="1000" rows="3"></textarea></label>
           <div class="actions"><button id="review-bulk-apply" type="submit" class="primary">Apply decisions</button><button id="review-bulk-cancel" type="button">Cancel</button></div>
+        </form>
+      </dialog>
+      <dialog id="drawing-check-dialog" aria-labelledby="drawing-check-title">
+        <form id="drawing-check-form">
+          <header class="check-dialog-header">
+            <div><h2 id="drawing-check-title">Add drawing check</h2><p class="hint" id="drawing-check-subtitle">Choose a field and a rule.</p></div>
+            <button type="button" id="drawing-check-close">Close</button>
+          </header>
+          <div class="check-dialog-grid">
+            <div class="check-editor">
+              <div class="check-editor-selects">
+                <label class="stack">Field<select id="drawing-check-field"></select></label>
+                <label class="stack">Rule type<select id="drawing-check-kind"></select></label>
+              </div>
+              <div id="drawing-check-inputs"></div>
+            </div>
+            <aside class="check-test-panel" aria-label="Test this check">
+              <h3>Test this check</h3>
+              <div id="drawing-check-test-controls"></div>
+              <p class="hint" id="drawing-check-feedback" role="status"></p>
+              <ol id="drawing-check-samples" class="check-samples" aria-label="Sample results"></ol>
+              <section id="drawing-check-pack-result" aria-label="Pack test results" hidden></section>
+            </aside>
+          </div>
+          <footer class="check-dialog-footer">
+            <div><p class="hint">Save check updates the draft list. Apply project rules separately.</p><p id="drawing-check-error" role="alert" hidden></p></div>
+            <div class="actions"><button type="button" id="drawing-check-cancel">Cancel</button><button type="submit" id="drawing-check-save" class="primary">Save check</button></div>
+          </footer>
         </form>
       </dialog>
       <dialog id="about-dialog" aria-labelledby="about-title">
