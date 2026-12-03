@@ -1,6 +1,7 @@
+import { drawingNumberKey } from './reference-comparison.js';
 import { checkedAgreement, describeReadSource } from './ocr-evidence.js';
 import { checkedPresence, presenceFields, presenceLabel } from './presence-fields.js';
-import { parseReferenceMapping } from './reference-mapping.js';
+import { parseReferenceMapping, referenceFieldKey } from './reference-mapping.js';
 import { parseSheetSizeEvidence, pdfSizeLabel, sizeCheck } from './sheet-size.js';
 import ExcelJS from 'exceljs';
 import { canonical, fields, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
@@ -117,22 +118,35 @@ export function suggestedReferenceColumns(sheet, header, labels = []) {
   }));
 }
 
-export function mappedReferenceRows(book, value, limit = Infinity) {
+export function readMappedReference(book, value) {
   const mapping = parseReferenceMapping(value);
   const sheet = book.sheets.find(item => item.name === mapping.sheet);
   if (!sheet) throw new Error(`The register does not contain the mapped worksheet “${mapping.sheet}”. Choose a worksheet and remap it.`);
   const headings = new Map(sheet.headings(mapping.header));
-  if (Object.values(mapping.columns).some(({ index, heading }) => canonical(headings.get(index)) !== canonical(heading))) {
+  if ([...Object.values(mapping.columns), ...(mapping.scope ? [mapping.scope] : [])].some(({ index, heading }) => canonical(headings.get(index)) !== canonical(heading))) {
     throw new Error('The mapped column headings have changed. Check the header row and remap the columns.');
   }
   const rows = [];
+  const excluded = new Set();
+  const allowed = new Set(mapping.scope?.values.map(canonical));
+  const stats = { scanned: 0, blank: 0, excluded: 0 };
   for (const source of sheet.rows(mapping.first, mapping.last)) {
+    stats.scanned++;
+    const number = source.text(mapping.columns.number.index).trim();
+    const key = drawingNumberKey(number);
+    if (!key) stats.blank++;
+    const inScope = !mapping.scope || allowed.has(canonical(source.text(mapping.scope.index)));
+    if (!inScope) {
+      stats.excluded++;
+      if (key) excluded.add(key);
+      continue;
+    }
+    if (!key) continue;
     const row = Object.fromEntries(Object.entries(mapping.columns).map(([id, { index }]) => [id, source.text(index).trim()]));
-    if (row.number) rows.push({ sourceRow: source.number, ...row });
-    if (rows.length >= limit) break;
+    rows.push({ sourceRow: source.number, ...row });
   }
-  if (!rows.length) throw new Error('No drawing numbers were found in the selected rows.');
-  return rows;
+  for (const row of rows) excluded.delete(drawingNumberKey(row.number));
+  return { rows, stats, excluded: [...excluded] };
 }
 
 export function referenceMappingForBook(book, rules) {
@@ -241,8 +255,16 @@ export function saveSession({ inputs, rows, rules, templates, baseline, expected
 }
 
 const short = (value, max = 4000) => typeof value === 'string' ? value.slice(0, max) : '';
-const rowFields = values => Object.fromEntries(fields.filter(({ id }) => typeof values?.[id] === 'string')
-  .map(({ id }) => [id, short(values[id])]));
+const rowFields = values => Object.fromEntries(Object.entries(values ?? {})
+  .filter(([id, value]) => referenceFieldKey(id) && typeof value === 'string').map(([id, value]) => [id, short(value)]));
+
+export async function exportComparisonWorkbook(summary, exceptions, candidates) {
+  const workbook = new ExcelJS.Workbook();
+  addSheet(workbook, 'Drawing summary', summary, [28, 24, 18, 18, 50, 8, 65, 45]);
+  addSheet(workbook, 'Field exceptions', exceptions, [28, 24, 24, 42, 42, 50, 8, 65, 24, 18]);
+  addSheet(workbook, 'Similar references', candidates, [28, 28, 18, 52, 55]);
+  download('drawing-register-comparison.xlsx', await workbook.xlsx.writeBuffer(), xlsxType);
+}
 
 export function parseSession(data) {
   if (data?.type !== 'hdr-doc-control-session' || data.version !== 1 ||

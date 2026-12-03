@@ -17,11 +17,11 @@
     <main>
       <nav class="workflow" aria-label="Workflow">
         <div class="actions workflow-steps">
-          <button type="button" id="step-template">1. Profile set up</button>
-          <button type="button" id="step-verification">2. Drawing checks &amp; verification</button>
-          <button type="button" id="step-files">3. Pick PDFs</button>
-          <button type="button" id="step-review">4. Review</button>
-          <button type="button" id="step-compare">5. Compare</button>
+          <button type="button" id="step-template">1. Profile set up<small id="stage-status-template" class="stage-status"></small></button>
+          <button type="button" id="step-verification">2. Drawing checks &amp; verification<small id="stage-status-verification" class="stage-status"></small></button>
+          <button type="button" id="step-files">3. Pick PDFs<small id="stage-status-files" class="stage-status"></small></button>
+          <button type="button" id="step-review">4. Review<small id="stage-status-review" class="stage-status"></small></button>
+          <button type="button" id="step-compare">5. Compare<small id="stage-status-compare" class="stage-status"></small></button>
         </div>
         <div class="actions">
           <label class="file-button">Open session<input id="open-session" type="file" accept=".json" aria-label="Open session"></label>
@@ -150,6 +150,12 @@
                       <label class="stack">Last data row<input id="reference-last" type="number" min="1" placeholder="End"></label>
                     </div>
                     <div id="reference-columns"></div>
+                    <fieldset>
+                      <legend>Issue-pack scope</legend>
+                      <label class="stack">Scope column<select id="reference-scope-column"></select></label>
+                      <label class="stack">Include these values <input id="reference-scope-values" placeholder="e.g. Structural, S"></label>
+                      <p class="hint">Separate alternatives with commas. Leave the scope column set to All selected rows to compare the whole register.</p>
+                    </fieldset>
                     <div id="reference-preview" class="reference-preview" aria-live="polite"></div>
                     <button type="button" id="apply-reference" class="save-action selection-action">Use mapped register</button>
                   </div>
@@ -251,9 +257,12 @@
           <div class="register-controls">
             <p id="compare-summary" class="hint" aria-live="polite"></p>
             <div class="actions">
+              <button type="button" id="compare-next-difference">Next difference</button>
               <button type="button" id="export-comparison">Export comparison CSV</button>
+              <button type="button" id="export-comparison-excel">Export comparison Excel</button>
             </div>
           </div>
+          <p id="compare-difference" class="register-note" role="status" hidden></p>
           <div id="compare-search-controls" class="register-controls" hidden>
             <label class="stack">Search drawings <input type="search" id="compare-search" placeholder="Drawing number, title or filename"></label>
             <button type="button" id="clear-compare-search">Clear search</button>
@@ -264,6 +273,7 @@
             <button type="button" data-filter="partial" data-outcome="inconsistent" aria-pressed="false">Partial matches <span>0</span></button>
             <button type="button" data-filter="pdfOnly" data-outcome="not-found" aria-pressed="false">PDF only <span>0</span></button>
             <button type="button" data-filter="referenceOnly" data-outcome="not-found" aria-pressed="false">Reference only <span>0</span></button>
+            <button type="button" data-filter="outOfScope" data-outcome="review" aria-pressed="false">Outside scope <span>0</span></button>
             <button type="button" data-filter="review" data-outcome="review" aria-pressed="false">Needs review <span>0</span></button>
           </div>
           <p id="compare-note" class="register-note" hidden></p>

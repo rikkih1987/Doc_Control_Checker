@@ -1,3 +1,11 @@
+export const comparisonModes = {
+  normalised: 'Ignore case and extra spacing',
+  exact: 'Exact text',
+  compact: 'Ignore all whitespace and case',
+};
+
+export const referenceFieldKey = key => referenceFields.includes(key) || /^custom:.{1,80}$/u.test(key);
+
 export const referenceFields = ['number', 'title', 'revision', 'status'];
 
 export function parseReferenceMapping(value) {
@@ -8,18 +16,28 @@ export function parseReferenceMapping(value) {
       first <= header || (last != null && (!row(last) || last < first))) {
     throw new Error('Choose a header row followed by a valid first and last data row.');
   }
-  const columns = {};
-  for (const field of referenceFields) {
-    if (value.columns?.[field] == null) continue;
-    const { index, heading } = value.columns[field];
+  const parseColumn = ({ index, heading } = {}) => {
     if (!Number.isSafeInteger(index) || index < 1 || index > 16384 || typeof heading !== 'string' || !heading.trim()) {
-      throw new Error('Map each reference field to a column with a header.');
+      throw new Error('Choose a reference column with a header.');
     }
-    columns[field] = { index, heading: heading.trim().slice(0, 300) };
-  }
+    return { index, heading: heading.trim().slice(0, 300) };
+  };
+  const columns = Object.fromEntries(Object.entries(value.columns ?? {}).filter(([field]) => referenceFieldKey(field)).map(([field, column]) => {
+    const parsed = parseColumn(column ?? undefined);
+    if (field.startsWith('custom:') && typeof column.label === 'string') parsed.label = column.label.trim().slice(0, 80);
+    if (field !== 'number' && Object.hasOwn(comparisonModes, column.mode)) parsed.mode = column.mode;
+    return [field, parsed];
+  }));
   if (!columns.number) throw new Error('Map a drawing number column to match sheets against the register.');
   if (new Set(Object.values(columns).map(column => column.index)).size !== Object.keys(columns).length) {
     throw new Error('Map each reference field to a different column.');
   }
-  return { sheet, header, first, last: last ?? null, columns };
+  let scope = null;
+  if (value.scope != null) {
+    const allowed = [...new Set((Array.isArray(value.scope.values) ? value.scope.values : [])
+      .filter(value => typeof value === 'string').map(value => value.trim().slice(0, 300)).filter(Boolean))].slice(0, 100);
+    if (!allowed.length) throw new Error('Enter at least one value for the issue-pack scope.');
+    scope = { ...parseColumn(value.scope), values: allowed };
+  }
+  return { sheet, header, first, last: last ?? null, columns, scope };
 }

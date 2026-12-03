@@ -1,4 +1,4 @@
-import { canonical, fields, valueOf } from './checks.js';
+import { canonical, fields, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 
 export const drawingOutcomes = {
   complete: { label: 'Complete match', group: 'matches' },
@@ -6,6 +6,7 @@ export const drawingOutcomes = {
   review: { label: 'Needs review', group: 'review' },
   pdfOnly: { label: 'PDF only', group: 'not-found' },
   referenceOnly: { label: 'Reference only', group: 'not-found' },
+  outOfScope: { label: 'Outside scope', group: 'review' },
 };
 
 export const fieldOutcomes = {
@@ -37,6 +38,7 @@ export function groupReferenceRows(baseline) {
 function nearbyNumber(a, b) {
   if (a.length < 6 || b.length < 6) return false;
   if (a.endsWith('-' + b) || b.endsWith('-' + a)) return true;
+  if (a.startsWith(b + '-') || b.startsWith(a + '-')) return true;
   if (Math.abs(a.length - b.length) > 1) return false;
   const index = [...a].findIndex((char, i) => char !== b[i]);
   if (index < 0) return b.length === a.length + 1;
@@ -48,10 +50,13 @@ function nearbyNumber(a, b) {
 }
 
 function fieldEntries(row, reference, mapped, compare) {
-  return fields.filter(({ id }) => mapped.has(id)).map(({ id, label }) => {
+  const captured = row ? new Map(reviewFields(row.template).map(field => [ruleFieldKey(field), field.id])) : null;
+  return mapped.map(({ id, label, mode }) => {
     const expected = reference?.[id] ?? '';
-    const extracted = row ? valueOf(row, id) : '';
-    const normalise = id === 'number' ? drawingNumberKey : canonical;
+    const evidenceField = captured?.get(id);
+    const extracted = evidenceField ? valueOf(row, evidenceField) : '';
+    const normalise = id === 'number' ? drawingNumberKey :
+      mode === 'exact' ? String : mode === 'compact' ? value => canonical(value).replace(/\s/g, '') : canonical;
     const a = normalise(expected);
     const b = normalise(extracted);
     let kind = 'unchecked';
@@ -61,14 +66,17 @@ function fieldEntries(row, reference, mapped, compare) {
       else if (!b) kind = 'pdfBlank';
       else kind = a === b ? 'match' : 'differs';
     }
-    return { id, label, kind, expected, extracted };
+    return { id, label, kind, expected, extracted, evidenceField };
   });
 }
 
-export function compareAgainstReference(rows, baseline, pending = 0) {
+export function compareAgainstReference(rows, baseline, pending = 0, mapping, excludedNumbers = []) {
   const current = new Map();
   const expected = groupReferenceRows(baseline);
-  const mapped = new Set(fields.filter(({ id }) => baseline?.some(row => row[id] !== undefined)).map(({ id }) => id));
+  const mapped = mapping ? Object.entries(mapping.columns).map(([id, column]) => ({
+    id, label: column.label || fields.find(field => field.id === id)?.label || id.slice(7), mode: column.mode,
+  })) : fields.filter(({ id }) => baseline?.some(row => row[id] !== undefined));
+  const excluded = new Set(excludedNumbers);
   let unidentified = 0;
   const drawings = [];
   const add = (kind, row, reference, detail = '', candidates = []) => {
@@ -98,6 +106,8 @@ export function compareAgainstReference(rows, baseline, pending = 0) {
       for (const row of sheets) add('review', row, reference, `${sheets.length} PDF sheets use this drawing number.`);
     } else if (reference) {
       add('paired', sheets[0], reference);
+    } else if (excluded.has(key)) {
+      add('outOfScope', sheets[0], null, 'The drawing number exists in the register outside the selected issue-pack scope.');
     } else {
       const candidates = [];
       for (const [candidate, matches] of expected) {
@@ -124,6 +134,19 @@ export function compareAgainstReference(rows, baseline, pending = 0) {
   }
   drawings.sort((a, b) => Number(!a.row) - Number(!b.row) || a.number.localeCompare(b.number, undefined, { numeric: true }));
   return { drawings, unidentified };
+}
+
+export function explainDrawingDifference(extracted, reference) {
+  const actual = drawingNumberKey(extracted);
+  const expected = drawingNumberKey(reference);
+  if (expected.endsWith('-' + actual)) return `Reference has prefix “${expected.slice(0, -actual.length - 1)}”.`;
+  if (actual.endsWith('-' + expected)) return `PDF has prefix “${actual.slice(0, -expected.length - 1)}”.`;
+  let start = 0;
+  let end = 0;
+  while (start < Math.min(actual.length, expected.length) && actual[start] === expected[start]) start++;
+  while (end < Math.min(actual.length, expected.length) - start &&
+    actual[actual.length - 1 - end] === expected[expected.length - 1 - end]) end++;
+  return `At character ${start + 1}, PDF has “${actual.slice(start, actual.length - end) || '—'}” and reference has “${expected.slice(start, expected.length - end) || '—'}”.`;
 }
 
 export function searchComparison(drawings, query) {

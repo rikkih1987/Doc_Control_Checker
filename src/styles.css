@@ -300,3 +300,11 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .number-segment > button { margin: .4rem 0; }
 .number-rule-inputs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
 .number-rule-inputs label { flex: 1 1 8rem; min-width: 0; }
+
+.stage-status { display: block; margin-top: .2rem; font-size: .76rem; font-weight: 600; }
+.stage-status[data-state="ready"] { color: #216845; }
+.workflow-steps button[aria-current="step"] .stage-status { color: inherit; }
+.reference-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .85fr); gap: .55rem; }
+@media (max-width: 600px) {
+  .reference-field { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}

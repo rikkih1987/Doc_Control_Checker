@@ -1,12 +1,12 @@
 import { createNumberFormatEditor } from './number-format-editor.js';
-import { compareAgainstReference, drawingOutcomes, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
+import { compareAgainstReference, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, verifyMatchingText } from './extraction.js';
 import { canonical, captureFields, checkKinds, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, storageKey, toCsv, workspaceKey } from './templates.js';
-import { exportRegister, mappedReferenceRows, openReferenceRegister, parseSession, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
+import { exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
 
-import { parseReferenceMapping } from './reference-mapping.js';
+import { comparisonModes, parseReferenceMapping } from './reference-mapping.js';
 import { expectedPdfNames, indexPreviousPack, issueReadiness, titleBlockBounds } from './issue-pack.js';
 import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles } from './checkpoint.js';
 import { colours, fieldColour, isCustomField, readModes, titleBlockField } from './layout-fields.js';
@@ -41,11 +41,15 @@ let baseline = null;
 let comparisonSource = '';
 let comparisonFilter = 'all';
 let comparisonMapping = null;
+let referenceStats = null;
+let excludedReferenceNumbers = [];
+let comparisonReviewIndex = -1;
 let comparisonPage = 0;
 let comparisonDrawings = [];
 const comparisonPageSize = 100;
 let referenceBook;
 let referenceColumns = new Map();
+let referenceModes = new Map();
 let referenceName = '';
 let referenceSelectionReady = false;
 let referenceDraftPending = false;
@@ -179,6 +183,7 @@ function updateControls() {
 }
 
 function drawSetup() {
+  drawStageStatus();
   ui['setup-pdf-status'].textContent = setupDocument
     ? `${setupDocument.file.name} · setup only`
     : 'No setup PDF selected.';
@@ -1486,6 +1491,38 @@ function drawInspector() {
   body.replaceChildren(...elements);
 }
 
+function drawStageStatus() {
+  const hasLayout = [...templates, template].some(layout => Object.keys(layout.boxes ?? {}).some(key => key !== 'titleBlock'));
+  let verification = ['Set up a profile', 'todo'];
+  if (profileName) {
+    try {
+      const pending = !busy && JSON.stringify(readRuleForm()) !== JSON.stringify(rules);
+      verification = pending ? ['Apply rule changes', 'todo'] : referenceDraftPending ? ['Confirm register mapping', 'todo'] : ['Rules ready', 'ready'];
+    } catch {
+      verification = ['Check rule settings', 'todo'];
+    }
+  }
+  const pages = inputs.reduce((total, input) => total + input.pages, 0);
+  const review = results.filter(isFlagged).length;
+  const stages = {
+    template: !profileName ? ['Choose a profile', 'todo'] : hasLayout ? ['Layout ready', 'ready'] : ['Map a layout', 'todo'],
+    verification,
+    files: !pages ? ['Choose PDFs', 'todo'] : results.length < pages ? [`${results.length}/${pages} extracted`, 'todo'] : [`${pages} extracted`, 'ready'],
+    review: !results.length ? ['Awaiting extraction', 'todo'] : review ? [`${review} sheets with open checks`, 'todo'] : ['No open drawing checks', 'ready'],
+    compare: referenceDraftPending ? ['Confirm register mapping', 'todo'] :
+      !baseline ? ['Choose a reference', 'todo'] : !results.length ? ['Reference ready', 'todo'] : ['Comparison ready', 'ready'],
+  };
+  for (const [id, [label, state]] of Object.entries(stages)) {
+    const status = ui[`stage-status-${id}`];
+    status.textContent = label;
+    status.dataset.state = state;
+  }
+}
+
+ui['project-form'].addEventListener('input', drawStageStatus);
+ui['project-form'].addEventListener('change', drawStageStatus);
+ui['project-form'].addEventListener('click', () => queueMicrotask(drawStageStatus));
+
 function refresh(inspect = true) {
   missing = checkRegister(results, rules, previousPack?.baseline, previousPack);
   drawSetup();
@@ -1498,7 +1535,7 @@ function refresh(inspect = true) {
 
 function comparisonResults() {
   const pending = Math.max(0, inputs.reduce((sum, input) => sum + input.pages, 0) - results.length);
-  return { pending, ...compareAgainstReference(results, baseline, pending) };
+  return { pending, ...compareAgainstReference(results, baseline, pending, comparisonMapping, excludedReferenceNumbers) };
 }
 
 function drawComparisonResults() {
@@ -1514,6 +1551,7 @@ function drawComparisonResults() {
   const mapping = ready ? comparisonMapping : null;
   ui['compare-mapping'].textContent = mapping ?
     `Worksheet: ${mapping.sheet} · Drawing number: ${columnLetter(mapping.columns.number.index)} (${mapping.columns.number.heading}) · Rows ${mapping.first}–${mapping.last ?? 'end'}` : '';
+  if (mapping?.scope) ui['compare-mapping'].textContent += ` · Scope: ${mapping.scope.heading} = ${mapping.scope.values.join(', ')}`;
   ui['compare-mapping'].hidden = !mapping;
   const { drawings, pending, unidentified } = ready ? comparisonResults() : { drawings: [], pending: 0, unidentified: 0 };
   comparisonDrawings = drawings;
@@ -1527,7 +1565,8 @@ function drawComparisonResults() {
   ui['compare-note'].textContent = results.length && (pending || unidentified) ?
     `${pending} pages awaiting extraction · ${unidentified} unidentified sheets. Reference-only findings are provisional.` : '';
   ui['compare-note'].hidden = !ui['compare-note'].textContent;
-  ui['export-comparison'].disabled = busy || !drawings.length;
+  ui['export-comparison'].disabled = ui['export-comparison-excel'].disabled = busy || !drawings.length;
+  drawComparisonReview();
   drawComparisonGrid();
 }
 
@@ -1584,9 +1623,9 @@ function drawComparisonRow(item) {
     const fieldBadge = cell('span', status.label, 'comparison-badge');
     fieldBadge.dataset.outcome = status.group;
     values.append(fieldBadge, cell('p', `Reference: ${check.expected || '—'}`));
-    const extracted = row && check.extracted ? button(`PDF: ${check.extracted}`, () => pickRow(row, check.id), { class: 'value-link' }) :
+    const extracted = row && check.evidenceField ? button(`PDF: ${check.extracted || '—'}`, () => pickRow(row, check.evidenceField), { class: 'value-link' }) :
       cell('p', `PDF: ${check.extracted || '—'}`);
-    if (row && check.extracted) extracted.disabled = busy;
+    if (row && check.evidenceField) extracted.disabled = busy;
     values.append(extracted);
     list.append(cell('dt', check.label), values);
   }
@@ -1595,12 +1634,15 @@ function drawComparisonRow(item) {
     details.append(cell('p', 'Similar reference numbers · verify before pairing', 'hint'));
     const suggestions = cell('ul');
     for (const candidate of candidates) {
-      suggestions.append(cell('li', [candidate.number, candidate.sourceRow && `row ${candidate.sourceRow}`, candidate.title].filter(Boolean).join(' · ')));
+      const suggestion = cell('li', [candidate.number, candidate.sourceRow && `row ${candidate.sourceRow}`, candidate.title].filter(Boolean).join(' · '));
+      suggestion.append(cell('p', explainDrawingDifference(number, candidate.number), 'hint'));
+      suggestions.append(suggestion);
     }
     details.append(suggestions);
     const note = cell('p', `${candidates.length === 5 ? 'Up to 5' : candidates.length} similar reference ${candidates.length === 1 ? 'number' : 'numbers'}`, 'hint');
     result.append(note);
   }
+  if (kind === 'pdfOnly' && !candidates.length) details.append(cell('p', 'No similar drawing number in the selected reference rows.', 'hint'));
   evidence.append(details);
   tr.append(drawing, result, evidence);
   return tr;
@@ -1637,22 +1679,82 @@ for (const [id, offset] of [['compare-page-prev', -1], ['compare-page-next', 1]]
   });
 }
 
+function comparisonExceptions() {
+  return comparisonDrawings.flatMap(item => item.kind === 'partial' ?
+    item.checks.filter(check => check.kind !== 'match').map(check => ({ item, check })) : []);
+}
+
+function drawComparisonReview(advance = false) {
+  const queue = comparisonExceptions();
+  const next = ui['compare-next-difference'];
+  next.disabled = busy || !queue.length;
+  if (advance && queue.length) comparisonReviewIndex = (comparisonReviewIndex + 1) % queue.length;
+  const exception = queue[comparisonReviewIndex];
+  const panel = ui['compare-difference'];
+  panel.hidden = !exception;
+  next.textContent = queue.length ? `Next difference (${queue.length})` : 'Next difference';
+  if (!exception) return;
+  const { item, check } = exception;
+  panel.textContent = `${comparisonReviewIndex + 1} of ${queue.length} · ${item.number} · ${check.label} · Reference: ${check.expected || '—'} · PDF: ${check.extracted || '—'}`;
+  if (advance) {
+    pickRow(item.row, check.evidenceField || 'number');
+    if (!documents.has(item.row.input.key)) panel.textContent += ' · Reconnect the PDF to inspect the crop.';
+  }
+}
+
+ui['compare-next-difference'].addEventListener('click', () => drawComparisonReview(true));
+
+const comparisonHeaders = ['Drawing number', 'Result', 'Field', 'Expected', 'Extracted', 'Source PDF', 'Page', 'Details', 'Drawing result', 'Reference row'];
+function comparisonExportRow(item, check) {
+  return [item.number, fieldOutcomes[check.kind].label, check.label, check.expected, check.extracted,
+    item.row?.input.name ?? '', item.row?.number ?? '', item.detail, drawingOutcomes[item.kind].label, item.reference?.sourceRow ?? ''];
+}
+
 ui['export-comparison'].addEventListener('click', () => {
-  const rows = comparisonResults().drawings.flatMap(item => item.checks.map(check => [
-    item.number, fieldOutcomes[check.kind].label, check.label, check.expected, check.extracted,
-    item.row?.input.name ?? '', item.row?.number ?? '', item.detail, drawingOutcomes[item.kind].label,
-    item.reference?.sourceRow ?? '',
-  ]));
-  download('drawing-register-comparison.csv',
-    toCsv([['Drawing number', 'Result', 'Field', 'Expected', 'Extracted', 'Source PDF', 'Page', 'Details', 'Drawing result', 'Reference row'], ...rows]),
-    'text/csv;charset=utf-8');
+  const rows = comparisonDrawings.flatMap(item => item.checks.map(check => comparisonExportRow(item, check)));
+  download('drawing-register-comparison.csv', toCsv([comparisonHeaders, ...rows]), 'text/csv;charset=utf-8');
+});
+ui['export-comparison-excel'].addEventListener('click', async () => {
+  busy = true;
+  ui['export-comparison-excel'].disabled = true;
+  try {
+    const summary = comparisonDrawings.map(item => [item.number, drawingOutcomes[item.kind].label,
+      item.kind === 'partial' || item.kind === 'complete' ? `${item.matched} of ${item.checks.length}` : '',
+      item.reference?.sourceRow ?? '', item.row?.input.name ?? '', item.row?.number ?? '', item.detail,
+      comparisonMapping?.scope ? `${comparisonMapping.scope.heading} = ${comparisonMapping.scope.values.join(', ')}` : '']);
+    const exceptions = comparisonDrawings.filter(item => item.kind !== 'outOfScope')
+      .flatMap(item => item.checks.filter(check => check.kind !== 'match').map(check => comparisonExportRow(item, check)));
+    const candidates = comparisonDrawings.flatMap(item => item.candidates.map(candidate => [item.number, candidate.number,
+      candidate.sourceRow ?? '', candidate.title ?? '', explainDrawingDifference(item.number, candidate.number)]));
+    await exportComparisonWorkbook([['Drawing number', 'Drawing result', 'Fields matched', 'Reference row', 'Source PDF', 'Page', 'Details', 'Scope'], ...summary],
+      [comparisonHeaders, ...exceptions], [['PDF number', 'Reference number', 'Reference row', 'Reference title', 'Difference'], ...candidates]);
+  } catch (error) {
+    message(`Could not export the comparison. ${error.message}`);
+  } finally {
+    busy = false;
+    refresh();
+  }
 });
 
-function referenceCount() {
-  const groups = groupReferenceRows(baseline);
-  const duplicates = [...groups.values()].filter(rows => rows.length > 1).length;
-  const count = `${groups.size - duplicates} expected drawings`;
-  return duplicates ? `${count} · ${duplicates} duplicate drawing number${duplicates === 1 ? '' : 's'} skipped` : count;
+function referenceCount(rows = baseline, stats = referenceStats) {
+  const groups = groupReferenceRows(rows);
+  const duplicates = [...groups.values()].filter(group => group.length > 1);
+  const skippedRows = duplicates.reduce((count, group) => count + group.length, 0);
+  return [`${groups.size - duplicates.length} expected drawings`,
+    duplicates.length ? `${duplicates.length} duplicate number${duplicates.length === 1 ? '' : 's'} (${skippedRows} rows skipped)` : '0 duplicate numbers',
+    stats ? `${stats.blank} blank number${stats.blank === 1 ? '' : 's'} · ${stats.excluded} outside scope · ${stats.scanned} rows read` : '',
+  ].filter(Boolean).join(' · ');
+}
+
+function setComparisonReference(book, mapping, name) {
+  const { rows, stats, excluded } = readMappedReference(book, mapping);
+  if (!rows.length) throw new Error('No drawing numbers were found in the selected rows and scope.');
+  baseline = rows;
+  referenceStats = stats;
+  excludedReferenceNumbers = excluded;
+  comparisonMapping = mapping;
+  comparisonSource = name;
+  comparisonReviewIndex = -1;
 }
 
 function drawReferenceStatus() {
@@ -1677,35 +1779,43 @@ function columnLetter(index) {
 
 function referenceSelection() {
   const end = ui['reference-last'].valueAsNumber;
+  const labels = checkableFields();
   const columns = Object.fromEntries([...referenceColumns].flatMap(([id, select]) => {
     const option = select.selectedOptions[0];
-    return select.value ? [[id, { index: Number(select.value), heading: option.dataset.heading }]] : [];
+    return select.value ? [[id, { index: Number(select.value), heading: option.dataset.heading,
+      label: labels.get(id) || select.dataset.fieldLabel, mode: referenceModes.get(id)?.value }]] : [];
   }));
+  const scopeColumn = ui['reference-scope-column'];
+  const scope = scopeColumn.value ? { index: Number(scopeColumn.value), heading: scopeColumn.selectedOptions[0].dataset.heading,
+    values: ui['reference-scope-values'].value.split(',') } : null;
   return parseReferenceMapping({ sheet: ui['reference-sheet'].value, header: ui['reference-header'].valueAsNumber,
-    first: ui['reference-first'].valueAsNumber, last: Number.isNaN(end) ? null : end, columns });
+    first: ui['reference-first'].valueAsNumber, last: Number.isNaN(end) ? null : end, columns, scope });
 }
 
 function drawReferencePreview() {
   const preview = ui['reference-preview'];
   try {
     const mapping = referenceSelection();
-    const rows = mappedReferenceRows(referenceBook, mapping, 5);
-    const mapped = fields.filter(({ id }) => mapping.columns[id]);
+    const { rows, stats } = readMappedReference(referenceBook, mapping);
+    const labels = checkableFields();
+    const mapped = Object.entries(mapping.columns).map(([id, column]) => ({ id, label: labels.get(id) || column.label }));
+    const summary = cell('p', referenceCount(rows, stats), 'hint');
     const table = cell('table');
     const head = cell('tr');
     head.append(cell('th', 'Row'), ...mapped.map(field => cell('th', field.label)));
     const thead = cell('thead');
     thead.append(head);
     const body = cell('tbody');
-    for (const row of rows) {
+    for (const row of rows.slice(0, 5)) {
       const tr = cell('tr');
       tr.append(cell('td', row.sourceRow), ...mapped.map(({ id }) => cell('td', row[id] || '—')));
       body.append(tr);
     }
     table.append(thead, body);
-    preview.replaceChildren(cell('p', 'First selected rows', 'hint'), table);
-    referenceSelectionReady = true;
-    ui['apply-reference'].disabled = busy || !referenceDraftPending;
+    preview.replaceChildren(summary, ...(rows.length ? [cell('p', 'First selected rows', 'hint'), table] :
+      [cell('p', 'No numbered drawings in the selected rows and scope.', 'review')]));
+    referenceSelectionReady = rows.length > 0;
+    ui['apply-reference'].disabled = busy || !referenceDraftPending || !referenceSelectionReady;
   } catch (error) {
     referenceSelectionReady = false;
     preview.replaceChildren(cell('p', error.message, 'review'));
@@ -1719,9 +1829,15 @@ function drawReferenceColumns(mapping) {
   const headings = header > 0 && header <= 1048576 ? sheet.headings(header) : [];
   const suggested = mapping?.columns ?? suggestedReferenceColumns(sheet, header > 0 && header <= 1048576 ? header : 1,
     referenceBook.headings.length ? referenceBook.headings : rules.columns);
-  referenceColumns = new Map(fields.map(({ id, label }) => {
+  const labels = checkableFields();
+  for (const [id, column] of Object.entries(mapping?.columns ?? {})) {
+    if (!labels.has(id)) labels.set(id, column.label || id.slice(7));
+  }
+  referenceModes = new Map();
+  referenceColumns = new Map([...labels].map(([id, label]) => {
     const select = document.createElement('select');
     select.setAttribute('aria-label', `Reference column for ${label}`);
+    select.dataset.fieldLabel = label;
     select.append(new Option(id === 'number' ? 'Choose a column' : 'Skip this field', ''));
     for (const [index, name] of headings) {
       const option = new Option(`${columnLetter(index)} · ${name}`, String(index));
@@ -1736,13 +1852,36 @@ function drawReferenceColumns(mapping) {
       markReferenceDraft();
       drawReferencePreview();
     });
+    if (id !== 'number') {
+      const mode = document.createElement('select');
+      mode.setAttribute('aria-label', `Comparison mode for ${label}`);
+      mode.append(...Object.entries(comparisonModes).map(([value, name]) => new Option(name, value)));
+      mode.value = saved?.mode ?? 'normalised';
+      mode.addEventListener('change', markReferenceDraft);
+      referenceModes.set(id, mode);
+    }
     return [id, select];
   }));
-  ui['reference-columns'].replaceChildren(...fields.map(({ id, label }) => {
+  ui['reference-columns'].replaceChildren(...[...labels].map(([id, label]) => {
     const item = cell('label', label, 'stack');
     item.append(referenceColumns.get(id));
-    return item;
+    const row = cell('div', '', 'reference-field');
+    row.append(item);
+    if (referenceModes.has(id)) {
+      const mode = cell('label', 'Comparison mode', 'stack');
+      mode.append(referenceModes.get(id));
+      row.append(mode);
+    }
+    return row;
   }));
+  const scopeColumn = ui['reference-scope-column'];
+  scopeColumn.replaceChildren(new Option('All selected rows', ''), ...headings.map(([index, name]) => {
+    const option = new Option(`${columnLetter(index)} · ${name}`, String(index));
+    option.dataset.heading = name;
+    return option;
+  }));
+  scopeColumn.value = mapping?.scope ? String(mapping.scope.index) : '';
+  ui['reference-scope-values'].value = mapping?.scope?.values.join(', ') ?? '';
   drawReferencePreview();
 }
 
@@ -1801,7 +1940,7 @@ for (const id of ['reference-sheet', 'reference-header']) ui[id].addEventListene
   markReferenceDraft();
   drawReferenceColumns();
 });
-for (const id of ['reference-first', 'reference-last']) ui[id].addEventListener('input', () => {
+for (const id of ['reference-first', 'reference-last', 'reference-scope-column', 'reference-scope-values']) ui[id].addEventListener('change', () => {
   markReferenceDraft();
   drawReferencePreview();
 });
@@ -1810,9 +1949,7 @@ function applyReferenceDraft() {
   if (!referenceDraftPending) return true;
   try {
     const mapping = referenceSelection();
-    baseline = mappedReferenceRows(referenceBook, mapping);
-    comparisonMapping = mapping;
-    comparisonSource = referenceName;
+    setComparisonReference(referenceBook, mapping, referenceName);
     rules.referenceMapping = mapping;
     referenceDraftPending = false;
     referenceDraftError = '';
@@ -1845,9 +1982,7 @@ onFile('previous-register', async file => {
     const book = await openReferenceRegister(file);
     try {
       const mapping = referenceMappingForBook(book, rules);
-      baseline = mappedReferenceRows(book, mapping);
-      comparisonMapping = mapping;
-      comparisonSource = file.name;
+      setComparisonReference(book, mapping, file.name);
       if (profileName) {
         editReferenceBook(book, file.name, mapping);
         referenceDraftPending = false;
@@ -1874,6 +2009,9 @@ onFile('previous-register', async file => {
 ui['clear-baseline'].addEventListener('click', () => {
   baseline = null;
   comparisonMapping = null;
+  referenceStats = null;
+  excludedReferenceNumbers = [];
+  comparisonReviewIndex = -1;
   comparisonSource = '';
   closeReferenceEditor();
   drawReferenceStatus();
@@ -1896,6 +2034,8 @@ function snapshot() {
   session.profileName = profileName;
   session.comparisonSource = comparisonSource;
   session.comparisonMapping = comparisonMapping;
+  session.referenceStats = referenceStats;
+  session.excludedReferenceNumbers = excludedReferenceNumbers;
   session.separateReference = true;
   if (previousPack) {
     session.previousPdfPack = {
@@ -1931,6 +2071,12 @@ async function restoreWorkspace(data) {
   setProfileName(data.profileName);
   baseline = previous && !data.separateReference ? null : saved.baseline;
   comparisonMapping = baseline ? saved.comparisonMapping : null;
+  const statKeys = ['scanned', 'blank', 'excluded'];
+  referenceStats = baseline && statKeys.every(key => Number.isSafeInteger(data.referenceStats?.[key]) && data.referenceStats[key] >= 0) ?
+    Object.fromEntries(statKeys.map(key => [key, data.referenceStats[key]])) : null;
+  excludedReferenceNumbers = baseline && Array.isArray(data.excludedReferenceNumbers) ?
+    data.excludedReferenceNumbers.filter(value => typeof value === 'string') : [];
+  comparisonReviewIndex = -1;
   comparisonSource = baseline && typeof data.comparisonSource === 'string' ? data.comparisonSource.slice(0, 255) : '';
   drawReferenceStatus();
   if (previous) {
@@ -2498,6 +2644,9 @@ function applyProfile(profile, confirmed = false) {
   clearPreviousPack();
   baseline = null;
   comparisonMapping = null;
+  referenceStats = null;
+  excludedReferenceNumbers = [];
+  comparisonReviewIndex = -1;
   comparisonSource = '';
   closeReferenceEditor();
   drawReferenceStatus();

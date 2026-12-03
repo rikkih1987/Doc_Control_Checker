@@ -162,7 +162,7 @@ const stepHelp = {
   ]],
   compare: ['Compare with the plan', [
     'Step 5 uses the workbook selected in Drawing checks & verification. Choose a register here if you need to load or replace it.',
-    'Search by drawing number, title or filename. Filter by Complete matches, Partial matches, PDF only, Reference only or Needs review. Expand the mapped fields to see both values and any similar reference numbers.',
+    'Search by drawing number, title or filename. Filter by Complete matches, Partial matches, PDF only, Reference only or Needs review. Expand the mapped fields to see both values and any similar reference numbers. Use Next difference to inspect flagged fields and Export comparison Excel for a drawing summary and exceptions.',
     'Duplicate reference numbers appear under Needs review with their row numbers. DC Wizard skips those entries and compares the rest. Select a drawing to inspect its PDF evidence.',
   ]],
   sheet: ['Review this sheet', [

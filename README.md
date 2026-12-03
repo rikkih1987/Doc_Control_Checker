@@ -98,3 +98,12 @@ Printed sheet size passes when it agrees with the measured PDF page size. The re
 In **Drawing checks & verification → Advanced options → Drawing number format**, choose **Add segment** to configure each part in order. Enter the separator before each part after the first. Use allowed codes, a letter and digit mask, or a fixed digit count and an inclusive number range. Add conditional rules to override the default based on the value of an earlier segment. Use **Test segments** before applying the project rules and saving the profile.
 
 For example, set Discipline to allowed codes `A, S, M, E, FP`. Set Sequence to separator `-` and default mask `####`. Add a range of 1000 to 2000 for Discipline `A` and a range of 2000 to 3000 for `S`, both with four digits. The other disciplines use the default mask until you give them their own rules. Both ranges include their endpoints.
+
+
+### Comparison readiness and issue-pack scope
+
+Each workflow step shows its current status. In Step 2, check the reference mapping preview for expected drawings, duplicate numbers, blank numbers and excluded rows. To check a single issue pack, choose a **Scope column** and enter the allowed values, separated by commas. For example, use the register’s Discipline column and enter Structural. The scope is saved with the reference mapping. PDFs whose drawing numbers occur only outside the scope appear under **Outside scope**.
+
+Map standard or custom extraction fields by name. The field’s comparison mode can require exact text, ignore case and extra spacing, or ignore all whitespace and case. The drawing number always uses the normalised identifier for pairing.
+
+In Step 5, open the details for an unmatched drawing to see the exact PDF number and similar reference numbers with their row numbers and differences. Suggested numbers require verification. **Next difference** cycles through fields on partially matched drawings and opens the PDF evidence when connected. **Export comparison Excel** produces a drawing summary, field exceptions and similar-reference suggestions.
