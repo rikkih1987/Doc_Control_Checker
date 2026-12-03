@@ -155,8 +155,22 @@
                   </div>
                 </details>
                 <details class="section-card"><summary class="section-heading">Advanced options</summary>
+                  <fieldset>
+                    <legend>Drawing number format</legend>
+                    <p class="hint">Add segments to build a format. Each segment can use allowed codes, a mask or a fixed-length number range. A condition can override its default rule based on an earlier segment.</p>
+                    <div id="number-masks-settings">
                   <label class="stack">Drawing number masks <input name="masks" placeholder="e.g. RX-HDR-@@-##-DR-S-####"></label>
                   <p class="hint">Optional format check for the extracted drawing number. Leave blank if numbers vary. Use # for a digit, @ for a letter, ? for either and a trailing * for any suffix. Separate alternatives with commas.</p>
+                    </div>
+                    <div id="number-segments"></div>
+                    <button id="add-number-segment" type="button">Add segment</button>
+                    <p class="hint">Segment rules take precedence over the drawing number mask. PDF filename rules are configured separately below.</p>
+                    <div class="number-rule-inputs">
+                      <label class="stack">Test drawing number <input id="number-test-input" placeholder="A-1500-01"></label>
+                      <button id="test-number-format" type="button">Test segments</button>
+                    </div>
+                    <p id="number-test-result" class="hint" role="status"></p>
+                  </fieldset>
                   <label class="stack">Allowed revisions <input name="revisions" placeholder="e.g. P01, P02, C01"></label>
                   <label class="stack">Allowed statuses <input name="statuses" placeholder="e.g. S0, S2, A1"></label>
                   <div class="stack">

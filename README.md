@@ -91,3 +91,10 @@ In **Key plan & north arrow**, map each expected symbol and capture one example 
 Printed sheet size passes when it agrees with the measured PDF page size. The register and exports show the reading source for each extracted field and the OCR engine score when available. On uncertain crops DC Wizard tries alternative segmentation and contrast settings. When it uses several passes, the app reports how many agreed separately from the engine score. Filename checks ignore the PDF extension in both file names and configured masks. The standard drawing-number cross-check accepts descriptive text after a matching number and still checks recognised revision suffixes.
 
 **Group by check** lists outstanding instances of each rule. Quick review shows the reason, source, value and available confidence, and opens the relevant area on the sheet. Use **Ignore all similar** with a reason to ignore the outstanding instances in that group for this register. The decision is saved for each instance and included in the exports.
+
+
+### Segmented drawing numbers
+
+In **Drawing checks & verification → Advanced options → Drawing number format**, choose **Add segment** to configure each part in order. Enter the separator before each part after the first. Use allowed codes, a letter and digit mask, or a fixed digit count and an inclusive number range. Add conditional rules to override the default based on the value of an earlier segment. Use **Test segments** before applying the project rules and saving the profile.
+
+For example, set Discipline to allowed codes `A, S, M, E, FP`. Set Sequence to separator `-` and default mask `####`. Add a range of 1000 to 2000 for Discipline `A` and a range of 2000 to 3000 for `S`, both with four digits. The other disciplines use the default mask until you give them their own rules. Both ranges include their endpoints.

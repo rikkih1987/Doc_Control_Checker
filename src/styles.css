@@ -289,3 +289,8 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 #about-licences > details { margin: 0; }
 #about-licences details details { margin-left: .7rem; }
 #about-licences pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+
+.number-segment { margin: .6rem 0; min-width: 0; }
+.number-segment > button { margin: .4rem 0; }
+.number-rule-inputs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
+.number-rule-inputs label { flex: 1 1 8rem; min-width: 0; }

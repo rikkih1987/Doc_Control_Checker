@@ -1,3 +1,4 @@
+import { createNumberFormatEditor } from './number-format-editor.js';
 import { compareAgainstReference, comparisonOutcomes, groupReferenceRows } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, verifyMatchingText } from './extraction.js';
@@ -17,6 +18,8 @@ import { installHelp, updateStepHelp } from './help.js';
 import { paperSizes, pdfSizeLabel, sheetSizeField, sizeCheck } from './sheet-size.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
+const numberFormat = createNumberFormatEditor(ui['number-segments'], ui['number-masks-settings'], ui['number-test-result'],
+  ui['number-test-input'], ui['test-number-format'], ui['add-number-segment']);
 ui['capture-read-mode'].replaceChildren(...Object.entries(readModes).map(([mode, label]) => new Option(label, mode)));
 ui['sheet-format'].append(...Object.keys(paperSizes).map(size => new Option(size, size)));
 const resultsPanel = document.querySelector('.results');
@@ -883,6 +886,7 @@ ui['add-check'].addEventListener('click', () => {
 
 function drawRuleForm() {
   const form = ui['project-form'];
+  numberFormat.reset(rules.numberSegments);
   for (const name of ['masks', 'filenameMasks', 'revisions', 'statuses']) form.elements[name].value = rules[name].join(', ');
   form.elements.filename.value = rules.filename;
   ui['required-fields'].replaceChildren(...fields.map(({ id, label }) => {
@@ -906,7 +910,7 @@ function readRuleForm() {
   const data = new FormData(ui['project-form']);
   const split = name => String(data.get(name) ?? '').split(',');
   const next = parseRules({
-    required: data.getAll('required'), masks: split('masks'), filenameMasks: split('filenameMasks'), revisions: split('revisions'),
+    required: data.getAll('required'), masks: split('masks'), numberSegments: numberFormat.read(), filenameMasks: split('filenameMasks'), revisions: split('revisions'),
     statuses: split('statuses'), filename: data.get('filename'), columns: columnsEdited ? columnDraft : rules.columns,
     columnsConfigured: columnsEdited || rules.columnsConfigured, extraChecks: checkDraft, referenceMapping: rules.referenceMapping,
   });
