@@ -1,3 +1,4 @@
+import { canonical, drawingNumberKey } from './drawing-identity.js';
 import { numberSegmentIssue, parseNumberSegments } from './number-format.js';
 import { presenceFields } from './presence-fields.js';
 import { parseReferenceMapping } from './reference-mapping.js';
@@ -21,7 +22,7 @@ export function reviewFields(template) {
   const ids = new Set(configured.map(field => field.id));
   return [...configured, ...fields.filter(field => !ids.has(field.id))];
 }
-export const canonical = value => String(value ?? '').normalize('NFKC').trim().replace(/[–—]/g, '-').replace(/\s+/g, ' ').toUpperCase();
+export { canonical } from './drawing-identity.js';
 export const ruleFieldKey = field => isCustomField(field.id) ? `custom:${canonical(field.label)}` : field.id;
 export const isRuleField = id => typeof id === 'string' && (fields.some(field => field.id === id) ||
   /^custom:.{1,80}$/u.test(id));
@@ -193,7 +194,8 @@ export function checkConfiguredDrawings(rows, rules) {
   const counts = new Map();
   if (checks.some(check => check.kind === 'unique')) {
     for (const row of rows) {
-      const key = canonical(valueOf(row, 'number'));
+      if (row.error) continue;
+      const key = drawingNumberKey(valueOf(row, 'number'));
       if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
     }
   }
@@ -223,8 +225,8 @@ export function checkConfiguredDrawings(rows, rules) {
           blocking = false;
         } else if (value !== 'present') failure = 'Presence was not checked. Map the area and re-extract the drawing.';
       } else if (check.kind === 'unique') {
-        if (!canonical(value)) failure = 'A drawing number is required to check for duplicates.';
-        else if (counts.get(canonical(value)) > 1) failure = `Duplicate drawing number “${value}”.`;
+        if (!drawingNumberKey(value)) failure = 'A drawing number is required to check for duplicates.';
+        else if (counts.get(drawingNumberKey(value)) > 1) failure = `Duplicate drawing number “${value}”.`;
       } else if (check.kind === 'printedSize') {
         failure = row.sheetSize?.printed && row.sheetSize?.pdf ? sizeCheck(row.sheetSize) : 'Both printed size and measured PDF size are required.';
       } else if (check.kind === 'historyRevision') {

@@ -12,17 +12,32 @@ export function expectedPdfNames(text) {
   return [...entries.values()];
 }
 
-export function issueReadiness(inputs, rows, connected, expected) {
+export function packCoverage(inputs, rows, skippedLoads, excludedLoads = new Map()) {
+  const pending = Math.max(0, inputs.reduce((count, input) => count + input.pages, 0) - rows.length);
+  const items = [...skippedLoads].map(([file, reason]) =>
+    ({ stage: reason.startsWith('Folder ') || reason === 'This folder could not be listed.' ? 'Folder scan' : 'PDF load', file, reason }));
+  for (const row of rows) {
+    if (row.error) items.push({ stage: 'Extraction', file: row.input.path || row.input.name, page: row.number, reason: row.error });
+  }
+  for (const [file, entry] of excludedLoads) items.push({ ...entry, file, excluded: true });
+  const failed = items.filter(item => !item.excluded).length;
+  const incomplete = Boolean(pending || failed || !rows.length);
+  return { pending, failed, incomplete, items, label: incomplete ? 'Incomplete' :
+    items.length ? 'No outstanding skips · exclusions recorded' : 'No outstanding extraction gaps' };
+}
+
+export function issueReadiness(inputs, rows, connected, expected, skippedLoads = new Map(), excludedLoads = new Map()) {
   const names = new Set(inputs.map(input => canonical(input.name)));
   const missingPdfs = expected.filter(name => !names.has(canonical(name)));
   const disconnected = inputs.filter(input => !connected.has(input.key)).length;
-  const pending = inputs.reduce((count, input) => count + input.pages, 0) - rows.length;
+  const coverage = packCoverage(inputs, rows, skippedLoads, excludedLoads);
+  const { pending } = coverage;
   const unassigned = rows.filter(row => !row.template || (row.templateWarning &&
     blockingIssues(row).some(issue => issue.text === row.templateWarning))).length;
   const blocked = rows.filter(row => blockingIssues(row).length).length;
   const unreviewed = rows.filter(row => !row.confirmed).length;
-  return { missingPdfs, disconnected, pending, unassigned, blocked, unreviewed,
-    ready: rows.length > 0 && !missingPdfs.length && !disconnected && !pending && !unassigned && !blocked && !unreviewed };
+  return { missingPdfs, disconnected, pending, unassigned, blocked, unreviewed, coverage,
+    ready: !coverage.incomplete && !missingPdfs.length && !disconnected && !pending && !unassigned && !blocked && !unreviewed };
 }
 
 export function indexPreviousPack(rows, unreadableFiles = 0) {

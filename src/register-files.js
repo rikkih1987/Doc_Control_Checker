@@ -15,13 +15,14 @@ const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sh
 const metadata = ['Source PDF', 'Page', 'Template', 'Review outcome', 'Confirmed at', 'Issue comparison',
   'Previous revision', 'Previous title', 'Previous status', 'History revision', 'History date',
   'History description', 'History source', 'Exceptions', 'Check decisions', 'Relative PDF path'];
+const coverageHeadings = ['Pack processing status', 'Pack processing notes'];
 const matchingHeading = 'Matching text';
 const sizeHeadings = ['Printed sheet size', 'Printed size source', 'PDF page size', 'Sheet-size check'];
 const presenceHeadings = presenceFields.map(field => `${field.label} presence`);
 
 export function validateExportHeadings(rules) {
   if (!rules.columnsConfigured) return;
-  const reserved = new Set([...metadata, ...sizeHeadings, ...presenceHeadings, matchingHeading,
+  const reserved = new Set([...metadata, ...sizeHeadings, ...presenceHeadings, ...coverageHeadings, matchingHeading,
     ...rules.columns.flatMap(({ label }) => [`Evidence · ${label}`, `Source · ${label}`])].map(canonical));
   const conflict = rules.columns.find(({ label }) => reserved.has(canonical(label)));
   if (conflict) throw new Error(`Choose a different export heading for “${conflict.label}”. The register already uses it.`);
@@ -214,10 +215,37 @@ function addSheet(workbook, name, values, widths) {
   return sheet;
 }
 
-export async function exportRegister(format, rows, rules, missing) {
+const coverageLabel = coverage => coverage.unidentified ? 'Incomplete · unidentified drawings' : coverage.label;
+const coverageDescription = item => [
+  item.excluded ? 'Excluded' : 'Unresolved', item.stage, item.file,
+  item.page ? `Page ${item.page}` : '', item.reason, item.note,
+].filter(Boolean).join(' · ');
+
+export function addCoverageColumns([headers, ...rows], coverage) {
+  const notes = [
+    `${coverage.pending} pages awaiting extraction · ${coverage.failed} unresolved skips` +
+      (coverage.unidentified ? ` · ${coverage.unidentified} unidentified sheets` : ''),
+    ...coverage.items.map(coverageDescription),
+  ].join('\n');
+  return [[...headers, ...coverageHeadings],
+    ...(rows.length ? rows : [headers.map(() => '')]).map((row, index) =>
+      [...row, coverageLabel(coverage), index === 0 ? notes : ''])];
+}
+
+function addCoverageSheet(workbook, coverage) {
+  addSheet(workbook, 'Pack processing', [
+    ['Status', 'Stage', 'PDF or folder', 'Page', 'Details', 'Exclusion reason'],
+    [coverageLabel(coverage), '', '', '', `${coverage.pending} pages awaiting extraction · ${coverage.failed} unresolved skips` +
+      (coverage.unidentified ? ` · ${coverage.unidentified} unidentified sheets` : ''), ''],
+    ...coverage.items.map(item => [item.excluded ? 'Excluded' : 'Unresolved', item.stage, item.file,
+      item.page ?? '', item.reason, item.note ?? '']),
+  ], [45, 18, 60, 9, 74, 55]);
+}
+
+export async function exportRegister(format, rows, rules, missing, coverage) {
   const values = registerRows(rows, rules);
   if (format === 'csv') {
-    download('drawing-register.csv', toCsv(values), 'text/csv;charset=utf-8');
+    download('drawing-register.csv', toCsv(addCoverageColumns(values, coverage)), 'text/csv;charset=utf-8');
     return;
   }
   const workbook = new ExcelJS.Workbook();
@@ -232,6 +260,7 @@ export async function exportRegister(format, rows, rules, missing) {
     ...missing.map(row => ['', '', row.number, '', 'Missing from current register', 'Previous issue']),
   ], [36, 8, 28, 22, 82, 20]);
   addSheet(workbook, 'Column map', [['Field', 'Heading'], ...rules.columns.map(({ id, label }) => [id, label])], [20, 34]);
+  addCoverageSheet(workbook, coverage);
   download('drawing-register.xlsx', await workbook.xlsx.writeBuffer(), xlsxType);
 }
 
@@ -259,11 +288,12 @@ const short = (value, max = 4000) => typeof value === 'string' ? value.slice(0, 
 const rowFields = values => Object.fromEntries(Object.entries(values ?? {})
   .filter(([id, value]) => referenceFieldKey(id) && typeof value === 'string').map(([id, value]) => [id, short(value)]));
 
-export async function exportComparisonWorkbook(summary, exceptions, candidates) {
+export async function exportComparisonWorkbook(summary, exceptions, candidates, coverage) {
   const workbook = new ExcelJS.Workbook();
   addSheet(workbook, 'Drawing summary', summary, [28, 24, 18, 18, 50, 8, 65, 45]);
   addSheet(workbook, 'Field exceptions', exceptions, [28, 24, 24, 42, 42, 50, 8, 65, 24, 18]);
   addSheet(workbook, 'Similar references', candidates, [28, 28, 18, 52, 55]);
+  addCoverageSheet(workbook, coverage);
   download('drawing-register-comparison.xlsx', await workbook.xlsx.writeBuffer(), xlsxType);
 }
 

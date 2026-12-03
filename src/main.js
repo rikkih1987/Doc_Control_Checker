@@ -7,10 +7,10 @@ import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, verifyMatchingText } from './extraction.js';
 import { canonical, captureFields, checkConfiguredDrawings, checkOptions, checkRegister, defaultRules, filenameCheck, fields, metadataFields, ocrSuggestion, parseDrawingCheck, parseRules, reviewFields, ruleFieldKey, testDrawingCheck, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, storageKey, toCsv, workspaceKey } from './templates.js';
-import { exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
+import { addCoverageColumns, exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
 
 import { comparisonModes, parseReferenceMapping } from './reference-mapping.js';
-import { expectedPdfNames, indexPreviousPack, issueReadiness, titleBlockBounds } from './issue-pack.js';
+import { expectedPdfNames, indexPreviousPack, issueReadiness, packCoverage, titleBlockBounds } from './issue-pack.js';
 import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles } from './checkpoint.js';
 import { colours, fieldColour, isCustomField, readModes, titleBlockField } from './layout-fields.js';
 
@@ -60,6 +60,8 @@ const newProfileOption = '__dumbledoc_new_profile__';
 let missing = [];
 let inputs = [];
 let skippedLoads = new Map();
+let excludedLoads = new Map();
+const currentCoverage = () => packCoverage(inputs, results, skippedLoads, excludedLoads);
 let useNativeFolderPicker = typeof window.showDirectoryPicker !== 'function';
 const documents = new Map();
 let activeDocument;
@@ -165,8 +167,8 @@ function updateControls() {
   ui.next.disabled = busy || (reviewing ? !adjacent(1) : !activeDocument || pageNumber >= activeDocument.pdf.numPages);
   ui['zoom-out'].disabled = busy || !activeDocument || zoom <= minZoom;
   ui['zoom-in'].disabled = busy || !activeDocument || zoom >= maxZoom;
-  ui['save-session'].disabled = busy || (!inputs.length && !templates.length && !skippedLoads.size);
-  ui['export-csv'].disabled = ui['export-excel'].disabled = busy || !results.length;
+  ui['save-session'].disabled = busy || (!inputs.length && !templates.length && !skippedLoads.size && !excludedLoads.size);
+  ui['export-csv'].disabled = ui['export-excel'].disabled = busy || (!results.length && !skippedLoads.size && !excludedLoads.size);
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = ui['clear-previous-pdfs'].disabled = busy;
   ui['reference-link-compare'].disabled = busy;
   ui['remove-setup-pdf'].disabled = busy || !setupDocument;
@@ -417,12 +419,30 @@ function beginDrawingProgress(label, total) {
 }
 
 function drawSkippedDrawings() {
-  const unread = results.filter(row => row.error);
-  const skipped = [...skippedLoads].map(([name, reason]) => `PDF load · ${name} · ${reason}`);
-  skipped.push(...unread.map(row => `Extraction · ${row.input.path || row.input.name} · Page ${row.number} · ${row.error}`));
-  ui['skipped-drawings'].hidden = !skipped.length;
-  ui['skipped-drawings-title'].textContent = `Skipped drawings (${skipped.length})`;
-  ui['skipped-drawings-list'].replaceChildren(...skipped.map(text => cell('li', text)));
+  const { items, failed } = currentCoverage();
+  ui['skipped-drawings'].hidden = !items.length;
+  ui['skipped-drawings-title'].textContent = `Skipped drawings (${failed})${excludedLoads.size ? ` · ${excludedLoads.size} excluded` : ''}`;
+  ui['skipped-drawings-list'].replaceChildren(...items.map(item => {
+    const { file, stage, reason, page, excluded, note } = item;
+    const row = cell('li', `${stage} · ${file}${page ? ` · Page ${page}` : ''} · ${reason}${excluded ? ` · Excluded: ${note}` : ''}`);
+    if (stage !== 'Extraction') {
+      const action = button(excluded ? 'Undo exclusion' : 'Exclude from this pack', () => {
+        if (excluded) {
+          excludedLoads.delete(file);
+          skippedLoads.set(file, reason);
+        } else {
+          const note = window.prompt(`Why are you excluding “${file}”? This reason is saved and exported.`)?.trim().slice(0, 500);
+          if (!note) return;
+          skippedLoads.delete(file);
+          excludedLoads.set(file, { stage, reason, note });
+        }
+        refresh();
+      }, { 'aria-label': `${excluded ? 'Undo exclusion for' : 'Exclude from this pack:'} ${file}` });
+      action.disabled = busy;
+      row.append(' ', action);
+    }
+    return row;
+  }));
 }
 
 async function addFiles(files) {
@@ -448,6 +468,7 @@ async function addFiles(files) {
         const exact = matches.find(input => (input.path || input.name) === label);
         const input = exact ?? (matches.length === 1 && (!path || !matches[0].path || matches[0].path.split('/').slice(1).join('/') === path.split('/').slice(1).join('/')) ? matches[0] : null);
         skippedLoads.delete(label);
+        excludedLoads.delete(label);
         if (!input && inputs.some(candidate => candidate.hash === hash && (candidate.path || candidate.name) === label)) {
           void close().catch(() => {});
           continue;
@@ -458,6 +479,7 @@ async function addFiles(files) {
         connected++;
       } catch (error) {
         failures++;
+        excludedLoads.delete(label);
         skippedLoads.set(label, error.name === 'TimeoutError' || !/\.pdf$/i.test(file.name) ? error.message :
           error.name === 'PasswordException' ? 'This PDF requires a password.' : 'This PDF could not be opened.');
       } finally {
@@ -786,7 +808,9 @@ async function discoverFolderPdfs(folder) {
         }
       }
       skippedLoads.delete(path);
+      excludedLoads.delete(path);
     } catch (error) {
+      excludedLoads.delete(path);
       skippedLoads.set(path, error.name === 'TimeoutError' ? 'Folder scan timed out.' : 'This folder could not be listed.');
     }
   }
@@ -1713,9 +1737,10 @@ function drawStageStatus() {
     verification,
     files: skipped ? [`${results.length - failed}/${pages} extracted · ${skipped} skipped`, 'todo'] :
       !pages ? ['Choose PDFs', 'todo'] : results.length < pages ? [`${results.length}/${pages} extracted`, 'todo'] : [`${pages} extracted`, 'ready'],
-    review: !results.length ? ['Awaiting extraction', 'todo'] : review ? [`${review} sheets with open checks`, 'todo'] : ['No open drawing checks', 'ready'],
+    review: !results.length ? ['Awaiting extraction', 'todo'] : skipped ? [`${skipped} unresolved skips`, 'todo'] : review ? [`${review} sheets with open checks`, 'todo'] : ['No open drawing checks', 'ready'],
     compare: referenceDraftPending ? ['Confirm register mapping', 'todo'] :
-      !baseline ? ['Choose a reference', 'todo'] : !results.length ? ['Reference ready', 'todo'] : ['Comparison ready', 'ready'],
+      !baseline ? ['Choose a reference', 'todo'] : !results.length ? ['Reference ready', 'todo'] :
+      skipped || results.length < pages ? ['Comparison provisional', 'todo'] : ['Comparison ready', 'ready'],
   };
   for (const [id, [label, state]] of Object.entries(stages)) {
     const status = ui[`stage-status-${id}`];
@@ -1740,8 +1765,8 @@ function refresh(inspect = true) {
 }
 
 function comparisonResults() {
-  const pending = Math.max(0, inputs.reduce((sum, input) => sum + input.pages, 0) - results.length);
-  return { pending, ...compareAgainstReference(results, baseline, pending, comparisonMapping, excludedReferenceNumbers) };
+  const coverage = currentCoverage();
+  return { coverage, ...compareAgainstReference(results, baseline, coverage.pending, comparisonMapping, excludedReferenceNumbers, coverage.incomplete) };
 }
 
 function drawComparisonResults() {
@@ -1759,7 +1784,7 @@ function drawComparisonResults() {
     `Worksheet: ${mapping.sheet} · Drawing number: ${columnLetter(mapping.columns.number.index)} (${mapping.columns.number.heading}) · Rows ${mapping.first}–${mapping.last ?? 'end'}` : '';
   if (mapping?.scope) ui['compare-mapping'].textContent += ` · Scope: ${mapping.scope.heading} = ${mapping.scope.values.join(', ')}`;
   ui['compare-mapping'].hidden = !mapping;
-  const { drawings, pending, unidentified } = ready ? comparisonResults() : { drawings: [], pending: 0, unidentified: 0 };
+  const { drawings, coverage, unidentified } = ready ? comparisonResults() : { drawings: [], unidentified: 0 };
   comparisonDrawings = drawings;
   const hasPair = drawings.some(({ kind }) => kind === 'complete' || kind === 'partial');
   ui['compare-summary'].textContent = referenceDraftPending ?
@@ -1768,10 +1793,10 @@ function drawComparisonResults() {
     !results.length ? 'Reference loaded. Extract the drawing pack to start checking matches.' :
     !hasPair ? 'No drawing numbers paired. Search for a number from the PDF and check the worksheet, drawing-number column and row range.' : '';
   ui['compare-summary'].hidden = !ui['compare-summary'].textContent;
-  ui['compare-note'].textContent = results.length && (pending || unidentified) ?
-    `${pending} pages awaiting extraction · ${unidentified} unidentified sheets. Reference-only findings are provisional.` : '';
+  ui['compare-note'].textContent = coverage && (coverage.incomplete || unidentified) ?
+    `${coverage.pending} pages awaiting extraction · ${coverage.failed} unresolved skips · ${unidentified} unidentified sheets. Unmatched reference drawings are provisional.` : '';
   ui['compare-note'].hidden = !ui['compare-note'].textContent;
-  ui['export-comparison'].disabled = ui['export-comparison-excel'].disabled = busy || !drawings.length;
+  ui['export-comparison'].disabled = ui['export-comparison-excel'].disabled = busy || !ready || (!drawings.length && !coverage?.items.length);
   drawComparisonReview();
   drawComparisonGrid();
 }
@@ -1917,23 +1942,25 @@ function comparisonExportRow(item, check) {
 }
 
 ui['export-comparison'].addEventListener('click', () => {
-  const rows = comparisonDrawings.flatMap(item => item.checks.map(check => comparisonExportRow(item, check)));
-  download('drawing-register-comparison.csv', toCsv([comparisonHeaders, ...rows]), 'text/csv;charset=utf-8');
+  const { drawings, coverage, unidentified } = comparisonResults();
+  const rows = drawings.flatMap(item => item.checks.map(check => comparisonExportRow(item, check)));
+  download('drawing-register-comparison.csv', toCsv(addCoverageColumns([comparisonHeaders, ...rows], { ...coverage, unidentified })), 'text/csv;charset=utf-8');
 });
 ui['export-comparison-excel'].addEventListener('click', async () => {
   busy = true;
   ui['export-comparison-excel'].disabled = true;
   try {
-    const summary = comparisonDrawings.map(item => [item.number, drawingOutcomes[item.kind].label,
+    const { drawings, coverage, unidentified } = comparisonResults();
+    const summary = drawings.map(item => [item.number, drawingOutcomes[item.kind].label,
       item.kind === 'partial' || item.kind === 'complete' ? `${item.matched} of ${item.checks.length}` : '',
       item.reference?.sourceRow ?? '', item.row?.input.name ?? '', item.row?.number ?? '', item.detail,
       comparisonMapping?.scope ? `${comparisonMapping.scope.heading} = ${comparisonMapping.scope.values.join(', ')}` : '']);
-    const exceptions = comparisonDrawings.filter(item => item.kind !== 'outOfScope')
+    const exceptions = drawings.filter(item => item.kind !== 'outOfScope')
       .flatMap(item => item.checks.filter(check => check.kind !== 'match').map(check => comparisonExportRow(item, check)));
-    const candidates = comparisonDrawings.flatMap(item => item.candidates.map(candidate => [item.number, candidate.number,
+    const candidates = drawings.flatMap(item => item.candidates.map(candidate => [item.number, candidate.number,
       candidate.sourceRow ?? '', candidate.title ?? '', explainDrawingDifference(item.number, candidate.number)]));
     await exportComparisonWorkbook([['Drawing number', 'Drawing result', 'Fields matched', 'Reference row', 'Source PDF', 'Page', 'Details', 'Scope'], ...summary],
-      [comparisonHeaders, ...exceptions], [['PDF number', 'Reference number', 'Reference row', 'Reference title', 'Difference'], ...candidates]);
+      [comparisonHeaders, ...exceptions], [['PDF number', 'Reference number', 'Reference row', 'Reference title', 'Difference'], ...candidates], { ...coverage, unidentified });
   } catch (error) {
     message(`Could not export the comparison. ${error.message}`);
   } finally {
@@ -2280,7 +2307,7 @@ ui['clear-baseline'].addEventListener('click', () => {
 for (const [id, format] of [['export-csv', 'csv'], ['export-excel', 'xlsx']]) ui[id].addEventListener('click', async () => {
   busy = true;
   refresh();
-  try { await exportRegister(format, results, rules, missing); }
+  try { await exportRegister(format, results, rules, missing, currentCoverage()); }
   catch (error) { message(`Could not export the register. ${error.message}`); }
   finally { busy = false; refresh(); }
 });
@@ -2292,6 +2319,7 @@ function snapshot() {
   session.profileName = profileName;
   session.comparisonSource = comparisonSource;
   session.skippedLoads = [...skippedLoads];
+  session.excludedLoads = [...excludedLoads];
   session.comparisonMapping = comparisonMapping;
   session.referenceStats = referenceStats;
   session.excludedReferenceNumbers = excludedReferenceNumbers;
@@ -2324,6 +2352,11 @@ async function restoreWorkspace(data) {
   skippedLoads = new Map((Array.isArray(data.skippedLoads) ? data.skippedLoads : [])
     .filter(item => Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'string')
     .map(([name, reason]) => [name.slice(0, 2048), reason.slice(0, 500)]));
+  excludedLoads = new Map((Array.isArray(data.excludedLoads) ? data.excludedLoads : [])
+    .filter(item => Array.isArray(item) && typeof item[0] === 'string' && !skippedLoads.has(item[0]) &&
+      ['PDF load', 'Folder scan'].includes(item[1]?.stage) && typeof item[1]?.reason === 'string' &&
+      typeof item[1]?.note === 'string' && item[1].note.trim())
+    .map(([file, { stage, reason, note }]) => [file.slice(0, 2048), { stage, reason: reason.slice(0, 500), note: note.slice(0, 500) }]));
   results = saved.rows;
   templates = saved.templates;
   rules = saved.rules;
@@ -2374,7 +2407,7 @@ onFile('open-session', async file => {
 });
 
 function drawReadiness() {
-  const status = issueReadiness(inputs, results, documents, expected);
+  const status = issueReadiness(inputs, results, documents, expected, skippedLoads, excludedLoads);
   const title = !inputs.length ? 'Issue readiness · add PDFs' : status.ready
     ? expected.length ? 'Issue readiness · ready' : 'Issue readiness · checks complete, no expected list'
     : 'Issue readiness · outstanding';
@@ -2383,6 +2416,8 @@ function drawReadiness() {
   const checks = [];
   if (status.missingPdfs.length) checks.push(`Missing expected PDFs · ${status.missingPdfs.join(', ')}`);
   if (status.disconnected) checks.push(`PDFs to reconnect · ${status.disconnected}`);
+  if (status.coverage.failed) checks.push(`Unresolved skips · ${status.coverage.failed} (see Skipped drawings)`);
+  if (excludedLoads.size) checks.push(`Explicit exclusions · ${excludedLoads.size} (included in exports)`);
   if (status.pending) checks.push(`Sheets awaiting extraction · ${status.pending}`);
   if (status.unassigned) checks.push(`Sheets with no confirmed layout match · ${status.unassigned}`);
   if (status.blocked) checks.push(`Sheets with blocking checks · ${status.blocked}`);
@@ -2494,7 +2529,7 @@ async function persistCheckpoint() {
   lastCheckpointAt = Date.now();
   const version = checkpointVersion;
   try {
-    if (inputs.length || results.length || expected.length || previousInputs.length || skippedLoads.size) await writeCheckpoint(snapshot());
+    if (inputs.length || results.length || expected.length || previousInputs.length || skippedLoads.size || excludedLoads.size) await writeCheckpoint(snapshot());
     else await clearCheckpoint();
   } catch {
     if (!checkpointWarning && version === checkpointVersion) {

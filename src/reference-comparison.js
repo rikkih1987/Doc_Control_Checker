@@ -1,3 +1,4 @@
+import { drawingNumberKey } from './drawing-identity.js';
 import { canonical, fields, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 
 export const drawingOutcomes = {
@@ -5,6 +6,7 @@ export const drawingOutcomes = {
   partial: { label: 'Partial match', group: 'inconsistent' },
   review: { label: 'Needs review', group: 'review' },
   pdfOnly: { label: 'PDF only', group: 'not-found' },
+  provisional: { label: 'Not yet verified', group: 'review' },
   referenceOnly: { label: 'Reference only', group: 'not-found' },
   outOfScope: { label: 'Outside scope', group: 'review' },
 };
@@ -18,10 +20,7 @@ export const fieldOutcomes = {
   unchecked: { label: 'Not compared', group: 'review' },
 };
 
-export function drawingNumberKey(value) {
-  return canonical(String(value ?? '').replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, ''))
-    .replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\s*([-_.\/])\s*/g, '$1');
-}
+export { drawingNumberKey } from './drawing-identity.js';
 
 export function groupReferenceRows(baseline) {
   const groups = new Map();
@@ -70,7 +69,7 @@ function fieldEntries(row, reference, mapped, compare) {
   });
 }
 
-export function compareAgainstReference(rows, baseline, pending = 0, mapping, excludedNumbers = []) {
+export function compareAgainstReference(rows, baseline, pending = 0, mapping, excludedNumbers = [], incomplete = false) {
   const current = new Map();
   const expected = groupReferenceRows(baseline);
   const mapped = mapping ? Object.entries(mapping.columns).map(([id, column]) => ({
@@ -78,6 +77,7 @@ export function compareAgainstReference(rows, baseline, pending = 0, mapping, ex
   })) : fields.filter(({ id }) => baseline?.some(row => row[id] !== undefined));
   const excluded = new Set(excludedNumbers);
   let unidentified = 0;
+  let failed = 0;
   const drawings = [];
   const add = (kind, row, reference, detail = '', candidates = []) => {
     const checks = fieldEntries(row, reference, mapped, kind === 'paired');
@@ -88,6 +88,11 @@ export function compareAgainstReference(rows, baseline, pending = 0, mapping, ex
   };
   for (const row of rows) {
     const number = drawingNumberKey(valueOf(row, 'number'));
+    if (row.error) {
+      failed++;
+      add('review', row, null, `Extraction failed: ${row.error}`);
+      continue;
+    }
     if (!number) {
       unidentified++;
       add('review', row, null, 'Drawing number unread. Check the drawing number in Step 4.');
@@ -127,13 +132,14 @@ export function compareAgainstReference(rows, baseline, pending = 0, mapping, ex
         add('review', row, { number: references[0].number }, `Duplicate in reference register. ${locations} skipped.`);
       }
     } else if (!current.has(key)) {
-      const detail = pending || unidentified || !rows.length ?
-        'PDF match is provisional while extraction or drawing identification is incomplete.' : 'Drawing number absent from the extracted PDF pack.';
-      add('referenceOnly', null, references[0], detail);
+      const provisional = incomplete || pending || unidentified || failed || !rows.length;
+      add(provisional ? 'provisional' : 'referenceOnly', null, references[0], provisional
+        ? 'PDF match is provisional while the pack or drawing identification is incomplete.'
+        : 'Drawing number absent from the extracted PDF pack.');
     }
   }
   drawings.sort((a, b) => Number(!a.row) - Number(!b.row) || a.number.localeCompare(b.number, undefined, { numeric: true }));
-  return { drawings, unidentified };
+  return { drawings, unidentified, failed };
 }
 
 export function explainDrawingDifference(extracted, reference) {
