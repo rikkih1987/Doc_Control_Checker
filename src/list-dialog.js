@@ -95,7 +95,7 @@ export function previewList(values, existing, {key, validate, limit = Infinity})
 }
 
 export function openListDialog({
-  id, title, description, initial, item, columns = [item], display = value => [value],
+  id, title, description, initial, item, inputLabel = item, addEntryLabel = 'Add entry', columns = [item], display = value => [value],
   textOf = value => value, makeEntry = value => value, key, validate,
   reservedKeys = () => [], limit = Infinity, saveLabel, onSave, onClose,
   getRowAction, hiddenRow, showHiddenLabel = 'Show inactive', setup, additionalDirty = () => false, readOnly = false, csv = false,
@@ -190,13 +190,19 @@ export function openListDialog({
       const error = !value ? `Enter a ${item.toLowerCase()}.` : validate(value) ||
         (keysExcept(i).some(existing => keyOf(existing) === keyOf(value)) ? 'This entry is already listed.' : '');
       if (error) { warning.textContent = error; input.focus(); return; }
-      if (i < 0) rows.unshift(makeEntry(value)); else rows[i] = makeEntry(value, rows[i]);
+      try {
+        if (i < 0) rows.unshift(makeEntry(value)); else rows[i] = makeEntry(value, rows[i]);
+      } catch (error) {
+        warning.textContent = error.message || 'This entry could not be added.';
+        input.focus();
+        return;
+      }
       resetEdit(); search.value = ''; page = 0; draw(); add.focus();
     };
     input.addEventListener('input', () => { pasted = true; warning.textContent = ''; });
     input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); apply(); } });
-    editor.append(field(item, input), warning, group(action('Cancel entry', () => {resetEdit(); draw(); add.focus();}),
-      action(i < 0 ? 'Add entry' : 'Apply edit', apply, 'primary')));
+    editor.append(field(inputLabel, input), warning, group(action('Cancel entry', () => {resetEdit(); draw(); add.focus();}),
+      action(i < 0 ? addEntryLabel : 'Apply edit', apply, 'primary')));
     draw(); input.focus(); input.select();
   }
 
@@ -242,7 +248,11 @@ export function openListDialog({
       accept.disabled = !entries.length;
     }
     const accept = action('', () => {
-      rows.unshift(...entries.map(value => makeEntry(value)));
+      try { rows.unshift(...entries.map(value => makeEntry(value))); }
+      catch (error) {
+        warning.textContent = error.message || 'The list could not be added.';
+        return;
+      }
       resetEdit(); search.value = ''; page = 0; draw(); paste.focus();
     }, 'primary');
     input.addEventListener('input', () => { pasted = Boolean(input.value.trim()); update(true); });

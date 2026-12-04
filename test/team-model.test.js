@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canLead, normaliseProfileTeam, resolveProfileTeam, validateTeam } from '../src/team-model.js';
+import { canLead, collectTeamDirectory, normaliseProfileTeam, resolveProfileTeam, validateTeam } from '../src/team-model.js';
 
 test('a person’s role is scoped to their profile; directory names are resolved by stable ID', () => {
   const savedA = {members:[{id:'sam',name:'Sam Taylor',role:'lead'}]};
@@ -24,4 +24,21 @@ test('older single-lead profile names can be linked to the same reusable people 
   assert.equal(normaliseProfileTeam(old)[1].id,'Alex');
   assert.throws(() => validateTeam([team[1]],{requireLead:true}),/Lead reviewer/);
   assert.doesNotThrow(() => validateTeam([])); // Solo profiles need no team.
+});
+
+test('existing and imported profile teams fill an empty reusable list without losing roles', () => {
+  const architecture = {lead:'Alex',reviewers:['Sam']};
+  const structure = {members:[{id:'person-stable',name:'Priya',role:'lead'},{id:'sam-from-other-browser',name:'sam',role:'lead'}]};
+  const directory = collectTeamDirectory([], [architecture,structure]);
+  assert.deepEqual(directory,[{id:'Alex',name:'Alex'},{id:'Sam',name:'Sam'},{id:'person-stable',name:'Priya'}]);
+  assert.equal(resolveProfileTeam(architecture,directory).find(person => person.id === 'Sam').role,'reviewer');
+  assert.equal(resolveProfileTeam(structure,directory).find(person => person.id === 'Sam').role,'lead');
+  assert.deepEqual(collectTeamDirectory(directory,[architecture,structure]),directory);
+});
+
+test('directory adoption keeps an existing rename or archive and never imports roles to the reusable list', () => {
+  const directory = [{id:'local',name:'Sam Taylor',archived:true}];
+  const roster = {members:[{id:'local',name:'Samantha Taylor',role:'lead'},{id:'another-id',name:'sam taylor',role:'reviewer'}]};
+  assert.deepEqual(collectTeamDirectory(directory,[roster]),directory);
+  assert.deepEqual(directory,[{id:'local',name:'Sam Taylor',archived:true}]);
 });

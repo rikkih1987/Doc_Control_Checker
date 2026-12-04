@@ -27,4 +27,25 @@ export const readProfiles = () => operation('readonly', store => store.get('prof
 export const writeProfiles = profiles => operation('readwrite', store => store.put(profiles, 'profiles'));
 
 export const readTeamDirectory = () => operation('readonly', store => store.get('team-directory'));
-export const writeTeamDirectory = directory => operation('readwrite', store => store.put(directory, 'team-directory'));
+export async function updateTeamDirectory(update) {
+  let directory, failure;
+  try {
+    await operation('readwrite', store => {
+      const request = store.get('team-directory');
+      request.onsuccess = () => {
+        try {
+          const previous = Array.isArray(request.result) ? request.result : [];
+          directory = update(previous);
+          if (JSON.stringify(directory) !== JSON.stringify(previous)) store.put(directory, 'team-directory');
+        } catch (error) {
+          failure = error;
+          store.transaction.abort();
+        }
+      };
+      return request;
+    });
+  } catch (error) {
+    throw failure ?? error ?? new Error('The saved team list could not be updated.');
+  }
+  return directory;
+}

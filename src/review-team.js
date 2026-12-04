@@ -2,6 +2,12 @@ import { action, createManagementDialog, el, group, openListDialog } from './lis
 import { leadRole, maxProfileTeam, normaliseProfileTeam, personKey, reviewerRole, roleLabel, validatePerson, validateTeam } from './team-model.js';
 
 export { personKey, validatePerson };
+const newMemberId = () => {
+  // randomUUID is secure-context only. Adding a local member also works when
+  // standalone HTML is opened from a browser location without that method.
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return 'person-' + Array.from(bytes, value => value.toString(16).padStart(2,'0')).join('');
+};
 export function normaliseRoster(value) {
   const team = normaliseProfileTeam(value);
   return {lead:team.find(person => person.role === leadRole)?.name ?? '',
@@ -21,10 +27,10 @@ function selectRole(member, change, {unassigned = false} = {}) {
 export function editTeamDirectory(directory, onSave, onClose) {
   return openListDialog({
     id:'team-directory-dialog', title:'Team',
-    description:'Add people once in this browser. Set their roles separately in each profile using Edit team.',
-    item:'Member', columns:['Name','Status'], initial:directory,
+    description:'Names from your profiles appear here automatically. Add new people here and set their roles in each profile using Edit team.',
+    item:'Member', inputLabel:'Name', addEntryLabel:'Add member', columns:['Name','Status'], initial:directory,
     display:member => [member.name, member.archived ? 'Archived' : 'Available'],
-    textOf:member => member.name, makeEntry:(name,old) => old ? {...old,name} : {id:globalThis.crypto.randomUUID(),name},
+    textOf:member => member.name, makeEntry:(name,old) => old ? {...old,name} : {id:newMemberId(),name},
     key:personKey, validate:validatePerson, limit:1000, saveLabel:'Save team list',
     hiddenRow:member => member.archived, showHiddenLabel:'Show archived', onSave, onClose,
     getRowAction(member, set) {
@@ -112,7 +118,7 @@ export function editLiveTeam({team, onSave, readOnly, publishing = false, onClos
         'Names are self-declared. Inactive members keep their history and assignments. Reassign their work in Review.',
     item:'Member', columns:['Name','Role','Status'], initial:team,
     display:member => [member.name,roleLabel(member.role),member.active ? 'Active' : 'Inactive'],
-    textOf:member => member.name, makeEntry:(name,old) => old ? {...old,name} : {id:globalThis.crypto.randomUUID(),name,active:true,role:reviewerRole},
+    textOf:member => member.name, makeEntry:(name,old) => old ? {...old,name} : {id:newMemberId(),name,active:true,role:reviewerRole},
     key:personKey, validate:validatePerson, limit:maxProfileTeam, saveLabel:'Save team', readOnly, hiddenRow:member => !member.active, onClose,
     onSave(members) { validateTeam(members,{requireLead:true}); return onSave(members); },
     getRowAction(member, set) {

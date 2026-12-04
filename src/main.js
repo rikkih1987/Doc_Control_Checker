@@ -1,6 +1,6 @@
 import { action, createManagementDialog, el, field, group, openListDialog } from './list-dialog.js';
 import { editProfileTeam, editTeamDirectory } from './review-team.js';
-import { leadRole, normaliseProfileTeam, resolveProfileTeam } from './team-model.js';
+import { collectTeamDirectory, leadRole, normaliseProfileTeam, personKey, resolveProfileTeam } from './team-model.js';
 import { createSharedReviewControls } from './shared-review-controls.js';
 import { sharedSheetKey, sharedSheetReviewBasis } from './shared-review.js';
 import { applySharedReviewState, captureSharedBaseline } from './shared-review-projection.js';
@@ -20,7 +20,7 @@ import { addCoverageColumns, exportComparisonWorkbook, exportRegister, openRefer
 
 import { comparisonModes, parseReferenceMapping } from './reference-mapping.js';
 import { expectedPdfNames, indexPreviousPack, issueReadiness, packCoverage, titleBlockBounds } from './issue-pack.js';
-import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles, readTeamDirectory, writeTeamDirectory } from './checkpoint.js';
+import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles, updateTeamDirectory } from './checkpoint.js';
 import { colours, fieldColour, isCustomField, readModes, titleBlockField } from './layout-fields.js';
 
 import { blockingIssues, decisionFor, issueKey, openIssues, saveDecision } from './review-decisions.js';
@@ -113,11 +113,35 @@ function setReviewRoster(value) {
   ui['review-team-summary'].textContent = count ? `${count} assigned · ${leads} lead ${leads === 1 ? 'reviewer' : 'reviewers'}` : 'Only needed for a shared review.';
 }
 function reviewRoster() { return rosterDraft; }
-function openTeamDirectory(onClose) {
-  if (!directoryLoaded) { message('The saved team list is unavailable in this browser.'); return; }
+async function adoptProfilePeople(...rosters) {
+  const updated = await updateTeamDirectory(existing => collectTeamDirectory(existing,rosters));
+  teamDirectory = updated;
+  if (!sharedActive()) setReviewRoster(rosterDraft);
+}
+
+async function openTeamDirectory(onClose) {
+  if (!directoryLoaded) { message('The saved team list is unavailable in this browser.'); onClose?.(); return; }
+  try {
+    await adoptProfilePeople(rosterDraft,...profiles.filter(item => !item.archived).map(item => item.reviewRoster));
+  } catch (error) { message(`Could not open the saved team list. ${error.message}`); onClose?.(); return; }
+  if (busy || sharedActive()) return;
+  const original = new Map(teamDirectory.map(person => [person.id,JSON.stringify(person)]));
   editTeamDirectory(teamDirectory, async value => {
-    await writeTeamDirectory(value);
-    teamDirectory = value;
+    teamDirectory = await updateTeamDirectory(existing => {
+      const current = new Map(existing.map(person => [person.id,person]));
+      const ids = new Set(value.map(person => person.id));
+      const merged = value.map(person => {
+        const known = original.get(person.id);
+        const latest = current.get(person.id);
+        if (!latest || JSON.stringify(latest) === known) return person;
+        if (JSON.stringify(person) === known) return latest;
+        throw new Error('This person was changed in another tab. Reopen Team to refresh the list.');
+      }).concat(existing.filter(person => !ids.has(person.id)));
+      if (new Set(merged.map(person => personKey(person.name))).size !== merged.length) {
+        throw new Error('This name was added in another tab. Reopen Team to refresh the list.');
+      }
+      return merged;
+    });
     setReviewRoster(rosterDraft);
     storeSettings();
     scheduleCheckpoint();
@@ -2652,6 +2676,9 @@ async function restoreWorkspace(data) {
   }
   setProfileName(data.profileName);
   setReviewRoster(data.reviewRoster);
+  if (!switchingWorkspace && !sharedActive()) {
+    try { await adoptProfilePeople(data.reviewRoster); } catch { /* Keep portable profile roles. */ }
+  }
   baseline = previous && !data.separateReference ? null : saved.baseline;
   comparisonMapping = baseline ? saved.comparisonMapping : null;
   const statKeys = ['scanned', 'blank', 'excluded'];
@@ -3262,6 +3289,8 @@ async function rememberProfile(profile, handle = profileHandle, previousName = p
   profiles = saved;
   drawProfiles();
   await writeProfiles(saved);
+  try { await adoptProfilePeople(profile.reviewRoster); }
+  catch { /* The saved profile still carries the complete team if the directory is unavailable. */ }
 }
 
 let setupDrawingNotice = '';
@@ -3840,14 +3869,12 @@ readCheckpoint().then(saved => {
   message('Automatic checkpoints are unavailable in this browser. You can save a review backup manually.');
 });
 
-readTeamDirectory().then(saved => {
-  teamDirectory = Array.isArray(saved) ? saved : [];
-  directoryLoaded = true;
-  if (!sharedActive()) setReviewRoster(rosterDraft);
-}).catch(() => { /* A profile can still carry its own team when browser storage is unavailable. */ });
-
-readProfiles().then(async saved => {
+readProfiles().catch(() => []).then(async saved => {
   profiles = Array.isArray(saved) ? saved : [];
+  try {
+    await adoptProfilePeople(rosterDraft,...profiles.filter(item => !item.archived).map(item => item.reviewRoster));
+    directoryLoaded = true;
+  } catch { /* A profile can still carry its own team when browser storage is unavailable. */ }
   const profile = profiles.find(item => item.name === profileName);
   profileHandle ??= profile?.handle;
   if (profile?.setupDrawing && !busy && !setupDocument) {

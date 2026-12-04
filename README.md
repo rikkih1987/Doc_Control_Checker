@@ -152,7 +152,7 @@ Open **Project setup → Manage project** to create, import, rename, duplicate o
 
 ### Reusable teams and profile roles
 
-1. In **Project setup → Manage project → Team**, add the people you work with. This list is saved in this browser.
+1. In **Project setup → Manage project → Team**, add the people you work with. This list is saved in this browser. People already assigned to saved or imported profiles appear here automatically; profile roles stay separate. Names already on your saved or imported profiles appear automatically; their roles stay on each profile.
 2. In **Manage project → Profiles**, choose **Edit team** for a profile. Set each person to **Reviewer**, **Lead reviewer**, or **Not assigned**. The same person can have different roles on different profiles. You can also use **Edit team** on the Project setup page for the current profile.
 3. Select **Save profile team**. Use **Save profile** in Project setup when you want the exported profile JSON to carry the team to another computer. A profile carries its team names and roles even if imported in a browser with a different directory.
 4. A solo profile can have no team. Publishing a shared review copies the selected team into that session and requires at least one Lead reviewer. Later changes to the local directory or profile do not change a live shared review.

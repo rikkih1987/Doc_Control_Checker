@@ -44,7 +44,26 @@ export function resolveProfileTeam(roster, directory) {
   const records = new Map(directory.map(member => [member.id,member]));
   const byName = new Map(directory.map(member => [personKey(member.name),member]));
   return normaliseProfileTeam(roster).map(member => {
-    const person = records.get(member.id) || (member.id === member.name ? byName.get(personKey(member.name)) : null);
+    const person = records.get(member.id) || byName.get(personKey(member.name));
     return person ? {...member,id:person.id,name:person.name} : member;
   });
+}
+
+
+// Profiles travel with their people. The reusable list is local to a browser.
+// Seed missing people without changing existing names, archives, or any role.
+export function collectTeamDirectory(directory, rosters) {
+  const next = Array.isArray(directory) ? [...directory] : [];
+  const ids = new Set(next.map(person => person.id));
+  const names = new Set(next.map(person => personKey(person.name)));
+  for (const roster of rosters) {
+    for (const {id,name} of normaliseProfileTeam(roster)) {
+      const key = personKey(name);
+      if (ids.has(id) || names.has(key)) continue;
+      next.push({id,name});
+      ids.add(id);
+      names.add(key);
+    }
+  }
+  return next;
 }
