@@ -1,0 +1,101 @@
+# Project setup
+Start with a reusable profile and a representative PDF. This is where you manage profiles and the review team; neither control is repeated on Drawing checks.
+
+1. **Create or import a project profile.** In **Manage project → Profiles**, choose **New profile** or **Import profile**. Open an existing saved profile from **Choose profile**. Archiving hides it without changing an open review; deleting an unused archived profile removes only the browser entry, not exported files.
+2. **Open a setup drawing.** Choose **Choose setup PDF** and use a representative sheet. The setup drawing is for mapping; it is not automatically part of the drawing set.
+3. **Map the evidence.** Select **Set title block area** and drag around the block. Select each named field in **Mapped fields & OCR**, then draw a tight box around its value. Map drawing number, title, revision and status first. Add custom fields when needed.
+4. **Test and save.** Use **Test setup drawing** and check the values against the PDF. Correct the box or its reading mode if necessary. Save the layout and **Save profile** to keep it reusable. Repeat for each materially different title block or orientation.
+
+{img setup|An actual setup screen with synthetic Riverside Works data.}
+
+> **Vandelay starter:** Import the base profile or just the milestone variant you need from [Vandelay profiles](https://github.com/rikkih1987/Doc_Control_Checker/tree/main/ZZ_Documents/Vandelay). Its capture boxes are intentionally blank. Map the phase/status and revision history as well as number, title and revision.
+
+# Drawing checks
+Checks determine which issues reviewers see. A new profile starts without checks unless you import a profile that already has them.
+
+1. **Add a check.** Choose **Add check**, select the field or PDF property, then the rule. Use required fields, allowed values, masks or segmented numbers as appropriate. **PDF page count → Is a single-sheet PDF** rejects multi-page PDFs at intake for this profile.
+2. **Test it.** Use **Run sample test** for typed examples and **Test on extracted drawings** for the available set. Review failures and untested findings; an unmapped field or unverified reading is not a pass.
+3. **Save, then apply.** **Save check** updates the draft list. **Apply project rules** activates it. Return to Project setup and **Save profile** to make it reusable.
+
+{img check|The check builder puts the rule and its sample results side by side.}
+
+> **Worked example:** In `S-2000A-A100.5.0`, set the separators to `-`, `-`, `.` and `.`. The Sequence range is 1000–1999 by default; when Discipline is S, override it to 1000–2000. Allow optional suffixes A and B. The numeric check uses the base 2000, so `A-2000A-A100.5.0` fails the default range.
+
+# Drawing packages
+Packages group drawings for filtering and assignment. They do not change which checks pass or fail.
+
+1. In **Drawing checks → Drawing packages**, select **Add package** and give the group a useful name, e.g. Structures or Zone A.
+2. Open **Matching phrases**. Add one phrase or use **Paste list**, preview the recognized entries, then select **Save phrases**.
+3. Choose whether **any** or **all** phrases must match and whether to search the **whole page** or **mapped title block area**. Use **Auto** for PDF/SHX text with OCR fallback, **PDF text only** when available, or **OCR only** for image text. A drawing can be in several packages or none.
+4. Select **Apply project rules**. If drawings have already been extracted, select **Refresh package groups** to rescan the connected PDFs without resetting review decisions.
+
+{img phrases|Manage phrases in their own searchable dialog; bulk paste is optional.}
+
+> **Keep the terms distinct:** A drawing set is the PDFs for this review. Packages are groups inside that set. An expected list checks that specific PDF files are present.
+
+# Add PDFs
+Use one drawing per PDF for filename-to-title-block checks. Keep source PDFs accessible so you can reconnect them later.
+
+1. **Add the drawings.** Select **Choose PDFs**, drag files in, or use **Pick folder**. On a network drive, choose the nearest folder containing the drawings, not the parent issue tree. Clear **Include subfolders** for a flat folder. **Use standard folder picker** is a fallback.
+2. **Set the expected list.** Open **Expected drawings**, add filenames, **Paste list** or **Import CSV**. Check the preview for duplicates and invalid filenames, add the valid entries, then select **Save expected list**.
+3. **Run extraction.** After the PDFs connect, select **Extract drawing data**. The stages are folder scanning, PDF loading and extraction. With the single-sheet rule active, multi-page files are skipped and flagged for splitting.
+
+{pair intake expected|Add PDFs shows the folder options. Expected drawings previews which filenames will be added or skipped.}
+
+> **If a network scan stalls:** Use **Stop scan and load PDFs found**. The incomplete scan stays flagged. Retry the folder or record a reason for an exclusion. Excluding a file does not clear it from the expected list. For text-based PDFs, tight mapped boxes help; OCR-heavy sets and network drives can take longer.
+
+# Review
+Use the evidence shown alongside each issue. A clear Issues view is not, by itself, sign-off for the drawing set.
+
+1. **Find the right work.** **Issues** opens on **Needs attention**. Search by drawing number, title, filename or issue. Filter and group by check, package, layout, severity or revision. **Drawings** gives the wider register; **Quick review** moves through the issue queue in order.
+2. **Inspect and decide.** Compare the observed and expected values with the PDF evidence. Correct the extracted value, reject an issue, or use **Approve exception** for a justified departure. Blocking exceptions need a reason. Batch actions preview the selection and only apply to equivalent issues.
+3. **Confirm drawings separately.** Use **Mark drawing reviewed** for one sheet or **Mark selected drawings reviewed** for connected, clean drawings. Resolve skipped PDFs or record explicit exclusions. Check **Drawing set readiness** before export.
+4. **Save the right thing.** Use **Export Excel** or **Export CSV** for the register. Use **Save review backup** to reopen this workspace; the original PDFs are still needed.
+
+{img review|An issue found in the filename sits beside the drawing evidence.}
+
+# Compare
+Compare against a reference register independently of the drawing checks.
+
+1. In **Drawing checks → Reference register**, choose an Excel or CSV file. Pick the worksheet, set the header and first data row, map drawing number and the other fields, then choose **Use mapped register**. A register can also be selected from **Compare**.
+2. Optionally scope the rows to the issue or discipline using a scope column and its accepted values. For an authenticated SharePoint or OneDrive link, download the workbook in your browser first and choose the saved file. A direct HTTPS file link works only if the server allows the browser download.
+3. In **Compare**, inspect **Partial matches**, **PDF only**, **Reference only** and **Needs review**. Expand a row to inspect the field differences. Reference-only findings can be provisional if extraction or drawing identification is incomplete.
+4. Use **Export comparison Excel** for the comparison. A register match does not certify drawing-set readiness or completion of internal authorisation.
+
+{img compare|Compare keeps the register evidence and outcome separate from drawing checks.}
+
+> **Vandelay:** A prepared issue-register export can support membership checks. This is not a live DDI status audit, and does not check a combined PDF’s printed index.
+
+# Optional: Set up the review team
+A solo profile can have no team. Set up a team before publishing when more than one person will review the drawings.
+
+1. Open **Project setup → Manage project → Team**. Add people once or use **Paste list**, then **Save team list**. Names from saved or imported profiles appear automatically. This reusable list is local to the browser.
+2. In **Profiles**, choose **Edit team** on the relevant profile. Set each person to **Reviewer**, **Lead reviewer**, or **Not assigned**. The same person can have a different role on another profile. Select **Save profile team**.
+3. Use **Save profile** in Project setup to export a portable JSON with the selected names, roles and layout settings. On another laptop, import it and check **Edit team**; you do not need to enter its people again.
+4. A shared review copies the team when published. Later profile or directory edits do not silently change it. Names are self-declared and not Windows sign-in.
+
+{img directory|Reusable people in Manage project → Team.}
+{img team|Roles assigned specifically to the Riverside Works profile.}
+
+# Optional: Publish and assign
+Use an approved shared project folder. The same folder synchronises reviews; there is no manual merge step.
+
+1. **Prepare the drawing set.** Finish extraction, resolve file skips or explicitly exclude out-of-scope files, apply the rules and enter the expected PDF list. Put the original PDFs where reviewers can reach them.
+2. **Publish once.** In **Review → Share this review**, confirm the team. Choose the lead in **Publishing as** and select **Choose folder & publish**. Pick a dedicated empty folder on the approved share. At least one active lead is required; more than one is allowed.
+3. **Assign work.** In **Assignments**, search or filter by package, select drawings, choose the reviewer, then **Assign selected**. Reassignment keeps earlier decisions. Use **Team members** in the live review to update its roster or role settings without altering the reusable profile.
+
+{img publish|Choose which Lead reviewer is publishing the session.}
+{img assign|A lead’s Assignments view, with drawings and the person assigned to each.}
+
+> **What is shared:** DC Wizard saves separate change records and rereads the folder while open. **Refresh now** checks immediately. Shared-folder permissions still govern file access; role names are not authenticated.
+
+# Optional: Review and issue
+Reviewers work from their assigned queue. Any active lead can finish and export, even if the person who published the set is unavailable.
+
+1. **Join.** Select **Open shared review**, open the same folder and choose your name. If you have solo work on screen, use **Save and switch** if you need it later. From **Add PDFs**, reconnect the original PDFs. Reviewers see **My queue**, not the entire set.
+2. **Review and sync.** Record decisions against the PDF evidence. Check **Last synced** and use **Refresh now** after handovers or connection problems. The lead handles **Sync conflicts** and held actions; do not assume the most recent visible action won.
+3. **Issue the output.** Shared working exports are **Draft**. Any active Lead reviewer can choose **Verify & export final register** once expected PDFs, connections, checks, confirmations and sync conflicts are clear. Verification rereads the share before export; the workbook records that snapshot.
+
+{img queue|A reviewer has a named My queue view and can refresh the shared folder.}
+
+> **HDR pilot:** Use the same build on two managed Edge laptops and the actual Windows share. Import the profile on laptop two, confirm roles carry across, try simultaneous saves, test reconnect/failed sync, and have a second lead finish after the publisher closes the app. Do not treat this pilot as formal sign-off.

@@ -47,7 +47,7 @@ A **project profile** is the reusable setup: title block layouts, drawing checks
 
 1. **Project setup.** Choose a saved project profile or select **New profile…** in the dropdown. Name it and choose a save location. Use **Choose setup PDF** to map fields on a representative drawing. Start with an existing title block layout or an **A1 example** or **A0 example**. Use **Use preview sheet size** if the drawing differs in orientation or size.
 2. **Drawing checks.** Select **Add check** to choose an extracted field, filename or measured PDF size and configure a rule. New profiles start with no checks. Try **Run sample test** or **Test on extracted drawings**, then **Save check** and **Apply project rules**. Set up **Drawing packages** here to group drawings by text. If using a reference workbook, open **Reference register**, set its worksheet, header and data rows, and map the drawing number and other columns. **Save profile** keeps the reusable settings.
-3. **Add PDFs.** Add files or a folder with its subfolders. If you have a list of required PDFs, enter it under **Expected PDFs**. Select **Extract drawing data**. A multi-page PDF produces one register row per page. DC Wizard reads embedded PDF text and AutoCAD SHX comments and uses OCR in mapped areas when needed.
+3. **Add PDFs.** Add files or a folder with its subfolders. If you have a list of required PDFs, add it under **Expected drawings**. Select **Extract drawing data**. A multi-page PDF produces one register row per page. DC Wizard reads embedded PDF text and AutoCAD SHX comments and uses OCR in mapped areas when needed.
 4. **Review.** Use **Issues** to inspect flagged evidence, or **Quick review** to go through it in order. **Approve exception** accepts an individual issue; a blocking exception requires a reason. Use **Mark drawing reviewed** in the sheet review to record completion for the drawing. Open issues stay visible until resolved. **Drawing set readiness** tracks the expected PDFs, extraction and review progress. Re-extraction preserves manual field edits but resets review decisions for the sheets reprocessed.
 5. **Compare.** The reference register from Step 2 is used automatically, or you can choose or replace it here. Search by drawing number, title or filename. Filter complete and partial matches, PDF-only and reference-only records, or drawings that need review. Expand a drawing to compare mapped values side by side. A register match does not establish drawing set readiness. Unmatched expected drawings are provisional if PDFs remain unread or pages are pending.
 
@@ -77,6 +77,12 @@ Create a profile from the dropdown to save its initial JSON file to a local or s
 When the browser offers a save dialog, choose the file name and folder there. If DC Wizard starts a download instead, use your browser's download prompt to choose its destination. In Edge, open `edge://settings/downloads` and enable **Ask me what to do with each download** if you want that prompt.
 
 The app saves a local browser checkpoint after changes and periodically during extraction. On reopening the same HTML at the same path in the same browser profile, select **Resume last review** and reconnect the original PDFs. Keep using **Save review backup** if you need to move the review to another PC or browser. Checkpoints and review backups contain drawing references and extracted values. PDFs remain in their original files.
+
+## Illustrated workflow guide
+
+[Open the step-by-step illustrated guide](ZZ_Documents/DC%20Wizard%20-%20Illustrated%20workflow%20guide.pdf). The PDF’s download button points to the workflow, not a fixed build artifact.
+
+When an update changes a visible step, label, default, validation rule, or team role, update the guide source, recapture the affected screens, and commit the refreshed PDF and README changes with that same workflow update. Run the [guide rebuild and verification checklist](scripts/workflow-guide/README.md) before handing off the build.
 
 ## Download a GitHub Actions build
 
@@ -111,7 +117,7 @@ In Step 5, open the details for an unmatched drawing to see the exact PDF number
 
 ### Manage profiles and load a linked register
 
-Use **Edit profile name** to change the name shown in DC Wizard. Change the profile's layouts, fields or rules in Steps 1 and 2 and save to keep them. **Remove profile** removes the saved browser entry after confirmation, and clears the active profile and review. You can still import a previously exported JSON file.
+Use **Project setup → Manage project → Profiles** to rename, duplicate, archive or restore browser-saved profiles. **Delete from this browser** is available only for unused archived profiles and does not delete exported JSON. Change the layouts, fields or rules in Steps 1 and 2 and use **Save profile** in Project setup to keep them.
 
 Use **Use register link or path** in Step 2 or Step 5. Paste a direct HTTPS workbook or CSV link and select **Load link**. The server must allow cross-origin downloads. For SharePoint, OneDrive or other sign-in links, use **Open in browser**, sign in, download the workbook and use **Choose file**. For a shared network path or a synced cloud folder, use **Choose file** and paste the path into the Windows picker. The link is used on demand.
 
@@ -152,7 +158,7 @@ Open **Project setup → Manage project** to create, import, rename, duplicate o
 
 ### Reusable teams and profile roles
 
-1. In **Project setup → Manage project → Team**, add the people you work with. This list is saved in this browser. People already assigned to saved or imported profiles appear here automatically; profile roles stay separate. Names already on your saved or imported profiles appear automatically; their roles stay on each profile.
+1. In **Project setup → Manage project → Team**, add the people you work with. This list is saved in this browser. People already assigned to saved or imported profiles appear here automatically; profile roles stay separate.
 2. In **Manage project → Profiles**, choose **Edit team** for a profile. Set each person to **Reviewer**, **Lead reviewer**, or **Not assigned**. The same person can have different roles on different profiles. You can also use **Edit team** on the Project setup page for the current profile.
 3. Select **Save profile team**. Use **Save profile** in Project setup when you want the exported profile JSON to carry the team to another computer. A profile carries its team names and roles even if imported in a browser with a different directory.
 4. A solo profile can have no team. Publishing a shared review copies the selected team into that session and requires at least one Lead reviewer. Later changes to the local directory or profile do not change a live shared review.

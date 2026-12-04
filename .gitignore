@@ -6,3 +6,5 @@ bin/
 obj/
 release/
 /package-lock.json
+
+/tmp/workflow-guide/
