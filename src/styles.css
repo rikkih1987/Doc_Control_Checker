@@ -458,7 +458,7 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .drawing-manager-batch label { flex:1; min-width:12rem; }
 .drawing-manager-progress { display:flex; flex-wrap:wrap; gap:.45rem .8rem; align-items:center; }
 .drawing-manager-progress progress { width:min(19rem,100%); }
-.drawing-manager-progress:has(p:empty):has(progress[hidden]):has(button[hidden]) { display:none; }
+.drawing-manager-progress:has(p:empty):has(progress[hidden]):not(:has(button:not([hidden]))) { display:none; }
 .drawing-manager-list table { min-width:41rem; }
 .drawing-manager-list th.drawing-select-column { width:2.6rem; }
 .drawing-manager-list td input[type=checkbox],.drawing-manager-list th input[type=checkbox] { width:auto; }

@@ -36,14 +36,14 @@ Packages group drawings for filtering and assignment. They do not change which c
 # Add PDFs
 Use one drawing per PDF for filename-to-title-block checks. Keep source PDFs accessible so you can reconnect them later.
 
-1. **Open Manage drawings.** Use **Choose PDFs**, drop files into the dialogue, or use **Pick folder**. On a network drive, select the folder containing the single sheets. Clear **Include subfolders** for a flat folder. Reopen this dialogue any time to add more; it keeps the PDFs already in the set.
+1. **Open Manage drawings.** Use **Choose PDFs**, drop files in or select **Pick folder**. Go straight to the folder of single sheets. Clear **Include subfolders** for a flat folder. Reopen the dialogue to add more without replacing your drawings.
 2. **Find and organise PDFs.** Search by filename, drawing number or package. Filter by status or package. Tick individual rows, use the page checkbox, or **Select all filtered**. Enter a new or existing package name and choose **Assign package**. Manual and automatic packages can coexist; neither is required. **Remove manual package** leaves automatic matches intact. **Remove selected PDFs** removes them from the set, not from disk.
 3. **Set the expected list if needed.** Choose **Done**, then open **Expected drawings**. Add filenames, **Paste list** or **Import CSV**, review the preview and choose **Save expected list**.
 4. **Extract the new sheets.** Choose **Extract drawing data** after the PDFs connect. Only **Re-extract loaded sheets** reruns existing results. A single-sheet rule skips multi-page files.
 
 {img intake|Manage drawings: use the status and package filters to narrow the list. Manual assignments are shown separately from automatic matches.}
 
-> **If no PDFs load:** For **Scan folder in app**, use **Stop scan and load PDFs found**, then retry with **Pick folder** or **Choose PDFs** in the single-sheet folder. If no PDFs were accepted, **Reset failed intake** lets you start again without changing the profile or expected list. Do not exclude required drawings to clear a timeout.
+> **If intake stalls:** **Waiting for the browser** means DC Wizard has not received the files yet. Use **Stop waiting for folder**, then try **Choose PDFs** or **Scan folder in app**. **Loading PDFs** shows a checked count and elapsed time. **Stop loading PDFs** keeps connected drawings and flags unchecked files for retry. Use **Stop scan and load PDFs found** if the in-app scan stalls. Do not exclude required drawings to clear a timeout.
 
 # Review
 Use the evidence shown alongside each issue. A clear Issues view is not, by itself, sign-off for the drawing set.

@@ -1,19 +1,27 @@
 export const drawingTimeoutMs = 60_000;
 
-export async function withDrawingDeadline(work, timeoutMs = drawingTimeoutMs) {
+export async function withDrawingDeadline(work, timeoutMs = drawingTimeoutMs, {signal} = {}) {
+  signal?.throwIfAborted();
   const control = new AbortController();
   let timer;
+  let cancel;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      const error = new DOMException('Timed out after 60 seconds.', 'TimeoutError');
+    const abort = error => {
       reject(error);
       control.abort(error);
-    }, timeoutMs);
+    };
+    cancel = () => abort(signal.reason);
+    signal?.addEventListener('abort',cancel,{once:true});
+    timer = setTimeout(() => abort(new DOMException(`Timed out after ${timeoutMs / 1000} seconds.`,'TimeoutError')), timeoutMs);
   });
   try {
-    return await Promise.race([Promise.resolve().then(() => work(control.signal)), timeout]);
+    return await Promise.race([Promise.resolve().then(() => {
+      control.signal.throwIfAborted();
+      return work(control.signal);
+    }), timeout]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort',cancel);
   }
 }
 

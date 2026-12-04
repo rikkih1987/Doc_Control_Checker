@@ -37,6 +37,7 @@
       <div class="feedback">
         <p id="status" class="status" role="status" aria-live="polite">Choose or create a project profile.</p>
         <progress id="progress" aria-label="Extraction progress" hidden></progress>
+        <button id="stop-pdf-intake" type="button" hidden>Stop loading PDFs</button>
         <button id="stop-folder-scan" type="button" hidden>Stop scan and load PDFs found</button>
       </div>
       <details id="skipped-drawings" class="register-note" hidden>
@@ -73,7 +74,7 @@
               <input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder with the browser file picker" hidden>
             </div>
             <label class="hint folder-scope"><input type="checkbox" id="include-subfolders" checked> Include subfolders</label>
-            <p class="hint folder-picker-note">Pick folder uses the standard file picker. On a network drive, go straight to the folder containing the single-sheet PDFs.</p>
+            <p class="hint folder-picker-note">On network drives, pick the folder containing the single-sheet PDFs. If the standard picker stalls, try Choose PDFs or Scan folder in app.</p>
             </div></div>
             <section class="section-card">
               <h3 class="section-heading">Expected drawings</h3>

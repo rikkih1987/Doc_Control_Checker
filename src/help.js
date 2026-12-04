@@ -2,7 +2,7 @@ const guidance = new Map(Object.entries({
   'step-compare': 'Compare extracted drawing values with the expected values in the reference register.',
   'step-verification': 'Configure drawing checks, drawing packages and reference-register mappings.',
   'step-template': 'Choose a saved project profile or configure its title block layouts, checks and key plans.',
-  'step-files': 'Load individual PDFs or pick a folder, including its subfolders.',
+  'step-files': 'Open Manage drawings to load individual PDFs or pick a folder.',
   'step-review': 'See extracted fields, source locations and review decisions.',
   'save-profile': 'Update the active profile file. If file access is unavailable, choose the save location again.',
   'setup-pdf': 'Choose a representative drawing for mapping. It stays outside the drawing set.',
@@ -155,6 +155,7 @@ const stepHelp = {
   ]],
   files: ['Load and extract', [
     'Open Manage drawings to add or reconnect PDFs, filter the drawing set, and assign optional manual packages. The setup PDF stays outside the register.',
+    'If the browser does not hand over a folder, use Stop waiting for folder and try Choose PDFs or Scan folder in app. Stop loading PDFs keeps any drawings already connected.',
     'DC Wizard uses the measured PDF dimensions, mapped size text and layout evidence to choose a title block layout. Re-extract loaded sheets after changing your layouts.',
   ]],
   review: ['Review the register', [

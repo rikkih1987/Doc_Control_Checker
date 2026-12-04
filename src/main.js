@@ -1,3 +1,4 @@
+import { runPdfIntake } from './pdf-intake.js';
 import { openDrawingManager } from './drawing-manager.js';
 import { combinePackageNames, drawingManagerRows, manualPackageLimit, packageKey, setAutomaticPackages } from './drawing-manager-model.js';
 import { createPdfCache } from './pdf-cache.js';
@@ -76,7 +77,7 @@ let skippedLoads = new Map();
 let excludedLoads = new Map();
 const currentCoverage = () => packCoverage(inputs, results, skippedLoads, excludedLoads);
 const supportsFolderScan = typeof window.showDirectoryPicker === 'function';
-let activeFolderScan;
+let activeFolderScan, activePdfIntake, pendingFolderPicker;
 const documents = new Map();
 let activeDocument;
 const pdfCache = createPdfCache(openPdf,{pinned:entry => entry === activeDocument});
@@ -600,14 +601,32 @@ function drawSkippedDrawings() {
   }));
 }
 
+const sourcePath = file => file.path || file.webkitRelativePath || '';
+const sourceLabel = file => sourcePath(file) || file.name;
+function intakeStop(label) {
+  ui['stop-pdf-intake'].hidden = !label;
+  ui['stop-pdf-intake'].disabled = false;
+  if (label) ui['stop-pdf-intake'].textContent = label;
+}
+ui['stop-pdf-intake'].addEventListener('click',() => {
+  if (pendingFolderPicker) {
+    finishFolderPicker(true);
+    message('Stopped waiting for the browser. Existing drawings are unchanged. Try Choose PDFs or Scan folder in app.');
+  } else if (activePdfIntake) {
+    ui['stop-pdf-intake'].disabled = true;
+    activePdfIntake.abort(new DOMException('Stopped by user.','AbortError'));
+  }
+});
+
 async function addFiles(files, scanNote = '') {
   if (busy || !files.length) return;
+  if (pendingFolderPicker) finishFolderPicker(true);
   busy = true;
-  drawSetup();
+  const {signal} = activePdfIntake = new AbortController();
+  intakeStop('Stop loading PDFs');
   beginDrawingProgress('PDF loading progress', files.length);
-  let failures = 0;
-  let connected = 0;
-  const unrecognised = [];
+  let failures = 0, connected = 0, duplicates = 0, remaining = 0;
+  let unexpected;
   const byHash = new Map(), seen = new Map();
   function indexInput(input) {
     const group = byHash.get(input.hash) ?? [];
@@ -618,62 +637,91 @@ async function addFiles(files, scanNote = '') {
     seen.set(input.hash,paths);
   }
   for (const input of inputs) indexInput(input);
-  try {
-    for (const [index, file] of files.entries()) {
-      const path = file.path || file.webkitRelativePath || '';
-      const label = path || file.name;
-      message(`Loading PDF ${index + 1} of ${files.length} · ${label}`);
-      try {
-        if (!/\.pdf$/i.test(file.name)) throw new Error('The file is not a PDF.');
-        const { pdf, hash, close, readable } = await withDrawingDeadline(async signal => {
-          const readable = typeof file.getFile === 'function' ? await file.getFile() : file;
-          signal.throwIfAborted();
-          return { ...await openPdf(readable, { signal }), readable };
-        });
-        if (!sharedActive() && requiresSinglePage(rules) && pdf.numPages !== 1) {
-          void close().catch(() => {});
-          throw Object.assign(new Error(singlePageIssue(pdf.numPages)), { name: 'SinglePageRequired' });
-        }
-        const matches = (byHash.get(hash) ?? []).filter(input => input.pages === pdf.numPages && !documents.has(input.key));
-        const exact = matches.find(input => (input.path || input.name) === label);
-        const input = exact ?? (matches.length === 1 && (!path || !matches[0].path || matches[0].path.split('/').slice(1).join('/') === path.split('/').slice(1).join('/')) ? matches[0] : null);
-        if (!input && seen.get(hash)?.has(label)) {
-          void close().catch(() => {});
-          continue;
-        }
-        if (sharedActive() && !input) {
-          void close().catch(() => {});
-          unrecognised.push(label);
-          failures++;
-          continue;
-        }
-        if (!sharedActive()) {
-          skippedLoads.delete(label);
-          excludedLoads.delete(label);
-        }
-        const reference = input ?? { key: JSON.stringify([hash, label]), path, name: file.name, hash, pages: pdf.numPages };
-        if (!input) { inputs.push(reference); indexInput(reference); }
-        documents.set(reference.key,pdfCache.register(reference,readable,{pdf,close}));
-        await pdfCache.trim();
-        connected++;
-      } catch (error) {
+  message(`${files.length} PDFs received. Starting PDF reads…`);
+  drawSetup();
+  const load = async file => {
+    const path = sourcePath(file), label = sourceLabel(file);
+    let opened;
+    try {
+      if (!/\.pdf$/i.test(file.name)) throw new Error('The file is not a PDF.');
+      opened = await withDrawingDeadline(async signal => {
+        const readable = typeof file.getFile === 'function' ? await file.getFile() : file;
+        signal.throwIfAborted();
+        return { ...await openPdf(readable, {signal}), readable };
+      },undefined,{signal});
+      signal.throwIfAborted();
+      const { pdf, hash, close, readable } = opened;
+      if (!sharedActive() && requiresSinglePage(rules) && pdf.numPages !== 1) {
+        throw Object.assign(new Error(singlePageIssue(pdf.numPages)), { name:'SinglePageRequired' });
+      }
+      const group = byHash.get(hash) ?? [];
+      const matches = group.filter(input => input.pages === pdf.numPages && !documents.has(input.key));
+      const exact = matches.find(input => (input.path || input.name) === label);
+      const input = exact ?? (matches.length === 1 && (!path || !matches[0].path || matches[0].path.split('/').slice(1).join('/') === path.split('/').slice(1).join('/')) ? matches[0] : null);
+      const alreadyConnected = !input && (seen.get(hash)?.has(label) || group.some(candidate =>
+        documents.has(candidate.key) && candidate.name === file.name && (!path || !candidate.path)));
+      if (alreadyConnected) {
+        if (!sharedActive()) { skippedLoads.delete(label); excludedLoads.delete(label); }
+        duplicates++;
+        return true;
+      }
+      if (sharedActive() && !input) {
         failures++;
-        if (sharedActive()) { unrecognised.push(label); continue; }
+        return true;
+      }
+      if (!sharedActive()) {
+        skippedLoads.delete(label);
         excludedLoads.delete(label);
-        skippedLoads.set(label, ['TimeoutError', 'SinglePageRequired'].includes(error.name) || !/\.pdf$/i.test(file.name) ? error.message :
+      }
+      const reference = input ?? { key:JSON.stringify([hash,label]), path, name:file.name, hash, pages:pdf.numPages };
+      if (!input) { inputs.push(reference); indexInput(reference); }
+      documents.set(reference.key,pdfCache.register(reference,readable,{pdf,close}));
+      opened = undefined; // Ownership moved to the cache.
+      await pdfCache.trim();
+      connected++;
+      return true;
+    } catch (error) {
+      if (signal.aborted) return false;
+      failures++;
+      if (!sharedActive()) {
+        excludedLoads.delete(label);
+        skippedLoads.set(label, ['TimeoutError','SinglePageRequired'].includes(error.name) || !/\.pdf$/i.test(file.name) ? error.message :
           error.name === 'PasswordException' ? 'This PDF requires a password.' :
           error.name === 'NotReadableError' || error.name === 'NotAllowedError' ? 'The browser could not read this file. Check it opens in File Explorer, then select it again in Choose PDFs.' : 'This PDF could not be opened.');
-      } finally {
-        ui.progress.value = index + 1;
       }
+      return true;
+    } finally {
+      if (opened) void opened.close().catch(() => {});
     }
+  };
+  try {
+    // Let the browser paint the “received” message before opening any files.
+    await new Promise(resolve => setTimeout(resolve,0));
+    const unfinished = await runPdfIntake(files,{signal,load,update({checked,total,elapsed,current}) {
+      ui.progress.value = checked;
+      const first = current[0];
+      message(`Loading PDFs · ${checked} of ${total} checked · ${connected} connected · ${failures} skipped · ${elapsed}s${first ? ` · Reading ${sourceLabel(first)}${current.length > 1 ? ` and ${current.length-1} more` : ''}` : ''}`);
+    }});
+    remaining = unfinished.length;
+    if (!sharedActive()) for (const file of unfinished) {
+      const label = sourceLabel(file);
+      if (!skippedLoads.has(label) && !excludedLoads.has(label)) skippedLoads.set(label,'Loading stopped before this PDF was checked. Select it again to retry.');
+    }
+  } catch (error) {
+    unexpected = error;
   } finally {
+    activePdfIntake = undefined;
     busy = false;
+    intakeStop();
+    ui.progress.hidden = true;
     if (step === 'files' && !activeDocument && documents.size) void showPage(documents.values().next().value, 1);
     refresh();
     if (skippedLoads.size) ui['skipped-drawings'].open = true;
-    message(sharedActive() ? `${connected} published PDFs reconnected.${unrecognised.length ? ` ${unrecognised.length} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` + scanNote :
-      `${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.` + scanNote);
+    const outcome = sharedActive() ? `${connected} published PDFs reconnected.${failures ? ` ${failures} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` :
+      `${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.`;
+    message(outcome + (duplicates ? ` ${duplicates} already connected.` : '') +
+      (remaining ? ` Loading stopped: ${remaining} not checked. Previously connected PDFs were kept.` : '') +
+      (unexpected ? ` Loading interrupted: ${unexpected.message}` : '') + scanNote);
   }
 }
 
@@ -681,9 +729,10 @@ ui['open-drawing-manager'].addEventListener('click', () => {
   if (busy || drawingManager) return;
   drawingManager = openDrawingManager({
     pickers:ui['drawing-intake-pickers'],
-    feedback:{ status:ui.status, progress:ui.progress, stop:ui['stop-folder-scan'] },
+    feedback:{ status:ui.status, progress:ui.progress, stop:ui['stop-folder-scan'], stopIntake:ui['stop-pdf-intake'] },
     read:{
       busy:() => busy,
+      pickerPending:() => Boolean(pendingFolderPicker),
       snapshot() {
         const coverage = currentCoverage();
         const rows = drawingManagerRows(inputs,documents,results,coverage.items,name => filenameCheck(name,rules));
@@ -1015,9 +1064,38 @@ function showFolderScan(text) {
   message(text);
 }
 
+function finishFolderPicker(discard = false) {
+  if (!pendingFolderPicker) return;
+  const {timer} = pendingFolderPicker;
+  clearInterval(timer);
+  pendingFolderPicker = undefined;
+  intakeStop();
+  ui.progress.hidden = true;
+  if (discard) {
+    // A native folder request can deliver its FileList late. Detach that input so
+    // a cancelled request cannot start a surprise second batch.
+    const previous = ui['pdf-folder'];
+    const replacement = previous.cloneNode();
+    replacement.value = '';
+    previous.replaceWith(replacement);
+    ui['pdf-folder'] = replacement;
+    bindFolderInput(replacement);
+  }
+}
+
 function openStandardFolderPicker() {
   if (busy) return;
-  showFolderScan('Choose a folder. The file picker lists files before DC Wizard opens the PDFs.');
+  if (pendingFolderPicker) finishFolderPicker(true);
+  const started = Date.now();
+  pendingFolderPicker = {
+    includeSubfolders:ui['include-subfolders'].checked,
+    timer:setInterval(() => {
+      const elapsed = Math.floor((Date.now()-started)/1000);
+      showFolderScan(`Waiting for the browser to hand over the folder · ${elapsed}s. No PDFs are being read by DC Wizard yet.${elapsed >= 8 ? ' If the folder confirmation has closed and this does not move, use Stop waiting for folder, then try Choose PDFs or Scan folder in app.' : ''}`);
+    },1000),
+  };
+  showFolderScan('Waiting for the browser to hand over the folder. Confirm the selection in the file picker.');
+  intakeStop('Stop waiting for folder');
   ui['pdf-folder'].click();
 }
 
@@ -1031,6 +1109,7 @@ ui['stop-folder-scan'].addEventListener('click', () => {
 
 ui['scan-folder-in-app'].addEventListener('click', async () => {
   if (busy || !supportsFolderScan) return;
+  if (pendingFolderPicker) finishFolderPicker(true);
   showFolderScan('Choose a folder.');
   const includeSubfolders = ui['include-subfolders'].checked;
   let files = [], scanNote = '';
@@ -1090,22 +1169,25 @@ ui['files'].addEventListener('change', event => {
   event.target.value = '';
   void addFiles(files);
 });
-ui['pdf-folder'].addEventListener('change', event => {
-  const includeSubfolders = ui['include-subfolders'].checked;
-  const selected = [...event.target.files];
-  const files = selected.filter(file => /\.pdf$/i.test(file.name) &&
-    (includeSubfolders || file.webkitRelativePath.split('/').length <= 2));
-  event.target.value = '';
-  if (files.length) void addFiles(files,includeSubfolders ? '' : ' Subfolders were not included.');
-  else {
-    ui.progress.hidden = true;
-    message(includeSubfolders ? 'No PDFs found in the selected folder.' : 'No PDFs found at the top level. Pick a folder containing PDFs directly, or turn on Include subfolders.');
-  }
-});
-ui['pdf-folder'].addEventListener('cancel', () => {
-  ui.progress.hidden = true;
-  message('Folder selection cancelled.');
-});
+function bindFolderInput(input) {
+  input.addEventListener('change', () => {
+    if (ui['pdf-folder'] !== input || busy) return;
+    const includeSubfolders = pendingFolderPicker?.includeSubfolders ?? ui['include-subfolders'].checked;
+    const files = [...input.files].filter(file => /\.pdf$/i.test(file.name) &&
+      (includeSubfolders || file.webkitRelativePath.split('/').length <= 2));
+    finishFolderPicker();
+    input.value = '';
+    if (files.length) void addFiles(files,includeSubfolders ? '' : ' Subfolders were not included.');
+    else message(includeSubfolders ? 'No PDFs found in the selected folder.' :
+      'No PDFs found at the top level. Pick a folder containing PDFs directly, or turn on Include subfolders.');
+  });
+  input.addEventListener('cancel', () => {
+    if (ui['pdf-folder'] !== input || !pendingFolderPicker) return;
+    finishFolderPicker();
+    message('Folder selection cancelled.');
+  });
+}
+bindFolderInput(ui['pdf-folder']);
 for (const type of ['dragover', 'dragleave', 'drop']) {
   ui['drop-zone'].addEventListener(type, event => {
     event.preventDefault();

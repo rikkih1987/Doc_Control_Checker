@@ -60,8 +60,9 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
   const progress = el('progress'); progress.hidden = true;
   const activity = el('p','','hint'); activity.setAttribute('role','status');
   const stop = action('Stop scan and load PDFs found', () => feedback.stop.click());
+  const stopIntake = action('', () => feedback.stopIntake.click());
   const progressRow = el('div','','drawing-manager-progress');
-  progressRow.append(activity,progress,stop);
+  progressRow.append(activity,progress,stopIntake,stop);
   const list = el('div','','drawing-manager-list');
   body.append(pickers, progressRow, notice, tools, batch, resetIntake, list);
   function updateProgress() {
@@ -70,13 +71,17 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
       const value = feedback.progress.getAttribute(attr);
       if (value == null) progress.removeAttribute(attr); else progress.setAttribute(attr,value);
     }
-    progress.hidden = feedback.progress.hidden || !read.busy();
+    progress.hidden = feedback.progress.hidden || (!read.busy() && !read.pickerPending());
+    stopIntake.textContent = feedback.stopIntake.textContent;
+    stopIntake.hidden = feedback.stopIntake.hidden;
+    stopIntake.disabled = feedback.stopIntake.disabled;
     stop.hidden = feedback.stop.hidden; stop.disabled = feedback.stop.disabled;
   }
   const observer = new MutationObserver(updateProgress);
   observer.observe(feedback.status,{childList:true,characterData:true,subtree:true});
   observer.observe(feedback.progress,{attributes:true});
   observer.observe(feedback.stop,{attributes:true});
+  observer.observe(feedback.stopIntake,{attributes:true,childList:true});
   dialog.addEventListener('cancel', event => { event.preventDefault(); dialog.close(); });
   dialog.addEventListener('close', () => { observer.disconnect(); original.append(pickers); }, {once:true});
   function changePackage(removeName) {
