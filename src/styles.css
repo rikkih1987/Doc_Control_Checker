@@ -447,3 +447,22 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 #skipped-drawings-list { max-height: 15rem; overflow: auto; margin-bottom: .35rem; }
 #skipped-drawings p, #reset-failed-intake { margin-top: .45rem; }
 .folder-picker-note { margin-top: .3rem; }
+
+#drawing-manager { width:min(75rem, calc(100% - 1.5rem)); }
+#drawing-manager .management-body { align-content:start; }
+#drawing-intake-pickers { display:grid; grid-template-columns:minmax(13rem, 1fr) minmax(16rem, 1fr); gap:.45rem .85rem; align-items:center; }
+#drawing-intake-pickers .drop-zone { grid-row:span 3; margin:0; min-height:5rem; }
+#drawing-intake-pickers .folder-picker-note { font-size:.78rem; }
+.drawing-manager-filters { display:grid; grid-template-columns:minmax(12rem, 2fr) repeat(2,minmax(9rem, 1fr)); gap:.55rem; }
+.drawing-manager-batch { display:flex; flex-wrap:wrap; gap:.55rem 1rem; padding:.65rem; border:1px solid var(--border); border-radius:7px; background:#f7faf9; }
+.drawing-manager-batch label { flex:1; min-width:12rem; }
+.drawing-manager-progress { display:flex; flex-wrap:wrap; gap:.45rem .8rem; align-items:center; }
+.drawing-manager-progress progress { width:min(19rem,100%); }
+.drawing-manager-progress:has(p:empty):has(progress[hidden]):has(button[hidden]) { display:none; }
+.drawing-manager-list table { min-width:41rem; }
+.drawing-manager-list th.drawing-select-column { width:2.6rem; }
+.drawing-manager-list td input[type=checkbox],.drawing-manager-list th input[type=checkbox] { width:auto; }
+@media (max-width:650px) {
+  #drawing-intake-pickers,.drawing-manager-filters { grid-template-columns:minmax(0,1fr); }
+  #drawing-intake-pickers .drop-zone { grid-row:auto; }
+}

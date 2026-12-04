@@ -19,6 +19,7 @@ const guidance = new Map(Object.entries({
   'add-check': 'Build a rule for a standard field or a custom field from the profile’s layouts.',
   'add-match': 'Add a phrase that identifies the layout. Required phrases must match when the page has readable text.',
   'next-files': 'Continue to Add PDFs with these settings.',
+  'open-drawing-manager': 'Add more PDFs, search and filter the drawing set, or organise PDFs into optional packages.',
   files: 'Choose or drop PDFs here. Each page becomes a separate register row.',
   'pdf-folder': 'Use the standard folder picker. Choose the folder that directly contains the drawing PDFs.',
   'pick-folder': 'Use the standard folder picker. On a network drive, choose a folder that directly contains the drawing PDFs.',
@@ -153,7 +154,7 @@ const stepHelp = {
     'Drawing number masks are optional. S-MY#-####@-#.# matches S-MY2-2022A-6.1. Leave it blank if the project has no fixed format.',
   ]],
   files: ['Load and extract', [
-    'Add the issue PDFs or pick a folder. The setup PDF stays outside the register.',
+    'Open Manage drawings to add or reconnect PDFs, filter the drawing set, and assign optional manual packages. The setup PDF stays outside the register.',
     'DC Wizard uses the measured PDF dimensions, mapped size text and layout evidence to choose a title block layout. Re-extract loaded sheets after changing your layouts.',
   ]],
   review: ['Review the register', [

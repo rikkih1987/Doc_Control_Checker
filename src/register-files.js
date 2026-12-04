@@ -1,3 +1,4 @@
+import { combinePackageNames, manualPackageLimit } from './drawing-manager-model.js';
 import { roleLabel } from './team-model.js';
 import { drawingNumberKey } from './reference-comparison.js';
 import { checkedAgreement, describeReadSource } from './ocr-evidence.js';
@@ -297,9 +298,9 @@ export function saveSession({ inputs, rows, rules, templates, baseline, expected
   };
   return {
     version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected, snapshots,
-    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize, matchingText, packages }) => ({
+    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize, matchingText, packages, automaticPackages }) => ({
       inputKey: input.key, number, templateIndex: indexTemplate(template), values, history, confirmed,
-      error, templateWarning, presence, decisions, sheetSize, matchingText, packages,
+      error, templateWarning, presence, decisions, sheetSize, matchingText, packages, automaticPackages,
     })),
   };
 }
@@ -327,7 +328,8 @@ export function parseSession(data) {
     if (typeof input?.name !== 'string' || !input.name.trim() || !/^[a-f0-9]{64}$/.test(input.hash) ||
         !Number.isSafeInteger(input.pages) || input.pages < 1 || typeof input.key !== 'string' ||
         !input.key || inputs.has(input.key)) throw new Error('The review backup contains an invalid PDF reference.');
-    inputs.set(input.key, { key: input.key, name: input.name, path: short(input.path), hash: input.hash, pages: input.pages });
+    inputs.set(input.key, { key: input.key, name: input.name, path: short(input.path), hash: input.hash, pages: input.pages,
+      manualPackages: combinePackageNames(Array.isArray(input.manualPackages) ? input.manualPackages.slice(0,manualPackageLimit) : []) });
   }
   const snapshots = Array.isArray(data.snapshots) ? data.snapshots.map(parseTemplate) : [];
   const rowKeys = new Set();
@@ -353,13 +355,15 @@ export function parseSession(data) {
       ...Object.fromEntries(['revision', 'date', 'description', 'source'].map(key => [key, short(item.history[key])])),
       ocrAgreement: checkedAgreement(item.history.ocrAgreement),
     };
+    const automaticPackages = combinePackageNames((Array.isArray(item.automaticPackages) ? item.automaticPackages :
+      Array.isArray(item.packages) ? item.packages : []).slice(0,50));
     return {
       input, number, values, history, template, sheetSize: parseSheetSizeEvidence(item.sheetSize),
       decisions: Object.fromEntries(Object.entries(item.decisions ?? {}).slice(0, 300)
         .filter(([key, decision]) => key.startsWith('[') && key.length < 12_000 && ['approve', 'reject', 'ignore', 'return'].includes(decision?.outcome))
         .map(([key, decision]) => [key, { outcome: decision.outcome, reason: short(decision.reason, 1000), at: short(decision.at, 40), actor: short(decision.actor, 90), identity: short(decision.identity, 25) }])),
       presence: checkedPresence(item.presence),
-      packages: [...new Set((Array.isArray(item.packages) ? item.packages : []).slice(0, 50).map(value => short(value, 80)).filter(Boolean))],
+      automaticPackages, packages: combinePackageNames(automaticPackages,input.manualPackages),
       matchingText: (Array.isArray(item.matchingText) ? item.matchingText : []).slice(0, 40)
         .filter(result => Number.isInteger(result?.index) && template?.criteria?.[result.index] &&
           ['found', 'missing', 'unread'].includes(result.status))

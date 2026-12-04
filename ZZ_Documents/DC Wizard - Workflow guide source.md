@@ -36,11 +36,12 @@ Packages group drawings for filtering and assignment. They do not change which c
 # Add PDFs
 Use one drawing per PDF for filename-to-title-block checks. Keep source PDFs accessible so you can reconnect them later.
 
-1. **Add the drawings.** Select **Choose PDFs**, drag files in, or use **Pick folder**, which opens the standard file picker. On a network drive, go straight to the folder containing the single-sheet PDFs, not the parent issue folder. Clear **Include subfolders** for a flat folder.
-2. **Set the expected list.** Open **Expected drawings**, add filenames, **Paste list** or **Import CSV**. Check the preview for duplicates and invalid filenames, add the valid entries, then select **Save expected list**.
-3. **Run extraction.** After the PDFs connect, select **Extract drawing data**. The stages are folder scanning, PDF loading and extraction. With the single-sheet rule active, multi-page files are skipped and flagged for splitting.
+1. **Open Manage drawings.** Use **Choose PDFs**, drop files into the dialogue, or use **Pick folder**. On a network drive, select the folder containing the single sheets. Clear **Include subfolders** for a flat folder. Reopen this dialogue any time to add more; it keeps the PDFs already in the set.
+2. **Find and organise PDFs.** Search by filename, drawing number or package. Filter by status or package. Tick individual rows, use the page checkbox, or **Select all filtered**. Enter a new or existing package name and choose **Assign package**. Manual and automatic packages can coexist; neither is required. **Remove manual package** leaves automatic matches intact. **Remove selected PDFs** removes them from the set, not from disk.
+3. **Set the expected list if needed.** Choose **Done**, then open **Expected drawings**. Add filenames, **Paste list** or **Import CSV**, review the preview and choose **Save expected list**.
+4. **Extract the new sheets.** Choose **Extract drawing data** after the PDFs connect. Only **Re-extract loaded sheets** reruns existing results. A single-sheet rule skips multi-page files.
 
-{pair intake expected|Add PDFs shows the folder options. Expected drawings previews which filenames will be added or skipped.}
+{img intake|Manage drawings: use the status and package filters to narrow the list. Manual assignments are shown separately from automatic matches.}
 
 > **If no PDFs load:** For **Scan folder in app**, use **Stop scan and load PDFs found**, then retry with **Pick folder** or **Choose PDFs** in the single-sheet folder. If no PDFs were accepted, **Reset failed intake** lets you start again without changing the profile or expected list. Do not exclude required drawings to clear a timeout.
 
@@ -92,7 +93,7 @@ Use an approved shared project folder. The same folder synchronises reviews; the
 # Optional: Review and issue
 Reviewers work from their assigned queue. Any active lead can finish and export, even if the person who published the set is unavailable.
 
-1. **Join.** Select **Open shared review**, open the same folder and choose your name. If you have solo work on screen, use **Save and switch** if you need it later. From **Add PDFs**, reconnect the original PDFs. Reviewers see **My queue**, not the entire set.
+1. **Join.** Select **Open shared review**, open the same folder and choose your name. If you have solo work on screen, use **Save and switch** if you need it later. From **Add PDFs → Manage drawings**, reconnect the original PDFs. The published set cannot be edited here. Reviewers see **My queue**, not the entire set.
 2. **Review and sync.** Record decisions against the PDF evidence. Check **Last synced** and use **Refresh now** after handovers or connection problems. The lead handles **Sync conflicts** and held actions; do not assume the most recent visible action won.
 3. **Issue the output.** Shared working exports are **Draft**. Any active Lead reviewer can choose **Verify & export final register** once expected PDFs, connections, checks, confirmations and sync conflicts are clear. Verification rereads the share before export; the workbook records that snapshot.
 

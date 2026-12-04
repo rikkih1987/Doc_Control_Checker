@@ -1,3 +1,5 @@
+import { openDrawingManager } from './drawing-manager.js';
+import { combinePackageNames, drawingManagerRows, manualPackageLimit, packageKey, setAutomaticPackages } from './drawing-manager-model.js';
 import { createPdfCache } from './pdf-cache.js';
 import { scanPdfFolders } from './folder-scan.js';
 import { action, createManagementDialog, el, field, group, openListDialog } from './list-dialog.js';
@@ -80,8 +82,7 @@ let activeDocument;
 const pdfCache = createPdfCache(openPdf,{pinned:entry => entry === activeDocument});
 const pageCount = entry => entry.input?.pages ?? entry.pdf?.numPages;
 const acquirePdf = (entry,signal) => entry.acquire ? entry.acquire(signal) : Promise.resolve({pdf:entry.pdf,release() {}});
-let pdfListPage = 0;
-const pdfListPageSize = 50;
+let drawingManager;
 let setupDocument;
 let setupPage = 1;
 let registerLinkStep = 'setup';
@@ -275,7 +276,7 @@ function updateExportControls() {
 function updateControls() {
   const mapped = Object.keys(template.boxes).length > 0;
   for (const control of document.querySelectorAll('.setup input, .setup select, .setup button, .workflow input, .workflow button')) {
-    if (control.matches('.context-help') || control.closest('#fields, #presence-controls, #documents, #column-settings, #extra-checks')) continue;
+    if (control.matches('.context-help') || control.closest('#fields, #presence-controls, #column-settings, #extra-checks')) continue;
     control.disabled = busy;
   }
   const setupReady = !!setupDocument && activeDocument === setupDocument && !!previewPage && !ui.sheet.hidden;
@@ -296,6 +297,10 @@ function updateControls() {
   ui['clear-title-block'].disabled = busy || !template.boxes.titleBlock;
   ui['save-profile'].disabled = busy || !profileName || isActiveProfileArchived();
   ui['open-expected-pdfs'].disabled = busy;
+  ui['open-drawing-manager'].disabled = busy;
+  if (drawingManager?.dialog.open) {
+    for (const control of ui['drawing-intake-pickers'].querySelectorAll('button,input')) control.disabled = busy;
+  }
   ui['open-team-members'].disabled = busy || !profileName;
   ui['single-page-pdf-note'].hidden = !requiresSinglePage(rules);
   ui['reset-failed-intake'].disabled = busy;
@@ -336,36 +341,15 @@ function updateControls() {
   ui['restore-checkpoint'].disabled = ui['clear-checkpoint'].disabled = busy || sharedActive();
 }
 
-ui['pdf-list-prev'].addEventListener('click', () => { if (pdfListPage) {pdfListPage--; drawSetup();} });
-ui['pdf-list-next'].addEventListener('click', () => { pdfListPage++; drawSetup(); });
-
 function drawSetup() {
   drawStageStatus();
   ui['setup-pdf-status'].textContent = setupDocument
     ? `${setupDocument.file.name} · included when you save this profile`
     : 'No setup PDF selected.';
-  const pages = Math.max(1,Math.ceil(inputs.length / pdfListPageSize));
-  pdfListPage = Math.min(pdfListPage,pages-1);
-  ui['pdf-list-pager'].hidden = pages <= 1;
-  ui['pdf-list-prev'].disabled = busy || pdfListPage === 0;
-  ui['pdf-list-next'].disabled = busy || pdfListPage + 1 >= pages;
-  ui['pdf-list-page'].textContent = `Page ${pdfListPage+1} of ${pages} · ${inputs.length} PDFs`;
-  ui.documents.replaceChildren(...inputs.slice(pdfListPage*pdfListPageSize,(pdfListPage+1)*pdfListPageSize).map(input => {
-    const item = document.createElement('li');
-    const entry = documents.get(input.key);
-    const open = button((input.path || input.name) + (entry ? '' : ' · Reconnect PDF'), () => {
-      if (entry) void showPage(entry, 1);
-      else ui.files.click();
-    }, { 'aria-pressed': entry === activeDocument && !!entry });
-    const remove = button('×', () => void removeDocument(input), { 'aria-label': `Remove ${input.name}`, class: 'destructive-action' });
-    open.disabled = busy;
-    remove.disabled = busy || sharedActive();
-    item.append(open, remove);
-    const failure = filenameCheck(input.name, rules);
-    if (failure) item.append(cell('p', failure, 'review filename-warning'));
-    else if (rules.drawingChecks.some(check => check.field === 'filename' && ['allowed', 'mask', 'segments'].includes(check.kind))) item.append(cell('p', 'Filename matches profile', 'hint filename-warning'));
-    return item;
-  }));
+  const failures = currentCoverage().failed;
+  ui['drawing-intake-summary'].textContent =
+    `${documents.size} PDFs connected${inputs.length > documents.size ? ` · ${inputs.length - documents.size} to reconnect` : ''}${failures ? ` · ${failures} skipped` : ''}`;
+  drawingManager?.draw();
   ui.fields.replaceChildren(...template.fields.map(captureControls),
     captureControls({ ...sheetSizeField, readMode: template.sheetSizeReadMode }));
   ui['presence-controls'].replaceChildren(...presenceFields.map(({ id, label }) => {
@@ -577,14 +561,15 @@ function beginDrawingProgress(label, total) {
 }
 
 const canResetFailedIntake = () => !busy && !sharedActive() && !inputs.length && !results.length && skippedLoads.size > 0;
-ui['reset-failed-intake'].addEventListener('click', () => {
+ui['reset-failed-intake'].addEventListener('click', resetFailedIntake);
+function resetFailedIntake() {
   if (!canResetFailedIntake()) return;
   if (!window.confirm('Reset this failed intake? No PDFs are connected. The project profile, expected drawings and any exclusions will be kept.')) return;
   skippedLoads.clear();
   ui['skipped-drawings'].open = false;
   refresh();
   message('Failed intake reset. Use Pick folder or Choose PDFs to retry.');
-});
+}
 
 function drawSkippedDrawings() {
   const { items, failed } = currentCoverage();
@@ -692,19 +677,66 @@ async function addFiles(files, scanNote = '') {
   }
 }
 
-async function removeDocument(input) {
-  if (sharedActive()) { message('Leave shared review to remove drawings from your local drawing set.'); return; }
-  if (results.some(row => row.input === input) &&
-      !window.confirm(`Remove ${input.name} and its register rows?`)) return;
-  const entry = documents.get(input.key);
-  inputs = inputs.filter(candidate => candidate !== input);
-  documents.delete(input.key);
-  results = results.filter(row => row.input !== input);
-  if (selectedRow?.input === input) selectedRow = undefined;
-  for (const row of bulkSelection) if (row.input === input) bulkSelection.delete(row);
-  if (entry && activeDocument === entry) void showPage(documents.values().next().value, 1);
+ui['open-drawing-manager'].addEventListener('click', () => {
+  if (busy || drawingManager) return;
+  drawingManager = openDrawingManager({
+    pickers:ui['drawing-intake-pickers'],
+    feedback:{ status:ui.status, progress:ui.progress, stop:ui['stop-folder-scan'] },
+    read:{
+      busy:() => busy,
+      snapshot() {
+        const coverage = currentCoverage();
+        const rows = drawingManagerRows(inputs,documents,results,coverage.items,name => filenameCheck(name,rules));
+        const packages = combinePackageNames(rules.drawingPackages?.map(rule => rule.name),
+          [...new Set(rows.flatMap(row => row.manual.concat(row.auto)))])
+          .sort((a,b) => a.localeCompare(b));
+        return {rows,packages,shared:sharedActive(),canReset:canResetFailedIntake(),singlePage:requiresSinglePage(rules)};
+      },
+    },
+    preview:input => { const entry = documents.get(input.key); if (entry) void showPage(entry,1); },
+    remove:removeDocuments, edit:editManualPackages, reset:resetFailedIntake,
+  });
+  drawingManager.dialog.addEventListener('close', () => { drawingManager = undefined; }, {once:true});
+});
+
+function editManualPackages(selection,rawName,remove) {
+  if (busy || sharedActive()) return 0;
+  const label = combinePackageNames([rawName])[0];
+  if (!label) throw new Error('Enter a package name of up to 80 characters.');
+  const key = packageKey(label);
+  const name = rules.drawingPackages?.find(rule => packageKey(rule.name) === key)?.name ??
+    inputs.flatMap(input => input.manualPackages ?? []).find(name => packageKey(name) === key) ?? label;
+  const changed = inputs.filter(input => selection.has(input.key) &&
+    Boolean(input.manualPackages?.some(item => packageKey(item) === key)) === remove);
+  if (!remove && changed.some(input => input.manualPackages?.length >= manualPackageLimit)) {
+    throw new Error(`Use up to ${manualPackageLimit} manual packages per PDF. Nothing was changed.`);
+  }
+  const affected = new Set(changed);
+  for (const input of changed) input.manualPackages = remove ? input.manualPackages.filter(item => packageKey(item) !== key) :
+    [...(input.manualPackages ?? []),name];
+  for (const row of results) if (affected.has(row.input)) setAutomaticPackages(row,row.automaticPackages ?? row.packages ?? []);
+  if (changed.length) refresh();
+  return changed.length;
+}
+
+async function removeDocuments(selection) {
+  if (busy || sharedActive()) return 0;
+  const removing = inputs.filter(input => selection.has(input.key));
+  if (!removing.length) return 0;
+  const keys = new Set(removing.map(input => input.key));
+  const extracted = results.filter(row => keys.has(row.input.key)).length;
+  const example = removing.length === 1 ? `“${removing[0].name}”` : `${removing.length} selected PDFs`;
+  if (!window.confirm(`Remove ${example} from this drawing set?${extracted ? ` This also removes ${extracted} register row${extracted === 1 ? '' : 's'} and any review decisions on them.` : ''} The original files and expected list are not changed.`)) return 0;
+  const entries = removing.map(input => documents.get(input.key)).filter(Boolean);
+  inputs = inputs.filter(input => !keys.has(input.key));
+  for (const key of keys) documents.delete(key);
+  results = results.filter(row => !keys.has(row.input.key));
+  if (selectedRow && keys.has(selectedRow.input.key)) selectedRow = undefined;
+  for (const row of bulkSelection) if (keys.has(row.input.key)) bulkSelection.delete(row);
+  if (activeDocument && entries.includes(activeDocument)) void showPage(documents.values().next().value, 1);
   refresh();
-  if (entry) await entry.close().catch(() => {});
+  void Promise.all(entries.map(entry => entry.close().catch(() => {})));
+  return removing.length;
 }
 
 function position(event) {
@@ -1287,10 +1319,10 @@ ui['project-form'].addEventListener('submit', event => {
     verifySinglePageInputs(next);
     if (results.length && JSON.stringify(next.drawingPackages) !== JSON.stringify(rules.drawingPackages)) {
       packageRunNeeded = true;
-      for (const row of results) row.packages = [];
+      for (const row of results) setAutomaticPackages(row,[]);
     }
     rules = next;
-    if (!rules.drawingPackages?.length) { for (const row of results) row.packages = []; packageRunNeeded = false; }
+    if (!rules.drawingPackages?.length) { for (const row of results) setAutomaticPackages(row,[]); packageRunNeeded = false; }
     const persistent = storeSettings();
     refresh();
     message(packageRunNeeded ? 'Project rules applied. Use Refresh package groups to update the drawings already extracted.' :
@@ -1478,14 +1510,14 @@ ui['reclassify-drawing-packages'].addEventListener('click', async () => {
   try {
     beginDrawingProgress('Package grouping', connected.length || 1);
     if (!rules.drawingPackages?.length) {
-      for (const row of results) row.packages = [];
+      for (const row of results) setAutomaticPackages(row,[]);
     } else {
       for (const [index, row] of connected.entries()) {
         message(`Grouping ${index + 1} of ${connected.length} · ${row.input.name}`);
-        row.packages = await groupDrawing(row, documents.get(row.input.key), batch);
+        setAutomaticPackages(row,await groupDrawing(row, documents.get(row.input.key), batch));
         ui.progress.value = index + 1;
       }
-      if (packageRunNeeded) for (const row of results) if (!documents.has(row.input.key)) row.packages = [];
+      if (packageRunNeeded) for (const row of results) if (!documents.has(row.input.key)) setAutomaticPackages(row,[]);
     }
     const disconnected = rules.drawingPackages?.length ? results.filter(row => !row.error && !documents.has(row.input.key)).length : 0;
     packageRunNeeded = Boolean(disconnected);
@@ -1511,7 +1543,7 @@ async function runExtraction(queue, candidates, chosen) {
       const row = await readTimedSheet(entry, target, candidates, chosen, batch, isolated);
       isolated ||= row.extractionTimedOut === true;
       if (row.error) skipped++;
-      else if (rules.drawingPackages?.length) row.packages = await groupDrawing(row, entry, packageBatch);
+      setAutomaticPackages(row,!row.error && rules.drawingPackages?.length ? await groupDrawing(row, entry, packageBatch) : []);
       if (existing.has(target)) {
         results[existing.get(target)] = row;
         if (bulkSelection.delete(target)) bulkSelection.add(row);

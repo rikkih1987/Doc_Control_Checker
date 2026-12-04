@@ -58,6 +58,11 @@
             <h2 class="screen-heading">Add PDFs</h2>
             <h3 class="section-heading">Drawing set</h3>
             <p id="single-page-pdf-note" class="hint" hidden>This profile requires one drawing per PDF. Multi-page PDFs are skipped and flagged below.</p>
+            <div class="section-card">
+              <p id="drawing-intake-summary" class="hint"></p>
+              <button id="open-drawing-manager" class="selection-action" type="button">Manage drawings</button>
+            </div>
+            <div hidden><div id="drawing-intake-pickers">
             <label class="drop-zone" id="drop-zone">
               <strong>Choose PDFs</strong><span>or drop them here</span>
               <input id="files" type="file" accept=".pdf,application/pdf" multiple aria-label="Choose drawing PDFs">
@@ -69,12 +74,7 @@
             </div>
             <label class="hint folder-scope"><input type="checkbox" id="include-subfolders" checked> Include subfolders</label>
             <p class="hint folder-picker-note">Pick folder uses the standard file picker. On a network drive, go straight to the folder containing the single-sheet PDFs.</p>
-            <ul id="documents" class="documents"></ul>
-            <div id="pdf-list-pager" class="actions" hidden>
-              <button type="button" id="pdf-list-prev">Previous PDFs</button>
-              <span id="pdf-list-page" class="hint" aria-live="polite"></span>
-              <button type="button" id="pdf-list-next">Next PDFs</button>
-            </div>
+            </div></div>
             <section class="section-card">
               <h3 class="section-heading">Expected drawings</h3>
               <p class="hint" id="expected-pdfs-summary">No expected filenames added.</p>
