@@ -1,0 +1,122 @@
+{
+  "type": "hdr-doc-control-profile",
+  "version": 1,
+  "name": "Vandelay - Drawing QC",
+  "templates": [],
+  "draftLayout": {
+    "version": 4,
+    "name": "Vandelay title block - map areas",
+    "fields": [
+      {
+        "id": "number",
+        "label": "Drawing number",
+        "readMode": "auto"
+      },
+      {
+        "id": "title",
+        "label": "Drawing title",
+        "readMode": "auto"
+      },
+      {
+        "id": "revision",
+        "label": "Revision",
+        "readMode": "auto"
+      },
+      {
+        "id": "status",
+        "label": "Status / suitability",
+        "readMode": "auto"
+      },
+      {
+        "id": "history",
+        "label": "Revision history",
+        "readMode": "auto"
+      },
+      {
+        "id": "field-36a711a1-f27c-4a29-800d-3170737c2001",
+        "label": "Project number",
+        "readMode": "auto"
+      },
+      {
+        "id": "field-36a711a1-f27c-4a29-800d-3170737c2002",
+        "label": "Issue date",
+        "readMode": "auto"
+      }
+    ],
+    "boxes": {},
+    "criteria": [],
+    "presenceReferences": {},
+    "historyOrder": "top"
+  },
+  "rules": {
+    "drawingChecks": [
+      {
+        "field": "pdfPages",
+        "kind": "singlePage"
+      },
+      {
+        "field": "number",
+        "kind": "required"
+      },
+      {
+        "field": "number",
+        "kind": "unique"
+      },
+      {
+        "field": "title",
+        "kind": "required"
+      },
+      {
+        "field": "revision",
+        "kind": "required"
+      },
+      {
+        "field": "status",
+        "kind": "required"
+      },
+      {
+        "field": "history",
+        "kind": "required"
+      },
+      {
+        "field": "history",
+        "kind": "historyRevision"
+      },
+      {
+        "field": "filename",
+        "kind": "filenameRevision"
+      }
+    ],
+    "columns": [
+      {
+        "id": "number",
+        "label": "Drawing number"
+      },
+      {
+        "id": "title",
+        "label": "Drawing title"
+      },
+      {
+        "id": "revision",
+        "label": "Revision"
+      },
+      {
+        "id": "status",
+        "label": "Status / suitability"
+      },
+      {
+        "id": "custom:PROJECT NUMBER",
+        "label": "Project number"
+      },
+      {
+        "id": "custom:ISSUE DATE",
+        "label": "Issue date"
+      }
+    ],
+    "columnsConfigured": true,
+    "drawingPackages": []
+  },
+  "reviewRoster": {
+    "members": []
+  }
+}

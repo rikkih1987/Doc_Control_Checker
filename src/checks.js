@@ -30,6 +30,7 @@ export const isRuleField = id => typeof id === 'string' && (fields.some(field =>
 export const metadataFields = [
   { id: 'filename', label: 'PDF filename' },
   { id: 'pdfSize', label: 'Measured PDF size' },
+  { id: 'pdfPages', label: 'PDF page count' },
   { id: 'sheetSize', label: 'Printed sheet size' },
   { id: 'history', label: 'Revision history' },
   ...presenceFields,
@@ -39,7 +40,7 @@ export const checkKinds = {
   segments: 'Matches a segmented format', unique: 'Is unique in the drawing set',
   filenameNumber: 'Matches the drawing number in the title block',
   filenameRevision: 'Matches drawing number and revision',
-  printedSize: 'Matches the measured PDF size', historyRevision: 'Matches the title-block revision',
+  singlePage: 'Is a single-sheet PDF', printedSize: 'Matches the measured PDF size', historyRevision: 'Matches the title-block revision',
 };
 const maskPattern = /^[A-Z0-9#@?_. /-]{1,100}\*?$/;
 export const valueOf = (row, id) => row.values[id]?.override ?? row.values[id]?.value ?? '';
@@ -48,8 +49,9 @@ const list = value => [...new Set((Array.isArray(value) ? value : []).map(canoni
 const fileStem = value => canonical(value).replace(/\.PDF$/, '');
 
 export function checkOptions(field) {
+  if (field === 'pdfPages') return [['singlePage', checkKinds.singlePage]];
   return Object.entries(checkKinds).filter(([kind]) =>
-    !['exists', 'unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(kind) ||
+    !['singlePage','exists', 'unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(kind) ||
     kind === 'exists' && presenceFields.some(item => item.id === field) ||
     kind === 'unique' && field === 'number' ||
     ['filenameNumber', 'filenameRevision'].includes(kind) && field === 'filename' ||
@@ -119,7 +121,15 @@ function matchesMask(value, mask) {
 
 const formatRules = ['allowed', 'mask', 'segments'];
 
+export const requiresSinglePage = rules => (rules?.drawingChecks ?? []).some(({field,kind}) => field === 'pdfPages' && kind === 'singlePage');
+
+export function singlePageIssue(pageCount) {
+  return pageCount === 1 ? '' : Number.isSafeInteger(pageCount) && pageCount > 1 ?
+    `This PDF contains ${pageCount} pages. Split into single-sheet PDFs.` : 'The PDF page count is unavailable.';
+}
+
 export function testDrawingCheck(check, value) {
+  if (check.kind === 'singlePage') return singlePageIssue(Number(value));
   const text = check.field === 'filename' ? fileStem(value) : canonical(value);
   if (['exists', 'unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(check.kind)) {
     return 'Run this check on a PDF or drawing set to test it against the other drawing values.';
@@ -206,14 +216,14 @@ export function checkConfiguredDrawings(rows, rules, { only } = {}) {
     const sources = new Map(reviewFields(row.template).map(field =>
       [ruleFieldKey(field), { ...field, value: valueOf(row, field.id) }]));
     const values = {
-      filename: row.input.name, pdfSize: pdfPaperSize(row.sheetSize?.pdf) || pdfSizeLabel(row.sheetSize?.pdf),
+      pdfPages: String(row.input.pages ?? ''), filename: row.input.name, pdfSize: pdfPaperSize(row.sheetSize?.pdf) || pdfSizeLabel(row.sheetSize?.pdf),
       sheetSize: row.sheetSize?.printed?.code, history: [history?.revision, history?.date, history?.description].filter(Boolean).join(' '),
     };
     for (const field of metadataFields) {
       sources.set(field.id, { ...field, value: values[field.id] ?? row.presence?.[field.id]?.status ?? '' });
     }
     return checks.flatMap(check => {
-      if (row.error && (check.field !== 'filename' || drawingCheckSources.includes(check.kind))) return [];
+      if (row.error && check.field !== 'pdfPages' && (check.field !== 'filename' || drawingCheckSources.includes(check.kind))) return [];
       const { id, label, value } = sources.get(check.field) ??
         { id: check.field, label: check.field.slice(7), value: '' };
       const group = `${label} · ${checkKinds[check.kind]}`;
@@ -240,7 +250,7 @@ export function checkConfiguredDrawings(rows, rules, { only } = {}) {
       }
       return failure ? [{ field: id, text: `${label}${value && check.kind !== 'exists' ? ` “${value}”` : ''}. ${failure}`, group, blocking, observed: value, expected: check.kind === 'exists' ? 'Present' :
         ['allowed', 'mask'].includes(check.kind) ? check.values.join(', ') : check.kind === 'unique' ? 'A unique drawing number' :
-          check.kind === 'historyRevision' ? valueOf(row, 'revision') : check.kind === 'required' ? 'A value' : undefined }] : [];
+          check.kind === 'historyRevision' ? valueOf(row, 'revision') : check.kind === 'singlePage' ? 'One page per PDF' : check.kind === 'required' ? 'A value' : undefined }] : [];
     });
   });
 }

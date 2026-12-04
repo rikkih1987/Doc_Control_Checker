@@ -14,7 +14,7 @@ import { makeDrawingCheckBuilder } from './check-builder.js';
 import { compareAgainstReference, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
-import { canonical, captureFields, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, reviewFields, ruleFieldKey, valueOf } from './checks.js';
+import { canonical, captureFields, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, storageKey, toCsv, workspaceKey } from './templates.js';
 import { addCoverageColumns, exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
 
@@ -289,6 +289,7 @@ function updateControls() {
   ui['save-profile'].disabled = busy || !profileName || isActiveProfileArchived();
   ui['open-expected-pdfs'].disabled = busy;
   ui['open-team-members'].disabled = busy || !profileName;
+  ui['single-page-pdf-note'].hidden = !requiresSinglePage(rules);
   ui['expected-pdfs-summary'].textContent = expected.length ? `${expected.length} PDF ${expected.length === 1 ? 'filename' : 'filenames'} on the intake checklist.` : 'No expected filenames added.';
   ui['save-template'].disabled = ui['export-template'].disabled = busy || !mapped;
   ui['delete-template'].disabled = busy || !templateSource.startsWith('saved:');
@@ -602,6 +603,10 @@ async function addFiles(files) {
           signal.throwIfAborted();
           return { ...await openPdf(readable, { signal }), readable };
         });
+        if (!sharedActive() && requiresSinglePage(rules) && pdf.numPages !== 1) {
+          void close().catch(() => {});
+          throw Object.assign(new Error(singlePageIssue(pdf.numPages)), { name: 'SinglePageRequired' });
+        }
         const matches = inputs.filter(input => input.hash === hash && input.pages === pdf.numPages && !documents.has(input.key));
         const exact = matches.find(input => (input.path || input.name) === label);
         const input = exact ?? (matches.length === 1 && (!path || !matches[0].path || matches[0].path.split('/').slice(1).join('/') === path.split('/').slice(1).join('/')) ? matches[0] : null);
@@ -627,7 +632,7 @@ async function addFiles(files) {
         failures++;
         if (sharedActive()) { unrecognised.push(label); continue; }
         excludedLoads.delete(label);
-        skippedLoads.set(label, error.name === 'TimeoutError' || !/\.pdf$/i.test(file.name) ? error.message :
+        skippedLoads.set(label, ['TimeoutError', 'SinglePageRequired'].includes(error.name) || !/\.pdf$/i.test(file.name) ? error.message :
           error.name === 'PasswordException' ? 'This PDF requires a password.' : 'This PDF could not be opened.');
       } finally {
         ui.progress.value = index + 1;
@@ -788,7 +793,7 @@ function loadTemplate(loaded, source = templates.includes(loaded) ? `saved:${loa
 
 function storeSettings() {
   try {
-    localStorage.setItem(workspaceKey, JSON.stringify({ templates, rules, profileName, reviewRoster: reviewRoster() }));
+    localStorage.setItem(workspaceKey, JSON.stringify({ templates, rules, profileName, reviewRoster: reviewRoster(), draftLayout: unmappedProfileLayout() }));
     return true;
   } catch {
     return false;
@@ -1204,6 +1209,12 @@ function readRuleForm() {
   return next;
 }
 
+function verifySinglePageInputs(next) {
+  if (requiresSinglePage(next) && inputs.some(input => input.pages !== 1)) {
+    throw new Error('Remove the multi-page PDFs in Add PDFs before applying a single-sheet profile or rule. Existing drawings and decisions were not changed.');
+  }
+}
+
 function ensureDrawingChecksApplied(next) {
   if (JSON.stringify(next.drawingChecks) !== JSON.stringify(rules.drawingChecks) ||
       JSON.stringify(next.drawingPackages) !== JSON.stringify(rules.drawingPackages)) {
@@ -1216,6 +1227,7 @@ ui['project-form'].addEventListener('submit', event => {
   try {
     if (sharedActive()) throw new Error('Shared review uses the published rules. Leave shared review before changing your local profile.');
     const next = readRuleForm();
+    verifySinglePageInputs(next);
     if (results.length && JSON.stringify(next.drawingPackages) !== JSON.stringify(rules.drawingPackages)) {
       packageRunNeeded = true;
       for (const row of results) row.packages = [];
@@ -1334,6 +1346,10 @@ function checkedDraft() {
     throw new Error('Use a different name for this template. A saved layout already uses that name.');
   }
   return draft;
+}
+
+function unmappedProfileLayout() {
+  return !Object.keys(template.boxes).length ? currentTemplate(true) : undefined;
 }
 
 function availableTemplates() {
@@ -2870,10 +2886,13 @@ onFile('import-profile', async file => {
   if (new Set(layouts.map(layout => canonical(layout.name))).size !== layouts.length) {
     throw new Error('The profile contains templates with duplicate names.');
   }
+  const draftLayout = data.draftLayout == null ? undefined : parseTemplate(data.draftLayout, {draft:true});
+  if (draftLayout && Object.keys(draftLayout.boxes).length) throw new Error('Put mapped layouts in the profile’s saved layout list.');
   const importedRules = parseRules(data.rules, layouts);
   validateExportHeadings(importedRules);
+  verifySinglePageInputs(importedRules);
   if (busy || !window.confirm(`Apply “${data.name}” to this workspace? This replaces its project rules and saved layouts.`)) return;
-  const profile = { name: data.name.trim().slice(0, 80), templates: layouts, rules: importedRules, setupDrawing: data.setupDrawing, reviewRoster: data.reviewRoster };
+  const profile = { name: data.name.trim().slice(0, 80), templates: layouts, draftLayout, rules: importedRules, setupDrawing: data.setupDrawing, reviewRoster: data.reviewRoster };
   if (await applyProfile(profile)) {
     try { await rememberProfile(profile); }
     catch { message('Profile applied. Browser storage was unavailable. Keep the exported JSON.'); return; }
@@ -3296,6 +3315,9 @@ async function rememberProfile(profile, handle = profileHandle, previousName = p
 let setupDrawingNotice = '';
 async function applyProfile(profile, confirmed = false) {
   if (sharedActive()) { message('Leave shared review before replacing the project profile.'); return false; }
+  const profileRules = parseRules(profile.rules,profile.templates);
+  try { verifySinglePageInputs(profileRules); }
+  catch (error) { message(error.message); drawProfiles(); return false; }
   if (!confirmed && results.length && !window.confirm('Apply this profile and clear the extracted register? The PDFs stay loaded.')) {
     drawProfiles();
     return false;
@@ -3308,7 +3330,7 @@ async function applyProfile(profile, confirmed = false) {
   quick = false;
   bulkSelection.clear();
   templates = structuredClone(profile.templates);
-  rules = parseRules(profile.rules, templates);
+  rules = profileRules;
   clearPreviousPack();
   baseline = null;
   comparisonMapping = null;
@@ -3329,7 +3351,7 @@ async function applyProfile(profile, confirmed = false) {
   } finally {
     busy = wasBusy;
   }
-  loadTemplate(templates[0] ?? newTemplate());
+  loadTemplate(profile.draftLayout ?? templates[0] ?? newTemplate());
   drawRuleForm();
   drawProfiles();
   setProfileTab(profileTab);
@@ -3398,7 +3420,7 @@ async function saveActiveProfile(name = profileName) {
     const projectRules = readRuleForm();
     ensureDrawingChecksApplied(projectRules);
     const draft = Object.keys(template.boxes).length ? layouts.at(-1) : null;
-    const profile = { version: 1, type: 'hdr-doc-control-profile', name, rules: projectRules, templates: layouts, reviewRoster: reviewRoster(), setupDrawing: serialiseProfileDrawing(setupDocument, setupPage) };
+    const profile = { version: 1, type: 'hdr-doc-control-profile', name, rules: projectRules, templates: layouts, draftLayout: unmappedProfileLayout(), reviewRoster: reviewRoster(), setupDrawing: serialiseProfileDrawing(setupDocument, setupPage) };
     busy = true;
     updateControls();
     const saved = await saveJson(profile, 'profile', profileHandle);
@@ -3841,11 +3863,13 @@ function drawCheckReview() {
     ...(!connected ? [cell('p', 'Reconnect the PDF before recording a check decision.', 'hint')] : []),
     references, ...(actionable && field ? [correction, correct] : []), ...(row.error ? [] : [label]), actions);
 }
+let initialDraftLayout;
 try {
   const saved = localStorage.getItem(workspaceKey);
   if (saved) {
     const settings = JSON.parse(saved);
     templates = settings.templates.map(parseTemplate);
+    if (settings.draftLayout) initialDraftLayout = parseTemplate(settings.draftLayout, {draft:true});
     rules = parseRules(settings.rules, templates);
     setProfileName(settings.profileName);
     setReviewRoster(settings.reviewRoster);
@@ -3856,7 +3880,7 @@ try {
 } catch {
   message('Saved settings could not be read. Import a layout or create a new one.');
 }
-loadTemplate(templates[0] ?? newTemplate());
+loadTemplate(initialDraftLayout ?? templates[0] ?? newTemplate());
 drawRuleForm();
 setStep('template');
 

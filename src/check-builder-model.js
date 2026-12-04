@@ -32,6 +32,7 @@ export function drawingCheckSetup(check, layouts) {
 }
 
 function notEvaluated(check, row) {
+  if (check.field === 'pdfPages') return Number.isSafeInteger(row.input?.pages) && row.input.pages > 0 ? '' : 'The PDF page count is unavailable.';
   const filenameProperty = check.field === 'filename' && !check.kind.startsWith('filename');
   if (row.error && !filenameProperty) return 'Extraction failed. Retry this sheet in Review.';
   if (check.kind.startsWith('filename')) {
