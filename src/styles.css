@@ -439,3 +439,5 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .management-status:not(:empty) { padding:.25rem 1rem .45rem; font-size:.85rem; color:#805000; }
 .management-preview { max-height:10rem; }
 .management-summary { display:flex; justify-content:space-between; gap:.5rem; align-items:center; flex-wrap:wrap; }
+
+#project-setup-controls { display:contents; }

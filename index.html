@@ -78,20 +78,26 @@
               <h2 class="screen-heading" id="setup-heading">Project setup</h2>
               <button id="manage-project" type="button">Manage project</button>
             </div>
-            <section class="section-card" aria-labelledby="profile-heading">
-              <h3 id="profile-heading" class="section-heading">Project profile</h3>
-              <label class="stack">Choose profile<select id="saved-profiles" aria-label="Choose profile"></select></label>
-              <p class="hint" id="profile-file"></p>
-              <div class="actions">
-                <button id="save-profile" class="save-action" type="button">Save profile</button>
-                <input id="import-profile" type="file" accept=".json" aria-label="Import project profile" hidden>
-              </div>
-            </section>
-            <section class="section-card" aria-labelledby="review-team-heading">
-              <h3 class="section-heading" id="review-team-heading">Review team (optional)</h3>
-              <p id="review-team-summary" class="hint">Only needed for a shared review.</p>
-              <div class="actions"><button id="open-team-members" type="button">Team members</button></div>
-            </section>
+            <div id="project-setup-controls">
+              <section class="section-card" aria-labelledby="profile-heading">
+                <h3 id="profile-heading" class="section-heading">Project profile</h3>
+                <label class="stack">Choose profile<select id="saved-profiles" aria-label="Choose profile"></select></label>
+                <p class="hint" id="profile-file"></p>
+                <div class="actions">
+                  <button id="save-profile" class="save-action" type="button">Save profile</button>
+                  <input id="import-profile" type="file" accept=".json" aria-label="Import project profile" hidden>
+                </div>
+              </section>
+              <section class="section-card" aria-labelledby="review-team-heading">
+                <h3 class="section-heading" id="review-team-heading">Review team (optional)</h3>
+                <p id="review-team-summary" class="hint">Only needed for a shared review.</p>
+                <div class="actions"><button id="open-team-members" type="button">Team members</button></div>
+              </section>
+            </div>
+            <div id="checks-need-profile" class="section-card" hidden>
+              <p class="hint">Choose or create a profile in Project setup before adding drawing checks.</p>
+              <div class="actions"><button id="checks-open-setup" type="button">Go to Project setup</button></div>
+            </div>
             <section id="extraction-settings" aria-labelledby="step-template">
               <h3 class="section-heading">Set up drawing</h3>
               <div class="actions">

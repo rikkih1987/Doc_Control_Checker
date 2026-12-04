@@ -1169,7 +1169,7 @@ ui['project-form'].addEventListener('submit', event => {
     const persistent = storeSettings();
     refresh();
     message(packageRunNeeded ? 'Project rules applied. Use Refresh package groups to update the drawings already extracted.' :
-      persistent ? 'Project rules applied. Use Save profile to update the saved profile.' : 'Project rules applied. Save the profile or a review backup to keep them.');
+      persistent ? 'Project rules applied. Use Save profile in Project setup to update the saved profile.' : 'Project rules applied. Save the profile in Project setup or save a review backup to keep them.');
   } catch (error) { message(error.message); }
 });
 
@@ -1184,7 +1184,11 @@ function setProfileTab(next) {
   for (const tab of ['extraction', 'verification']) {
     ui[`${tab}-settings`].hidden = !profileName || tab !== next;
   }
-  ui['setup-heading'].textContent = next === 'verification' ? 'Drawing checks' : 'Project setup';
+  const verifying = next === 'verification';
+  ui['setup-heading'].textContent = verifying ? 'Drawing checks' : 'Project setup';
+  ui['project-setup-controls'].hidden = verifying;
+  ui['manage-project'].hidden = verifying;
+  ui['checks-need-profile'].hidden = !verifying || Boolean(profileName);
   ui['next-verification'].hidden = !profileName || next === 'verification';
   ui['next-files'].hidden = !profileName || next !== 'verification';
   if (next === 'verification') {
@@ -1526,6 +1530,7 @@ function goToFiles() {
 }
 ui['step-files'].addEventListener('click', goToFiles);
 ui['next-files'].addEventListener('click', goToFiles);
+ui['checks-open-setup'].addEventListener('click', () => setStep('template'));
 ui['next-verification'].addEventListener('click', () => setStep('verification'));
 ui['next-compare'].addEventListener('click', () => setStep('compare'));
 for (const id of ['template', 'verification', 'review', 'compare']) ui[`step-${id}`].addEventListener('click', () => setStep(id));
