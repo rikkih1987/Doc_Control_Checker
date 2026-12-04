@@ -1,3 +1,4 @@
+import { personKey, validatePerson } from './review-team.js';
 const format = 1;
 const packPrefix = 'DCW-pack-';
 const eventPrefix = 'decision-';
@@ -55,14 +56,27 @@ function validatePack(pack) {
 }
 
 const outcomes = new Set(['approve', 'reject', 'ignore', 'clear', 'return']);
-const kinds = new Set(['assign', 'decision', 'return', 'correction', 'confirm', 'dismiss']);
+const kinds = new Set(['team', 'assign', 'decision', 'return', 'correction', 'confirm', 'dismiss']);
 function targetOf(event) {
+  if (event.kind === 'team') return 'team';
   if (event.kind === 'dismiss') return event.heldEventId;
   return event.kind === 'assign' || event.kind === 'confirm' ? event.sheetKey :
     sharedDecisionKey(event.sheetKey, event.issueKey);
 }
 const scopeOf = kind => kind === 'return' ? 'decision' : kind;
 
+function initialTeam(pack) {
+  return [pack.lead, ...pack.reviewers].map(id => ({id,name:id,active:true}));
+}
+
+function validTeam(team, lead) {
+  return Array.isArray(team) && team.length > 0 && team.length <= 101 &&
+    team.some(member => member?.id === lead && member.active === true) &&
+    team.every(member => typeof member?.id === 'string' && member.id.length > 0 && member.id.length <= 90 &&
+      typeof member.name === 'string' && member.name.trim() === member.name && !validatePerson(member.name) && typeof member.active === 'boolean') &&
+    new Set(team.map(member => member.id)).size === team.length &&
+    new Set(team.map(member => personKey(member.name))).size === team.length;
+}
 function validateEvent(pack, context, event) {
   if (event?.type !== 'dcw-shared-review-event' || event.format !== format || !identifier(event.id) ||
       !kinds.has(event.kind) || !limit(event.at, 40) || !Number.isFinite(Date.parse(event.at))) return 'Invalid event format.';
@@ -72,6 +86,14 @@ function validateEvent(pack, context, event) {
       (event.sheetKey === '' || context.sheets.has(event.sheetKey)) && identifier(event.heldEventId) &&
       event.heldEventId !== event.id && limit(event.reason, 1000) ? '' : 'Invalid held-action dismissal.';
   }
+  if (event.kind === 'team') {
+    return event.actor === pack.lead && event.sheetKey === '' && (event.basis === null || identifier(event.basis)) &&
+      validTeam(event.team, pack.lead) && Array.isArray(event.seenReviewEvents) && event.seenReviewEvents.every(identifier) &&
+      (event.resolve === undefined || (event.basis === null && Array.isArray(event.resolve) && event.resolve.length >= 2 &&
+        event.resolve.length <= 1000 && event.resolve.every(identifier) && new Set(event.resolve).size === event.resolve.length)) ? '' : 'Invalid team change.';
+  }
+  if (event.teamBasis !== undefined && event.teamBasis !== null && !identifier(event.teamBasis)) return 'Invalid team change reference.';
+  if (event.actorName !== undefined && (typeof event.actorName !== 'string' || !limit(event.actorName, 90))) return 'Invalid reviewer display name.';
   if (!context.sheets.has(event.sheetKey)) return 'The drawing is no longer part of this drawing set.';
   if (!context.members.includes(event.actor)) return 'The reviewer is not on the shared review roster.';
   if (event.basis !== null && !identifier(event.basis)) return 'Invalid previous decision reference.';
@@ -139,8 +161,11 @@ export function deriveSharedReview(pack, events) {
   const assignmentEvents = Object.create(null), decisions = Object.create(null);
   const corrections = Object.create(null), confirmations = Object.create(null);
   const conflicts = [], held = [], identifiers = new Map();
+  // Team changes use the same immutable journal and conflict rules as drawing decisions.
+  // Resolve their graph first so future reviewers can be validated without changing the baseline.
   for (const event of events) {
-    const error = validateEvent(pack, context, event);
+    const error = event?.kind === 'team' ? validateEvent(pack, context, event) :
+      !identifier(event?.id) ? 'Invalid event format.' : '';
     if (error) { held.push({ event, reason: error }); continue; }
     const matches = identifiers.get(event.id) ?? [];
     if (!matches.some(old => JSON.stringify(old) === JSON.stringify(event))) matches.push(event);
@@ -152,10 +177,13 @@ export function deriveSharedReview(pack, events) {
     else for (const event of matches) held.push({ event, reason: 'Duplicate event identifier with different content.' });
   }
   valid.sort((a, b) => compare(a.id, b.id));
+  const originalTeam = initialTeam(pack);
   const dismissals = Object.create(null);
   const targetRecords = new Map(events.filter(event => identifier(event?.id) && event.kind !== 'dismiss')
     .map(event => [event.id, event]));
   for (const event of valid.filter(event => event.kind === 'dismiss')) {
+    const invalid = validateEvent(pack, context, event);
+    if (invalid) { held.push({event,reason:invalid}); continue; }
     const target = targetRecords.get(event.heldEventId);
     const targetSheet = context.sheets.has(target?.sheetKey) ? target.sheetKey : '';
     if (!target || event.sheetKey !== targetSheet) {
@@ -163,6 +191,50 @@ export function deriveSharedReview(pack, events) {
     } else dismissals[event.heldEventId] ??= event;
   }
   valid = valid.filter(event => event.kind !== 'dismiss' && !own(dismissals, event.id));
+  const {accepted: teamEvents, tips: teamTips} = component(valid.filter(event => event.kind === 'team'), held);
+  const teamHead = teamTips.length === 1 ? teamTips[0] : null;
+  const team = teamHead?.team ?? originalTeam;
+  if (teamTips.length > 1) conflicts.push({key:'team',kind:'team',sheetKey:'',events:teamTips});
+  const teamAncestors = new Map();
+  const onBranch = (head, ancestor) => {
+    if (head === ancestor) return true;
+    if (!head) return false;
+    if (!teamAncestors.has(head)) {
+      const ancestors = new Set(), pending = [head];
+      while (pending.length) {
+        const id = pending.pop();
+        if (!id || ancestors.has(id)) continue;
+        ancestors.add(id);
+        const event = teamEvents.get(id);
+        if (event) pending.push(...(event.resolve ?? [event.basis]));
+      }
+      teamAncestors.set(head,ancestors);
+    }
+    return teamAncestors.get(head).has(ancestor);
+  };
+  const fencesByMember = new Map();
+  for (const update of teamEvents.values()) {
+    const former = (update.resolve ?? [update.basis]).flatMap(id => id ? teamEvents.get(id)?.team ?? [] : originalTeam);
+    const active = new Set(update.team.filter(person => person.active).map(person => person.id));
+    const seen = new Set(update.seenReviewEvents);
+    for (const id of new Set(former.filter(person => person.active && !active.has(person.id)).map(person => person.id))) {
+      if (!fencesByMember.has(id)) fencesByMember.set(id, []);
+      fencesByMember.get(id).push({id:update.id,seen});
+    }
+  }
+  valid = valid.filter(event => {
+    if (event.kind === 'team') return false;
+    const basis = event.teamBasis ?? null;
+    const roster = basis ? teamEvents.get(basis)?.team : originalTeam;
+    if (!roster) { held.push({event,reason:'The team record for this action could not be found.'}); return false; }
+    const error = validateEvent(pack, {...context, members:roster.filter(person => person.active).map(person => person.id)}, event);
+    if (error) { held.push({event,reason:error}); return false; }
+    if ((fencesByMember.get(event.actor) ?? []).some(fence => !fence.seen.has(event.id) && !onBranch(basis, fence.id))) {
+      held.push({event,reason:'This change was not visible when the reviewer was made inactive.'});
+      return false;
+    }
+    return true;
+  });
   const eligibleAssignmentEvents = new Map(), contestedAssignments = new Set();
   const handoffFences = new Map();
   const fenceKey = (sheet, parent) => JSON.stringify([sheet, parent]);
@@ -216,7 +288,7 @@ export function deriveSharedReview(pack, events) {
     const kind = scopeOf(group[0].kind);
     put(group, kind === 'correction' ? corrections : kind === 'confirm' ? confirmations : decisions);
   }
-  return { assignments, assignmentEvents, decisions, corrections, confirmations, conflicts,
+  return { assignments, assignmentEvents, decisions, corrections, confirmations, conflicts, team, teamHead,
     dismissals, held: held.filter(({ event }) => !own(dismissals, event?.id)) };
 }
 
@@ -356,14 +428,35 @@ function prepareEvent(current, expectedPack, action, context, seenByDrawing) {
   if (pack.id !== expectedPack?.id || pack.version !== expectedPack?.version) {
     throw new Error('The drawing set changed. Reopen the shared review before saving.');
   }
+  const actor = current.team.find(person => person.id === cleanName(action.actor) && person.active);
+  if (!actor) throw new Error('This reviewer is inactive. Refresh and choose an active team member.');
+  if (actor.id !== pack.lead && current.conflicts.some(item => item.kind === 'team')) {
+    throw new Error('The lead must resolve conflicting team changes before reviewers can save.');
+  }
   const event = {
     type: 'dcw-shared-review-event', format, id: globalThis.crypto.randomUUID(), packId: pack.id, packVersion: pack.version,
     at: new Date().toISOString(), kind: action.kind, actor: cleanName(action.actor), sheetKey: action.sheetKey,
-    basis: action.basis ?? null,
+    basis: action.basis ?? null, actorName:actor.name, ...(current.teamHead ? {teamBasis:current.teamHead.id} : {}),
   };
   if (action.resolve !== undefined) event.resolve = [...action.resolve].sort(compare);
-  if (event.kind === 'assign') {
+  if (event.kind === 'team') {
+    event.sheetKey = '';
+    const competing = current.conflicts.find(item => item.kind === 'team');
+    if (competing ? JSON.stringify(event.resolve) !== JSON.stringify(competing.events.map(item => item.id).sort(compare)) :
+        event.resolve !== undefined || event.basis !== (current.teamHead?.id ?? null)) throw new Error(advanceError);
+    event.team = action.team;
+    if (!validTeam(event.team,pack.lead)) throw new Error('Use distinct team names and keep the lead active.');
+    const supplied = new Set(event.team.map(person => person.id));
+    if (!competing && current.team.some(person => !supplied.has(person.id))) {
+      throw new Error('Set a reviewer inactive instead of removing them. This keeps their history.');
+    }
+    const active = new Set(event.team.filter(person => person.active).map(person => person.id));
+    const inactive = new Set((competing?.events.flatMap(item => item.team) ?? current.team)
+      .filter(person => person.active && !active.has(person.id)).map(person => person.id));
+    event.seenReviewEvents = current.events.filter(item => inactive.has(item.actor) && identifier(item.id)).map(item => item.id);
+  } else if (event.kind === 'assign') {
     event.assignee = cleanName(action.assignee);
+    event.assigneeName = current.team.find(person => person.id === event.assignee)?.name ?? '';
     event.seenReviewEvents = seenByDrawing.get(event.sheetKey) ?? [];
   } else if (event.kind === 'dismiss') {
     const item = current.held.find(({ event }) => event?.id === action.heldEventId)?.event;
@@ -396,7 +489,7 @@ function prepareEvent(current, expectedPack, action, context, seenByDrawing) {
   }
   const problem = validateEvent(pack, context, event);
   if (problem) throw new Error(problem);
-  if (event.kind === 'dismiss') return event;
+  if (event.kind === 'dismiss' || event.kind === 'team') return event;
   const kind = scopeOf(event.kind), key = targetOf(event);
   const conflict = current.conflicts.find(item => item.kind === kind && item.key === key);
   const head = (kind === 'assign' ? current.assignmentEvents :
@@ -414,7 +507,7 @@ export async function writeSharedReviewEvents(folder, expectedPack, actions) {
     throw new Error('Choose between one and 5,000 review actions.');
   }
   const current = await readSharedReview(folder);
-  const context = validatePack(current.pack);
+  const context = {...validatePack(current.pack),members:current.team.filter(person => person.active).map(person => person.id)};
   const seenByDrawing = new Map();
   if (actions.some(action => action.kind === 'assign')) {
     for (const item of current.events) {

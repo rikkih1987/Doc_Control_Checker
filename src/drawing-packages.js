@@ -6,7 +6,7 @@ const maxPhraseLength = 160;
 
 export const blankDrawingPackage = () => ({ name: '', phrases: [], match: 'any', source: 'auto', area: 'page' });
 
-function normalise(value) {
+export function normalisePackagePhrase(value) {
   return String(value ?? '').normalize('NFKC').toUpperCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
@@ -31,7 +31,7 @@ export function parseDrawingPackages(input) {
     const unique = new Map();
     for (const phrase of supplied) {
       const text = String(phrase ?? '').trim().replace(/\s+/g, ' ');
-      const value = normalise(text);
+      const value = normalisePackagePhrase(text);
       if (!value) continue;
       if (text.length > maxPhraseLength) throw new Error(`Package “${name}”: keep each phrase to ${maxPhraseLength} characters or fewer.`);
       if (!unique.has(value)) unique.set(value, text);
@@ -57,7 +57,7 @@ export async function matchDrawingPackages(packages, { readText, readOcr }) {
   const knownOcr = new Map();
   const matches = [];
   function cached(map, area, read) {
-    if (!map.has(area)) map.set(area, Promise.resolve().then(() => read(area)).then(normalise).catch(() => ''));
+    if (!map.has(area)) map.set(area, Promise.resolve().then(() => read(area)).then(normalisePackagePhrase).catch(() => ''));
     return map.get(area);
   }
   for (const rule of packages ?? []) {
@@ -66,7 +66,7 @@ export async function matchDrawingPackages(packages, { readText, readOcr }) {
     if (!text && rule.source !== 'text' && readOcr) text = await cached(knownOcr, area, readOcr);
     if (!text) continue;
     const searchable = ` ${text} `;
-    const phrases = rule.phrases.map(normalise).filter(Boolean);
+    const phrases = rule.phrases.map(normalisePackagePhrase).filter(Boolean);
     const contains = phrase => searchable.includes(` ${phrase} `);
     if (phrases.length && (rule.match === 'all' ? phrases.every(contains) : phrases.some(contains))) matches.push(rule.name);
   }

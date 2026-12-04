@@ -1,3 +1,5 @@
+import { action, createManagementDialog, el, field, group, openListDialog } from './list-dialog.js';
+import { editDraftTeam, normaliseRoster } from './review-team.js';
 import { createSharedReviewControls } from './shared-review-controls.js';
 import { sharedSheetKey, sharedSheetReviewBasis } from './shared-review.js';
 import { applySharedReviewState, captureSharedBaseline } from './shared-review-projection.js';
@@ -101,21 +103,23 @@ const sharedScope = row => !sharedActive() || sharedReview.inScope(row);
 const sharedWriteAllowed = row => !sharedActive() || Boolean(sharedReview.actor && sharedScope(row));
 let sharedReview, sharedBaseline, sharedPackId, sharedStale = 0;
 let switchingWorkspace = false, verifyingFinal = false;
+let rosterDraft = normaliseRoster();
 function setReviewRoster(value) {
-  ui['review-lead-name'].value = typeof value?.lead === 'string' ? value.lead.slice(0, 80) : '';
-  ui['review-roster-names'].value = Array.isArray(value?.reviewers) ? value.reviewers
-    .filter(name => typeof name === 'string').slice(0, 60).map(name => name.slice(0, 80)).join('\n') : '';
+  rosterDraft = normaliseRoster(value);
+  const count = rosterDraft.reviewers.length + Boolean(rosterDraft.lead);
+  ui['review-team-summary'].textContent = count ? `${count} team members configured for Shared review.` : 'Only needed for a shared review.';
 }
-function reviewRoster() {
-  const lead = ui['review-lead-name'].value.trim();
-  const names = new Map(ui['review-roster-names'].value.split(/\r?\n/).map(name => name.trim().slice(0, 80))
-    .filter(name => name && canonical(name) !== canonical(lead)).map(name => [canonical(name), name]));
-  return { lead, reviewers: [...names.values()].slice(0, 60) };
+function reviewRoster() { return rosterDraft; }
+function openTeamMembers(onClose) {
+  return editDraftTeam(reviewRoster(), value => {
+    if (busy || sharedActive()) return false;
+    setReviewRoster(value);
+    storeSettings();
+    scheduleCheckpoint();
+    message('Review team saved in this workspace. Save the profile to reuse it.');
+  }, onClose);
 }
-for (const id of ['review-lead-name','review-roster-names']) ui[id].addEventListener('change', () => {
-  storeSettings();
-  scheduleCheckpoint();
-});
+ui['open-team-members'].addEventListener('click', () => openTeamMembers());
 let profileTab = 'extraction';
 let expected = [];
 let profileName = '';
@@ -172,7 +176,7 @@ function sharedExportInfo(final = false) {
       sharedReview.lastError || !lastSyncedAt ? 'DRAFT · sync unavailable' : 'DRAFT · last synced snapshot',
     pack: `${pack.id} / v${pack.version}`,
     synced: lastSyncedAt ? new Date(lastSyncedAt).toISOString() : '',
-    actor: sharedReview.actor,
+    actor: sharedReview.actorName,
   };
 }
 
@@ -227,7 +231,9 @@ function updateControls() {
   ui['set-title-block'].textContent = template.boxes.titleBlock ? 'Redraw title block area' : 'Set title block area';
   ui['set-title-block'].setAttribute('aria-pressed', String(activeField === titleBlockField.id));
   ui['clear-title-block'].disabled = busy || !template.boxes.titleBlock;
-  ui['save-profile'].disabled = ui['edit-profile'].disabled = ui['remove-profile'].disabled = busy || !profileName;
+  ui['save-profile'].disabled = busy || !profileName || isActiveProfileArchived();
+  ui['open-expected-pdfs'].disabled = busy;
+  ui['expected-pdfs-summary'].textContent = expected.length ? `${expected.length} PDF ${expected.length === 1 ? 'filename' : 'filenames'} on the intake checklist.` : 'No expected filenames added.';
   ui['save-template'].disabled = ui['export-template'].disabled = busy || !mapped;
   ui['delete-template'].disabled = busy || !templateSource.startsWith('saved:');
   ui['use-sheet-size'].disabled = busy || !setupReady;
@@ -2518,7 +2524,13 @@ function snapshot({ local = false } = {}) {
   if (!local) try { layouts = availableTemplates(); } catch { /* Saved layouts remain usable while the draft is being edited. */ }
   const session = saveSession({ inputs, rows: results, rules, templates: layouts, baseline, expected });
   session.profileName = profileName;
-  session.reviewRoster = reviewRoster();
+  if (sharedActive()) {
+    const {pack,team} = sharedReview.state;
+    session.reviewRoster = {
+      lead:team.find(member => member.id === pack.lead)?.name ?? pack.lead,
+      reviewers:team.filter(member => member.id !== pack.lead && member.active).map(member => member.name),
+    };
+  } else session.reviewRoster = reviewRoster();
   session.packageGroupingStale = packageRunNeeded;
   session.comparisonSource = comparisonSource;
   session.skippedLoads = [...skippedLoads];
@@ -2530,7 +2542,6 @@ function snapshot({ local = false } = {}) {
   if (local) {
     session.localDraft = {
       template: currentTemplate(true), templateSource, rules: readRuleForm(),
-      expectedText: ui['expected-pdfs'].value,
       setupDrawing: serialiseProfileDrawing(setupDocument, setupPage) ?? null,
     };
   }
@@ -2546,7 +2557,7 @@ function snapshot({ local = false } = {}) {
 function hasLocalWorkspace() {
   const roster = reviewRoster();
   return Boolean(inputs.length || results.length || documents.size || skippedLoads.size || excludedLoads.size ||
-    expected.length || ui['expected-pdfs'].value.trim() || previousInputs.length || baseline !== null || referenceDraftPending ||
+    expected.length || previousInputs.length || baseline !== null || referenceDraftPending ||
     setupDocument || templates.length || profileName || roster.lead || roster.reviewers.length ||
     columnsEdited || checkDraft.length || packageDraft.length ||
     ui['template-name'].value !== newTemplate().name || JSON.stringify(template) !== JSON.stringify(newTemplate()));
@@ -2602,7 +2613,6 @@ async function restoreWorkspace(data) {
   rules = saved.rules;
   closeReferenceEditor();
   expected = saved.expected;
-  ui['expected-pdfs'].value = typeof local?.expectedText === 'string' ? local.expectedText : expected.join('\n');
   if (local && Object.hasOwn(local, 'setupDrawing')) {
     await restoreProfileDrawing(local.setupDrawing);
   } else if (switchingWorkspace || profileName !== data.profileName) {
@@ -2709,25 +2719,35 @@ function drawReadiness() {
   if (shared) {
     contents.append(cell('p', 'Final export verifies the current shared snapshot. Names are self-declared; follow your usual issue authorisation process.', 'hint'));
   } else {
-    const checklist = button(expected.length ? 'Edit expected PDFs' : 'Set expected PDFs', () => {
-      setStep('files');
-      ui['expected-pdfs'].closest('details').open = true;
-      ui['expected-pdfs'].focus();
-    });
+    const checklist = button(expected.length ? 'Edit expected drawings' : 'Set expected drawings', openExpected);
     checklist.disabled = busy;
     contents.append(checklist);
   }
 }
 
-ui['save-expected'].addEventListener('click', () => {
-  if (sharedActive()) { message('Expected PDFs are locked for this shared drawing set.'); return; }
-  try {
-    expected = expectedPdfNames(ui['expected-pdfs'].value);
-    ui['expected-pdfs'].value = expected.join('\n');
-    refresh();
-    message(expected.length ? `${expected.length} expected PDFs saved.` : 'Expected PDF list cleared.');
-  } catch (error) { message(error.message); }
-});
+function openExpected() {
+  if (busy) return;
+  return openListDialog({
+    id:'expected-drawings-dialog', title:'Expected drawings', item:'Filename', columns:['Expected PDF filename'],
+    description:sharedActive() ? 'This checklist is locked for the published drawing set.' : 'Use exact PDF filenames to flag anything missing from this drawing set.',
+    initial:expected, key:canonical, readOnly:sharedActive(), csv:true,
+    validate:name => {
+      try {
+        if (/[\x00-\x1f\x7f]/.test(name)) throw new Error();
+        expectedPdfNames(name);
+        return '';
+      } catch { return 'Use a PDF filename without a folder path.'; }
+    },
+    saveLabel:'Save expected list',
+    onSave(rows) {
+      if (sharedActive() || busy) return false;
+      expected = rows;
+      refresh();
+      message(expected.length ? `${expected.length} expected PDFs saved.` : 'Expected PDF list cleared.');
+    },
+  });
+}
+ui['open-expected-pdfs'].addEventListener('click', openExpected);
 
 function drawBulkControls(activeRows) {
   const selected = ui['bulk-template'].value;
@@ -3195,14 +3215,15 @@ ui['add-match'].addEventListener('click', () => {
   ui['match-fields'].lastElementChild?.querySelector('input').focus();
 });
 
+const isActiveProfileArchived = () => profiles.some(item => item.name === profileName && item.archived);
 function drawProfiles() {
   const selector = ui['saved-profiles'];
   selector.replaceChildren(new Option('Choose a saved profile', ''),
-    ...profiles.map(profile => new Option(profile.name, profile.name)), new Option('New profile…', newProfileOption));
+    ...profiles.filter(profile => !profile.archived).map(profile => new Option(profile.name, profile.name)), new Option('New profile…', newProfileOption));
   ui['profile-file'].textContent = profileHandle ? `Profile file · ${profileHandle.name}` :
-    profileName ? `Active profile · ${profileName}` : 'Choose an existing profile or create a new one.';
-  ui['save-profile'].disabled = ui['edit-profile'].disabled = ui['remove-profile'].disabled = busy || !profileName;
-  selector.value = profiles.find(profile => profile.name === profileName)?.name ?? '';
+    profileName ? `Active profile · ${profileName}${isActiveProfileArchived() ? ' (archived)' : ''}` : 'Choose an existing profile or create a new one.';
+  ui['save-profile'].disabled = busy || !profileName || isActiveProfileArchived();
+  selector.value = profiles.find(profile => profile.name === profileName && !profile.archived)?.name ?? '';
 }
 
 async function rememberProfile(profile, handle = profileHandle, previousName = profile.name) {
@@ -3257,15 +3278,16 @@ async function applyProfile(profile, confirmed = false) {
   return true;
 }
 
+function openNewProfile() {
+  drawProfiles();
+  ui['new-profile-name'].value = '';
+  ui['new-profile-error'].hidden = true;
+  ui['new-profile-dialog'].showModal();
+  ui['new-profile-name'].focus();
+}
+
 ui['saved-profiles'].addEventListener('change', async () => {
-  if (ui['saved-profiles'].value === newProfileOption) {
-    drawProfiles();
-    ui['new-profile-name'].value = '';
-    ui['new-profile-error'].hidden = true;
-    ui['new-profile-dialog'].showModal();
-    ui['new-profile-name'].focus();
-    return;
-  }
+  if (ui['saved-profiles'].value === newProfileOption) { openNewProfile(); return; }
   const saved = profiles.find(item => item.name === ui['saved-profiles'].value);
   if (saved && await applyProfile(saved)) message(`Project profile “${saved.name}” applied.${setupDrawingNotice}`);
 });
@@ -3306,7 +3328,7 @@ ui['new-profile-form'].addEventListener('submit', async event => {
   }
 });
 async function saveActiveProfile(name = profileName) {
-  if (busy) return false;
+  if (busy || isActiveProfileArchived()) return false;
   const previousName = profileName;
   try {
     if (!name) throw new Error('Enter a project profile name.');
@@ -3344,44 +3366,106 @@ async function saveActiveProfile(name = profileName) {
 }
 
 ui['save-profile'].addEventListener('click', () => void saveActiveProfile());
-ui['edit-profile'].addEventListener('click', () => {
-  ui['edit-profile-name'].value = profileName;
-  ui['edit-profile-name'].setCustomValidity('');
-  ui['edit-profile-dialog'].showModal();
-  ui['edit-profile-name'].select();
-});
-ui['edit-profile-name'].addEventListener('input', () => ui['edit-profile-name'].setCustomValidity(''));
-ui['cancel-edit-profile'].addEventListener('click', () => { if (!busy) ui['edit-profile-dialog'].close(); });
-ui['edit-profile-dialog'].addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-ui['edit-profile-form'].addEventListener('submit', async event => {
-  event.preventDefault();
-  const control = ui['edit-profile-name'];
-  const name = control.value.trim();
-  if (!name || name === newProfileOption || profiles.some(item => item.name !== profileName && canonical(item.name) === canonical(name))) {
-    control.setCustomValidity('Enter a unique profile name.');
-    control.reportValidity();
-    return;
+ui['manage-project'].addEventListener('click', () => openManageProject());
+function openManageProject() {
+  if (busy || sharedActive()) return;
+  const { dialog, body, footer, status, show } = createManagementDialog('Manage project',
+    'Manage reusable profiles and the optional review team.', 'manage-project-dialog');
+  let showArchived = false, task = false;
+  let editorRow;
+  const allowLeave = () => !task && (!editorRow || window.confirm('Discard the unsaved profile name?'));
+  const tabs = group(action('Profiles', () => {}), action('Team', () => {
+    if (!allowLeave()) return;
+    dialog.close();
+    openTeamMembers(() => {
+      if (!busy && !sharedActive()) openManageProject();
+    });
+  }));
+  tabs.firstElementChild.setAttribute('aria-pressed','true');
+  const search = el('input'); search.type = 'search'; search.placeholder = 'Search profiles…'; search.setAttribute('aria-label','Search profiles');
+  const archived = action('Show archived', () => { showArchived = !showArchived; draw(); });
+  const toolbar = el('div', '', 'management-toolbar');
+  toolbar.append(search, group(archived, action('Import profile', () => {
+    if (!allowLeave()) return;
+    dialog.close(); ui['import-profile'].click();
+  }), action('+ New profile', () => { if (allowLeave()) { dialog.close(); openNewProfile(); } }, 'primary')));
+  const editor = el('div', '', 'management-editor');
+  const list = el('div', '', 'management-table');
+  const count = el('span', '', 'hint');
+  const done = action('Done', () => dialog.dispatchEvent(new Event('cancel', {cancelable:true})), 'primary');
+  footer.append(count, done);
+  body.append(tabs, toolbar, editor, list);
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    if (allowLeave()) dialog.close();
+  });
+  async function update(next, after) {
+    if (task) return;
+    task = true; body.inert = true; done.disabled = true; status.textContent = 'Saving…';
+    try {
+      await writeProfiles(next);
+      profiles = next;
+      after?.();
+      drawProfiles();
+      status.textContent = '';
+      draw();
+    } catch (error) { status.textContent = `Could not update saved profiles. ${error.message}`; }
+    finally { task = false; body.inert = false; done.disabled = false; }
   }
-  if (await saveActiveProfile(name)) ui['edit-profile-dialog'].close();
-});
-ui['remove-profile'].addEventListener('click', async () => {
-  if (busy || !profileName || !window.confirm(`Remove “${profileName}” from the saved profile list and clear the active profile and register? Saved files on disk will still be available.`)) return;
-  const remaining = profiles.filter(item => canonical(item.name) !== canonical(profileName));
-  busy = true;
-  updateControls();
-  try {
-    await writeProfiles(remaining);
-    profiles = remaining;
-    await applyProfile({ name: '', templates: [], rules: defaultRules }, true);
-    message('Profile removed from DC Wizard.');
-  } catch (error) {
-    message(`Could not remove the profile. ${error.message}`);
-  } finally {
-    busy = false;
-    drawProfiles();
-    refresh();
+  function edit(profile, duplicate) {
+    if (!allowLeave()) return;
+    editorRow = profile;
+    const input = el('input'); input.maxLength = 80; input.value = duplicate ? `${profile.name.slice(0,73)} copy` : profile.name;
+    const error = el('p','','review'); error.setAttribute('role','status');
+    const apply = async () => {
+      const name = input.value.trim();
+      if (!name || name === newProfileOption || profiles.some(item => (duplicate || item !== profile) && canonical(item.name) === canonical(name))) {
+        error.textContent = 'Enter a unique profile name.'; input.focus(); return;
+      }
+      const updated = {...profile,name,handle:undefined,archived:false};
+      await update(duplicate ? [...profiles,updated] : profiles.map(item => item === profile ? updated : item), () => {
+        if (!duplicate && profileName === profile.name) { setProfileName(name); storeSettings(); scheduleCheckpoint(); }
+        editorRow = undefined; editor.replaceChildren();
+      });
+      if (!editorRow) search.focus();
+    };
+    input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); void apply(); } });
+    editor.replaceChildren(field(duplicate ? 'Name for the profile copy' : 'New profile name', input), error,
+      group(action('Cancel edit', () => { editorRow = undefined; editor.replaceChildren(); search.focus(); }),
+        action(duplicate ? 'Create copy' : 'Save name', apply, 'primary')));
+    input.focus(); input.select();
   }
-});
+  function draw() {
+    const term = canonical(search.value);
+    const matching = profiles.filter(profile => (showArchived ? profile.archived : !profile.archived) && canonical(profile.name).includes(term));
+    archived.textContent = showArchived ? 'Show active profiles' : 'Show archived';
+    archived.setAttribute('aria-pressed',String(showArchived));
+    count.textContent = `${matching.length} ${showArchived ? 'archived' : 'active'} profiles`;
+    const table = el('table'), head = el('thead'), tr = el('tr'), tbody = el('tbody');
+    tr.append(...['Project profile','Status','Actions'].map(text => el('th',text)));
+    head.append(tr); table.append(head,tbody);
+    for (const profile of matching) {
+      const active = profile.name === profileName;
+      const row = el('tr'), actions = el('td');
+      const archive = action('Archive', () => {
+        if (window.confirm(`Archive “${profile.name}”? The current review and any exported profile files are not changed.`)) void update(profiles.map(item => item === profile ? {...item,archived:true} : item));
+      });
+      const restore = action('Restore', () => void update(profiles.map(item => item === profile ? {...item,archived:false} : item)));
+      const remove = action('Delete from this browser', () => {
+        if (!active && window.confirm(`Permanently remove “${profile.name}” from this browser? Exported JSON files and saved reviews are not deleted.`)) void update(profiles.filter(item => item !== profile));
+      },'destructive-action');
+      remove.disabled = active;
+      actions.append(profile.archived ? group(restore,remove) : group(action('Rename', () => edit(profile,false)),
+        action('Duplicate', () => edit(profile,true)),archive));
+      row.append(el('td',profile.name), el('td',active ? profile.archived ? 'Archived · open here' : 'In use' : profile.archived ? 'Archived' : 'Saved'), actions);
+      tbody.append(row);
+    }
+    list.replaceChildren(matching.length ? table : el('p', 'No matching profiles.', 'register-note hint'));
+  }
+  search.addEventListener('input',draw);
+  body.append(el('p','Archive to hide a profile from the picker without changing an active review. Manage project changes saved profiles in this browser; it never deletes exported files.','hint'));
+  draw(); show(); search.focus();
+}
 
 function registerValue(row, id, value = valueOf(row, id)) {
   const td = cell('td');

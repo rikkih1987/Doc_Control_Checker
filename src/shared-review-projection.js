@@ -35,7 +35,7 @@ export function applySharedReviewState(rows, baseline, state, rules, previousPac
     const issue = aliases.get(event.sheetKey)?.get(event.issueKey);
     if (!row || !issue || row.error) { stale++; continue; }
     if (outcome === 'clear') delete row.decisions[event.issueKey];
-    else row.decisions[event.issueKey] = { outcome, reason, at: event.at, actor: event.actor, identity: 'self-declared' };
+    else row.decisions[event.issueKey] = { outcome, reason, at: event.at, actor: event.actorName ?? event.actor, identity: 'self-declared' };
     row.confirmed = null;
   }
   for (const event of Object.values(state.confirmations ?? {})) {
@@ -44,7 +44,7 @@ export function applySharedReviewState(rows, baseline, state, rules, previousPac
     if (!event.confirmed) { row.confirmed = null; continue; }
     const basis = sharedSheetReviewBasis(state, event.sheetKey);
     if (JSON.stringify(event.reviewBasis ?? []) !== JSON.stringify(basis)) { row.confirmed = null; continue; }
-    if (!openIssues(row).length) row.confirmed = { at: event.at, actor: event.actor, issueKey: row.issueKey };
+    if (!openIssues(row).length) row.confirmed = { at: event.at, actor: event.actorName ?? event.actor, issueKey: row.issueKey };
     else stale++;
   }
   return stale;

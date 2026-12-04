@@ -249,3 +249,58 @@ test('a zero-byte temporary placeholder retries and reads the completed record w
   const [saved, view] = await Promise.all([saving, reading]);
   assert.equal(view.decisions[key].id, saved.id);
 });
+
+test('team updates preserve assignments and audit names while adding, renaming and deactivating reviewers', async () => {
+  const {folder,other,pack} = await fixture();
+  const first = await writeSharedReviewEvent(folder,pack,decision('Alex'));
+  const before = await readSharedReview(folder);
+  const team = [...before.team.map(person => person.id === 'Alex' ? {...person, name:'Alex Morgan',active:false} : person),
+    {id:'new-reviewer',name:'Sam Taylor',active:true}];
+  const update = await writeSharedReviewEvent(folder,pack,{kind:'team',actor:'Rikki',team,basis:null});
+  const next = await readSharedReview(other,{verify:true});
+  assert.equal(next.teamHead.id,update.id);
+  assert.equal(next.assignments[a],'Alex');
+  assert.equal(next.decisions[key].id,first.id);
+  assert.equal(next.decisions[key].actorName,'Alex');
+  assert.deepEqual(next.pack.snapshot,snapshot);
+  await assert.rejects(writeSharedReviewEvent(other,pack,decision('Alex')), /inactive/);
+  await assert.rejects(writeSharedReviewEvent(other,pack,{kind:'assign',actor:'Rikki',sheetKey:b,assignee:'Alex'}), /Invalid assignment/);
+  const assignment = await writeSharedReviewEvent(folder,pack,{kind:'assign',actor:'Rikki',sheetKey:a,assignee:'new-reviewer'});
+  assert.equal(assignment.assigneeName,'Sam Taylor');
+  const confirm = await writeSharedReviewEvent(other,pack,{kind:'confirm',actor:'new-reviewer',sheetKey:a,confirmed:true});
+  assert.equal(confirm.actorName,'Sam Taylor');
+  assert.equal((await readSharedReview(folder)).decisions[key].actorName,'Alex');
+  assert.deepEqual((await readSharedReview(folder)).held,[]);
+});
+
+test('a deactivation holds unseen stale actions without losing synced reviews', async () => {
+  const {folder,pack} = await fixture();
+  const old = await writeSharedReviewEvent(folder,pack,decision('Alex'));
+  const first = await readSharedReview(folder);
+  const roster = first.team.map(person => person.id === 'Alex' ? {...person,active:false} : person);
+  const update = await writeSharedReviewEvent(folder,pack,{kind:'team',actor:'Rikki',team:roster,basis:null});
+  const stale = {...old,id:'unseen-action-123',basis:old.id,decision:{outcome:'reject',reason:'From offline view'}};
+  const reviewed = deriveSharedReview(pack,[old,stale,update]);
+  assert.equal(reviewed.decisions[key].id,old.id);
+  assert.match(reviewed.held[0].reason,/made inactive/);
+  const resumed = await writeSharedReviewEvent(folder,pack,{kind:'team',actor:'Rikki',team:first.team,basis:update.id});
+  const confirm = await writeSharedReviewEvent(folder,pack,{kind:'confirm',actor:'Alex',sheetKey:a,confirmed:true});
+  assert.equal(confirm.teamBasis,resumed.id);
+  assert.equal((await readSharedReview(folder)).held.length,0);
+});
+
+test('two lead team changes from the same starting point are held until explicitly resolved', async () => {
+  const {folder,other,pack} = await fixture();
+  const {team} = await readSharedReview(folder);
+  const edit = (name) => ({kind:'team',actor:'Rikki',team:team.map(person => person.id === 'Alex' ? {...person,name} : person),basis:null});
+  await assert.rejects(writeSharedReviewEvent(folder,pack,{...edit('Alex S'),actor:'Alex'}),/Invalid team change/);
+  await Promise.all([writeSharedReviewEvent(folder,pack,edit('Alex Morgan')),writeSharedReviewEvent(other,pack,edit('Alex M'))]);
+  const conflict = (await readSharedReview(folder)).conflicts[0];
+  assert.equal(conflict.kind,'team');
+  await assert.rejects(writeSharedReviewEvent(folder,pack,decision('Alex')), /conflicting team changes/);
+  await writeSharedReviewEvent(folder,pack,{...edit('Alex Morgan'),resolve:conflict.events.map(event => event.id)});
+  const after = await readSharedReview(other);
+  assert.equal(after.conflicts.length,0);
+  assert.equal(after.team.find(person => person.id === 'Alex').name,'Alex Morgan');
+  await assert.rejects(writeSharedReviewEvent(folder,pack,edit('Stale change')), /shared item changed/);
+});

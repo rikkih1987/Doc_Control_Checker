@@ -419,3 +419,23 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 #drawing-package-list fieldset { border-radius: .45rem; background: #f9fcfb; }
 #drawing-package-list textarea { min-height: 4rem; }
 #drawing-packages-settings > .actions { margin-top: .6rem; }
+
+/* Project management and reusable list dialogs */
+.management-dialog { width:min(55rem, calc(100% - 1.5rem)); max-width:none; max-height:min(90vh, 54rem); margin:auto; padding:0; border:1px solid var(--border); border-radius:12px; box-shadow:0 16px 60px #0e353044; }
+.management-dialog::backdrop { background:#153837a8; }
+.management-layout { display:flex; flex-direction:column; max-height:min(90vh, 54rem); }
+.management-header,.management-footer,.management-toolbar { display:flex; align-items:center; justify-content:space-between; gap:.55rem; flex-wrap:wrap; }
+.management-header,.management-footer { padding:.8rem 1rem; background:#f7faf9; }
+.management-header { border-bottom:1px solid var(--border); }
+.management-header h2 { font-size:1.3rem; margin-bottom:.2rem; }
+.management-footer { border-top:1px solid var(--border); }
+.management-body { overflow:auto; padding:.8rem 1rem; display:grid; gap:.7rem; }
+.management-toolbar input[type=search] { flex:1; max-width:17rem; }
+.management-table,.management-editor:not(:empty) { border:1px solid var(--border); border-radius:7px; }
+.management-table,.management-preview { overflow:auto; }
+.management-editor:not(:empty) { display:grid; gap:.45rem; background:#f7faf9; padding:.7rem; }
+.management-editor textarea { width:100%; min-height:4rem; }
+.management-table td { overflow-wrap:anywhere; vertical-align:middle; }
+.management-status:not(:empty) { padding:.25rem 1rem .45rem; font-size:.85rem; color:#805000; }
+.management-preview { max-height:10rem; }
+.management-summary { display:flex; justify-content:space-between; gap:.5rem; align-items:center; flex-wrap:wrap; }

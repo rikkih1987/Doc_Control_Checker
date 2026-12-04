@@ -63,33 +63,34 @@
               <input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder with the browser file picker" hidden>
             </div>
             <ul id="documents" class="documents"></ul>
-            <details class="section-card"><summary class="section-heading">Expected PDFs</summary>
-              <label class="stack">One filename per line<textarea id="expected-pdfs" rows="4" placeholder="RX-HDR-001_P01.pdf"></textarea></label>
-              <button id="save-expected" type="button">Apply expected list</button>
-            </details>
+            <section class="section-card">
+              <h3 class="section-heading">Expected drawings</h3>
+              <p class="hint" id="expected-pdfs-summary">No expected filenames added.</p>
+              <div class="actions"><button id="open-expected-pdfs" type="button">Expected drawings</button></div>
+            </section>
             <h3 class="section-heading">Ready to extract</h3>
             <p class="hint" id="pack-count"></p>
             <button type="button" class="primary run-button" id="scan">Extract drawing data</button>
             <button type="button" class="run-button" id="rescan" hidden>Re-extract loaded sheets</button>
           </section>
           <section id="template-panel" hidden>
-            <h2 class="screen-heading" id="setup-heading">Project setup</h2>
+            <div class="management-summary">
+              <h2 class="screen-heading" id="setup-heading">Project setup</h2>
+              <button id="manage-project" type="button">Manage project</button>
+            </div>
             <section class="section-card" aria-labelledby="profile-heading">
               <h3 id="profile-heading" class="section-heading">Project profile</h3>
               <label class="stack">Choose profile<select id="saved-profiles" aria-label="Choose profile"></select></label>
               <p class="hint" id="profile-file"></p>
-              <details class="section-card" id="review-roster-settings">
-                <summary>Review team (optional)</summary>
-                <p class="hint">Used only when you share a review. These names are self-declared, not Windows sign-in.</p>
-                <label class="stack">Lead name<input type="text" id="review-lead-name" maxlength="80" placeholder="e.g. Rikki Hartigan"></label>
-                <label class="stack">Reviewer names, one per line<textarea id="review-roster-names" rows="3" maxlength="1800" placeholder="Alex Morgan"></textarea></label>
-              </details>
               <div class="actions">
                 <button id="save-profile" class="save-action" type="button">Save profile</button>
-                <button id="edit-profile" type="button">Edit profile name</button>
-                <button id="remove-profile" type="button" class="destructive-action">Remove profile</button>
-                <label class="file-button">Import profile<input id="import-profile" type="file" accept=".json" aria-label="Import project profile"></label>
+                <input id="import-profile" type="file" accept=".json" aria-label="Import project profile" hidden>
               </div>
+            </section>
+            <section class="section-card" aria-labelledby="review-team-heading">
+              <h3 class="section-heading" id="review-team-heading">Review team (optional)</h3>
+              <p id="review-team-summary" class="hint">Only needed for a shared review.</p>
+              <div class="actions"><button id="open-team-members" type="button">Team members</button></div>
             </section>
             <section id="extraction-settings" aria-labelledby="step-template">
               <h3 class="section-heading">Set up drawing</h3>
@@ -410,17 +411,6 @@
             <button id="open-register-link" type="button">Open in browser</button>
             <button id="choose-path-register" type="button">Choose file</button>
             <button id="close-register-link" type="button">Close</button>
-          </div>
-        </form>
-      </dialog>
-      <dialog id="edit-profile-dialog" aria-labelledby="edit-profile-title">
-        <form id="edit-profile-form">
-          <h2 id="edit-profile-title">Edit profile name</h2>
-          <label class="stack">Profile name<input id="edit-profile-name" maxlength="80" required></label>
-          <p class="hint">This updates the name shown in DC Wizard. If you already saved the profile to a file, its filename stays the same.</p>
-          <div class="actions editor-actions">
-            <button type="submit" id="save-profile-name" class="save-action">Save profile</button>
-            <button type="button" id="cancel-edit-profile">Cancel</button>
           </div>
         </form>
       </dialog>

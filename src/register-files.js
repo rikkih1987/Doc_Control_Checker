@@ -275,8 +275,8 @@ export async function exportRegister(format, rows, rules, missing, coverage, fil
   addSheet(workbook, 'Column map', [['Field', 'Heading'], ...rules.columns.map(({ id, label }) => [id, label])], [20, 34]);
   if (reviewEvents.length) addSheet(workbook, 'Shared review history', [
     ['Time', 'Reviewer', 'Identity', 'Action', 'Package sheet key', 'Check or field', 'Decision or value', 'Reason'],
-    ...reviewEvents.map(event => [event.at, event.actor, 'Self-declared', event.kind, event.sheetKey, event.issueKey ?? event.heldEventId ?? '',
-      event.decision?.outcome ?? event.correction?.value ?? event.assignee ?? (event.confirmed == null ? '' : String(event.confirmed)),
+    ...reviewEvents.map(event => [event.at, event.actorName ?? event.actor, 'Self-declared', event.kind, event.sheetKey, event.issueKey ?? event.heldEventId ?? '',
+      event.decision?.outcome ?? event.correction?.value ?? event.assigneeName ?? event.assignee ?? event.team?.map(member => `${member.name} (${member.active ? 'active' : 'inactive'})`).join('; ') ?? (event.confirmed == null ? '' : String(event.confirmed)),
       event.decision?.reason ?? event.reason ?? '']),
   ], [25, 30, 18, 18, 58, 58, 26, 55]);
   addCoverageSheet(workbook, coverage);

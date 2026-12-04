@@ -1,4 +1,5 @@
-import { blankDrawingPackage, maxDrawingPackages } from './drawing-packages.js';
+import { openListDialog } from './list-dialog.js';
+import { blankDrawingPackage, maxDrawingPackages, maxPackagePhrases, normalisePackagePhrase } from './drawing-packages.js';
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -41,15 +42,30 @@ export function makePackageControls({ container, addButton, getPackages, isBusy,
         legend.textContent = pkg.name ? `Package: ${pkg.name}` : `Package ${index + 1}`;
         onChange();
       });
-      const phrases = document.createElement('textarea');
-      phrases.value = pkg.phrases.join('\n');
-      phrases.placeholder = 'e.g. Steelwork\nSteel frame';
-      phrases.rows = 3;
+      const phrasePanel = el('div', '', 'management-summary');
+      const phraseCount = el('span', `${pkg.phrases.length} matching phrases`, 'hint');
+      const phrases = el('button', 'Matching phrases');
+      phrases.type = 'button';
       phrases.disabled = disabled;
-      phrases.addEventListener('input', () => {
-        pkg.phrases = phrases.value.split(/\r?\n/);
-        onChange();
+      phrases.setAttribute('aria-label', `Matching phrases for ${pkg.name || 'package ' + (index + 1)}`);
+      name.addEventListener('input', () => phrases.setAttribute('aria-label', `Matching phrases for ${pkg.name || 'package ' + (index + 1)}`));
+      phrases.addEventListener('click', () => {
+        if (isBusy()) return;
+        openListDialog({
+          id:'matching-phrases-dialog', title:'Matching phrases', item:'Phrase',
+          description:`${pkg.name || 'Drawing package'} · Phrases group drawings only. They do not raise drawing check issues.`,
+          initial:pkg.phrases, key:normalisePackagePhrase, limit:maxPackagePhrases,
+          validate:value => value.length > 160 || !normalisePackagePhrase(value) ? 'Use a phrase of 1–160 characters containing text or numbers.' : '',
+          saveLabel:'Save phrases',
+          onSave(rows) {
+            if (isBusy()) return false;
+            pkg.phrases = rows;
+            phraseCount.textContent = `${rows.length} matching phrases`;
+            onChange();
+          },
+        });
       });
+      phrasePanel.append(phraseCount,phrases);
       const change = key => value => {
         pkg[key] = value;
         onChange();
@@ -73,7 +89,7 @@ export function makePackageControls({ container, addButton, getPackages, isBusy,
         onChange();
       });
       actions.append(remove);
-      card.append(legend, labelled('Package name', name), labelled('Matching phrases (one per line)', phrases), settings, actions);
+      card.append(legend, labelled('Package name', name), phrasePanel, settings, actions);
       return card;
     });
     container.replaceChildren(...(rows.length ? rows : [el('p', 'No packages configured. Drawings can still be reviewed normally.', 'hint')]));
