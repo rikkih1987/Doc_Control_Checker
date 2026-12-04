@@ -136,6 +136,8 @@ Use **Quick review** from a filtered group to check issues one at a time. Correc
 
 In **Drawing checks & verification**, the compact list shows the field, a rule summary and the last test status from this editing session. Use **Add check**, **Edit** or **Duplicate** to open the editor. New checks are always created manually. The wide dialog shows the rule beside its tests; the segmented-number editor shows a live format preview.
 
+For a drawing number such as `S-2000-A100.5.0`, give the segments their own separator: `-`, `-`, `.`, then `.`. On the number segment, add conditional rules based on the earlier discipline segment: for example, `S` allows 1000–2000 inclusive and `A` allows 1000–1999 inclusive. The default rule covers other allowed discipline codes. Set **Allowed suffixes** on any segment, for example `A, B`. This accepts both `S-2000-A100.5.0` and `S-2000A-A100.5.0`; the range checks the base `2000`. An out-of-range base still fails with an allowed suffix, and only the suffixes you list are permitted. Later conditional rules compare the earlier base code without its optional suffix.
+
 Use **Run sample test** for a typed example. **Test on extracted drawings** does not change results or decisions. It separates passed, failed and not-evaluated sheets, and lists drawing numbers, PDF pages and reasons for the last two. Re-run the test when the source drawings change. Presence checks show whether you still need to map the region and capture a reference in Step 1. **Save check** changes only the draft. Select **Apply project rules** in Step 2 to use those changes, then **Save profile** to make them reusable.
 
 ### Drawing packages

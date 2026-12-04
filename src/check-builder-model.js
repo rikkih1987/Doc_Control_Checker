@@ -6,11 +6,13 @@ export const sampleCheckKinds = new Set(['required', 'allowed', 'mask', 'segment
 export const drawingCheckKey = check => JSON.stringify(parseDrawingCheck(check));
 
 export function checkFormatPreview(segments = []) {
-  return segments.map(({ name, separator, rule }, index) => {
+  return segments.map(({ name, separator, rule, suffixes }, index) => {
     const token = rule?.kind === 'range' && Number(rule.digits) > 0 ?
       '0'.repeat(Math.min(15, Number(rule.digits))) : rule?.kind === 'mask' && rule.value ?
         rule.value.trim().toUpperCase() : String(name || `segment ${index + 1}`).trim().toUpperCase();
-    return (index ? separator || '-' : '') + `[${token}]`;
+    const suffix = String(suffixes ?? '').split(',').map(code => code.trim().toUpperCase()).filter(Boolean);
+    const tail = suffix.length ? `(${suffix.join('|')})?` : '';
+    return (index ? (separator || '-').replace(/ /g, '␠') : '') + `[${token}]${tail}`;
   }).join('');
 }
 export function checkRuleSummary(check) {

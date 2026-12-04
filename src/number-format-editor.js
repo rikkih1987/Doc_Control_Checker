@@ -76,19 +76,22 @@ export function editNumberSegments(root, addButton, segments, changed) {
       }, 'destructive-action');
       section.append(element('legend', `Segment ${index + 1}`), input('Segment name', segment.name, name => { segment.name = name; }),
         remove);
-      if (index) section.append(input('Separator before this segment', segment.separator, value => { segment.separator = value; }, '-'));
-      section.append(element('p', 'Default rule', 'hint'), ruleControls(segment.rule));
+      if (index) section.append(input('Separator before this segment', segment.separator,
+        value => { segment.separator = value; }, 'e.g. - or .'));
+      section.append(element('p', 'Default rule', 'hint'), ruleControls(segment.rule),
+        input('Allowed suffixes (optional, comma-separated)', segment.suffixes, value => { segment.suffixes = value; }, 'e.g. A, B, ALT'));
+      if (index === 0) section.append(element('p', 'Suffixes are optional additions to a valid base. The rule checks the base value before the suffix.', 'hint'));
       if (!index) return section;
       if (segment.conditions.length) {
         section.append(select('Apply conditions based on',
-          segments.slice(0, index).map((_, previous) => [String(previous), `Segment ${previous + 1}`]),
+          segments.slice(0, index).map((_, previous) => [String(previous), `Segment ${previous + 1}${segments[previous].name?.trim() ? ` · ${segments[previous].name.trim()}` : ''}`]),
           String(segment.conditions[0].source),
           value => { for (const condition of segment.conditions) condition.source = Number(value); }));
       }
       for (const [i, condition] of segment.conditions.entries()) {
         const card = element('fieldset');
         card.append(element('legend', `Conditional rule ${i + 1}`),
-          input('When that segment is one of these codes', condition.values, value => { condition.values = value; }, 'A, S'),
+          input('When the earlier segment’s base is one of these codes', condition.values, value => { condition.values = value; }, 'A, S'),
           ruleControls(condition.rule),
           button(`Remove conditional rule ${i + 1}`, () => { segment.conditions.splice(i, 1); draw(); changed(); }, 'destructive-action'));
         section.append(card);

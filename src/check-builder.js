@@ -152,7 +152,9 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
       function updateFormat() { preview.textContent = checkFormatPreview(draft.segments) || 'Add the first segment to preview the format.'; }
       editNumberSegments(editor, add, draft.segments, () => { updateFormat(); stale(); });
       updateFormat();
-      parts.push(cell('p', 'Format preview', 'hint'), preview, editor, add);
+      parts.push(cell('p', 'Format preview', 'hint'), preview,
+        cell('p', 'Set the separator for each boundary (for example “-” then “.”). A conditional rule uses an earlier segment’s base code; otherwise the default rule applies.', 'hint'),
+        editor, add);
     }
     byId('inputs').replaceChildren(...parts);
     const testControls = [];

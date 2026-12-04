@@ -56,3 +56,55 @@ test('a key-plan check identifies mapping gaps and does not pass an uncertain re
   assert.equal(results.failed.length, 1);
   assert.equal(results.notEvaluated.length, 2);
 });
+
+const allowed = value => ({ kind: 'allowed', value });
+const range = (min, max) => ({ kind: 'range', digits: 4, min, max });
+const segmented = segments => parseDrawingCheck({ field: 'number', kind: 'segments', segments });
+const detailedSegments = [
+  { name: 'Discipline', rule: allowed('A, S, M'), suffixes: 'X' },
+  { name: 'Sequence', separator: '-', rule: range(1100, 1800), suffixes: 'a, b, ALT, a',
+    conditions: [{ source: 0, values: 'S', rule: range(1000, 2000) },
+      { source: 0, values: 'A', rule: range(1000, 1999) }] },
+  { name: 'Location', separator: '-', rule: { kind: 'mask', value: '@###' }, suffixes: 'E' },
+  { name: 'Level', separator: '.', rule: allowed('5'), suffixes: 'UP' },
+  { name: 'Sheet', separator: '.', rule: allowed('0') },
+];
+
+test('mixed separators, conditional inclusive ranges and optional per-segment suffixes combine', () => {
+  const check = segmented(detailedSegments);
+  for (const value of ['S-2000-A100.5.0', 'S-2000A-A100.5.0', 'SX-1000ALT-A100E.5UP.0',
+    'A-1999B-A100.5.0', 'M-1800-A100.5.0', '  s–2000a–a100.5.0  ']) {
+    assert.equal(testDrawingCheck(check, value), '', value);
+  }
+  for (const [value, expected] of [
+    ['A-2000A-A100.5.0', /Sequence.*2000A.*between 1000 and 1999.*Discipline.*A/],
+    ['SX-2001A-A100.5.0', /Sequence.*2001A.*between 1000 and 2000.*Discipline.*S/],
+    ['M-2000-A100.5.0', /between 1100 and 1800/],
+    ['S-2000Z-A100.5.0', /suffix.*Z.*allowed suffixes/],
+    ['S-2000AA-A100.5.0', /suffix.*AA/],
+    ['S-2000-A100-5.0', /separator “\.” before Level/],
+    ['S-2000+A100.5.0', /separator “-” before Location/],
+    ['S-2000-A100.5.0.7', /extra characters/],
+    ['S-2000-A100.5.0A', /Sheet.*one of 0/],
+  ]) assert.match(testDrawingCheck(check, value), expected, value);
+
+  const restored = parseDrawingCheck(JSON.parse(JSON.stringify(check)));
+  assert.deepEqual(restored, check);
+  assert.equal(checkFormatPreview(restored.segments), '[DISCIPLINE](X)?-[0000](A|B|ALT)?-[@###](E)?.[LEVEL](UP)?.[SHEET]');
+  const results = evaluateDraftCheck(restored, [row('S-2000A-A100.5.0'), row('A-2000A-A100.5.0')]);
+  assert.equal(results.passed, 1);
+  assert.match(results.failed[0].reason, /when Discipline is “A”/);
+});
+
+test('literal separators and suffix code precedence are deterministic', () => {
+  const check = segmented([
+    { name: 'Discipline', rule: allowed('S, SX'), suffixes: 'X' },
+    { name: 'Sequence', separator: ' + ', rule: range(1000, 1999),
+      conditions: [{ source: 0, values: 'SX', rule: range(2000, 3000) }] },
+  ]);
+  assert.equal(testDrawingCheck(check, 'SX + 2000'), '');
+  assert.match(testDrawingCheck(check, 'SX + 1999'), /when Discipline is “SX”/);
+  assert.match(testDrawingCheck(check, 'SX+2000'), /␠\+␠/);
+  assert.throws(() => segmented([{ ...detailedSegments[0], suffixes: 'A-B' }]), /comma-separated suffixes/);
+  assert.throws(() => segmented([detailedSegments[0], { ...detailedSegments[1], separator: 'Letter' }]), /enter a separator/);
+});
