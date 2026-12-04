@@ -1,0 +1,35 @@
+Rebuild started at 13:46...
+1>------ Rebuild All started: Project: Doc_Control_Checker, Configuration: Release Any CPU ------
+1>
+1>> hdr-doc-control-checker@0.1.0 build:html
+1>> npm run build && node scripts/build-standalone.mjs
+1>
+1>
+1>> hdr-doc-control-checker@0.1.0 build
+1>> vite build
+1>
+1>[36mvite v8.4.0 [32mbuilding client environment for production...[36m[39m
+1>transforming...
+1>Γ£ô 65 modules transformed.
+1>rendering chunks...
+1>computing gzip size...
+1>dist/index.html                             37.19 kB Γöé gzip:   7.83 kB
+1>dist/assets/pdf.worker.min-CIqJB0yW.mjs  1,271.91 kB
+1>dist/assets/index-CWyQu8a3.css              26.25 kB Γöé gzip:   6.47 kB
+1>dist/assets/index-DTzPI0IT.js            1,656.14 kB Γöé gzip: 489.87 kB
+1>
+1>[33m[plugin builtin:vite-reporter]
+1>(!) Some chunks are larger than 500 kB after minification. Consider:
+1>- Using dynamic import() to code-split the application
+1>- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+1>- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+1>[32mΓ£ô built in 919ms[39m
+1>[36mvite v8.4.0 [32mbuilding client environment for production...[36m[39m
+1>transforming...
+1>Γ£ô 2 modules transformed.
+1>rendering chunks...
+1>[32mΓ£ô built in 202ms[39m
+1>Standalone HTML: release/DC_Wizard.html (14.1 MiB)
+1>Desktop HTML: C:\Users\RHARTIGAN\OneDrive - HDR, Inc\Desktop\DC_Wizard.html
+========== Rebuild All: 1 succeeded, 0 failed, 0 skipped ==========
+========== Rebuild completed at 13:46 and took 11.667 seconds ==========
