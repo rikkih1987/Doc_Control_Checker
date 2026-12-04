@@ -1,0 +1,442 @@
+VANDELAY PDF QC - TECHNICAL REBUILD SPECIFICATION
+Version: 1.0 reference capture | Prepared: 2026-12-04
+Source: Four user-provided PDF QC scripts (V3 browser HTML/JS, V3 Apps Script backend, legacy V1/V2 HTML, legacy V1/V2 Apps Script backend).
+Purpose: Preserve process, configuration, rules, algorithms, interfaces, evidence model, and known limitations so the tool can be rebuilt in another technology.
+IMPORTANT: This is a specification extracted from supplied source, not a certified statement that the deployed app behaves correctly. The pasted V3 HTML contains escaped template syntax and a few apparent transcription/syntax defects; verify against executable originals. No live PDF or DDI test was run.
+
+====================================================================
+1. PRODUCT SCOPE AND IMPLEMENTATIONS
+====================================================================
+A. CURRENT / NEWER: V3 local-first combined drawing PDF QC
+- Browser: HTML, CSS, JavaScript; PDF.js 3.11.174 for PDF text/rendering; JSZip 3.10.1 for ZIP exports.
+- Server: Google Apps Script; SpreadsheetApp for DDI read-only comparison and bootstrap configuration.
+- PDF and generated QC outputs remain local to browser; no Drive upload or DDI write in V3 functions shown.
+- Calibrated regions A, B, D, E, F, sheet-by-sheet checks, index X comparison, DDI audit, reports.
+B. LEGACY: V1/V2 upload-and-compare QC
+- Browser uploads project PDF and optional template as base64 to Apps Script; server stages in Drive _Vandelay_PDF_QC_Temp.
+- Drive Advanced service converts PDF to Google Doc temporarily for text extraction; converted Google Doc trashed after extraction; staged original PDFs are not shown being deleted.
+- Checks document-level signals and template fields; logs to PDF_QC_Log and PDF_QC_Issues.
+- Treat graphical requirements as MANUAL, not PASS.
+C. Shared design objective: evidence-backed drawing issue QA; V3 and legacy have DIFFERENT privacy/storage and check semantics. Do not accidentally merge them.
+
+====================================================================
+2. V3 END-TO-END WORKFLOW
+====================================================================
+1. Bootstrap: getPdfQcV3Bootstrap() returns version, schemaVersion, milestones, disciplines, checks, storagePolicy.
+2. User enters/selects Project, Milestone, Discipline, Package Date. Date defaults to local today (timezone-offset corrected).
+3. User chooses local QC folder (webkitdirectory), recursively represented as browser FileList. Only names containing whole word COMBINE or COMBINED after replacing '_' and '-' with spaces are candidates; PDFs only.
+4. Rank candidate combined PDFs, auto-select highest; manual override via 'Use PDF' or drag/drop PDF. Auto-fill package setup from filename where possible.
+5. Load page 1 automatically; restore locally saved calibration if available.
+6. Open QC flyout. For saved calibration, scan for first sheet index page, show that page, activate D for validation/redraw; otherwise draw zones on representative title-block page and D on index page.
+7. Save calibration in browser localStorage; run PDF QC.
+8. Iterate ALL PDF pages; extract PDF.js text items; inspect A/B/E/F for each page; detect index pages from whole-page text; parse D index matrix only on index pages.
+9. Cross-check every sheet against parsed index rows and X in selected milestone column; produce per-sheet PASS/WARN/FAIL and package issues.
+10. Build local manifest; show results; allow TXT manifest, HTML+TXT ZIP, or browser print-to-PDF report.
+11. Optional Phase 2: after Phase 1, paste DDI Google Sheet URL, select AE Drawing Index and exact issue column; read DDI read-only and compare PDF-present sheet numbers; append audit to in-memory manifest. Re-export report/package to include completed DDI audit.
+
+====================================================================
+3. V3 CONFIGURATION: MILESTONES / DISCIPLINES / CHECKS
+====================================================================
+Manifest schema: vandelay-pdf-qc-manifest/v1
+Server constant version: 3.7.1-phase1.7.1
+Browser manifest toolVersion: 3.0-phase1.7.5-index-ddi-fix
+Browser hero build label: BUILD 2.0.0 USER-2 BASE + VERIFIED FEATURES (labels differ; don't infer a single canonical version).
+
+Milestone tuples (id | display label | family | filename fix | type):
+SMO_DRAFT | SMO DRAFT | EP | SMO_DRAFT | DESIGN
+SMO_FINAL | SMO FINAL | EP | SMO | DESIGN
+65_EP | 65% EP DESIGN | EP | 65_EP | DESIGN
+95_EP | 95% EP DESIGN | EP | 95_EP | DESIGN
+IFP_EP | ISSUE FOR PERMIT - EP | EP | IFP_EP | PERMIT
+IFC_EP_DRAFT | ISSUE FOR CONSTRUCTION - EP DRAFT | EP | IFC_EP_DRAFT | IFC_DRAFT
+IFC_EP | ISSUE FOR CONSTRUCTION - EP | EP | IFC_EP | IFC
+30_BOP | 30% BOP DESIGN | BOP | 30_BOP | DESIGN
+65_BOP | 65% BOP DESIGN | BOP | 65_BOP | DESIGN
+95_BOP | 95% BOP DESIGN | BOP | 95_BOP | DESIGN
+IFP_BOP | ISSUE FOR PERMIT - BOP | BOP | IFP_BOP | PERMIT
+IFC_BOP_DRAFT | ISSUE FOR CONSTRUCTION - BOP DRAFT | BOP | IFC_BOP_DRAFT | IFC_DRAFT
+IFC_BOP | ISSUE FOR CONSTRUCTION - BOP | BOP | IFC_BOP | IFC
+
+Disciplines: GENERAL, ARCHITECTURE, CIVIL, STRUCTURAL, MECHANICAL, PLUMBING, ELECTRICAL, TELECOM, SECURITY, FIRE ALARM, FIRE PROTECTION, CONTROLS, SIGNAGE.
+
+Backend check definitions:
+- filename: PACKAGE, FAIL, combined PDF naming/project/milestone/discipline/COMBINED/date signals.
+- revision: SHEET, FAIL, zone A, revision row + milestone and date same row; IFC no previous rows.
+- phase: SHEET, FAIL, zone B, expected phase/status.
+- graphics: SHEET, WARN, zone C, scaffold only, NOT actively executed by V3 browser.
+- sheet_index: SET_AND_SHEET, FAIL, zone D, index milestone X cross-check.
+- sheet_id: SHEET, FAIL, zone E, title-block sheet identifier.
+- ifc_titleblock: SHEET, FAIL, zone B, only IFC/IFC_DRAFT, listed in profile but no separate executable browser IFC-specific check beyond revision rule and B phase check.
+- F sheet title is added by browser UI/logic, not listed in backend checks.
+
+V3 active required calibration keys = ['A','B','D','E','F']; C excluded. Some on-screen instructions still say A/B/C/D/E; those are stale/inconsistent.
+
+====================================================================
+4. LOCAL PDF DISCOVERY / FILENAME RULES
+====================================================================
+combinedNameMatch(name): /\bCOMBINE(?:D)?\b/i against name.replace(/[_\-]+/g,' ').
+Filter: /\.pdf$/i and combinedNameMatch.
+Candidate ranking:
+  score = 0
+  +100 if filename contains 'combined' (case-insensitive)
+  +20 if normalized filename contains normalized entered project
+  +10 if contains normalized discipline
+  +15 if contains any normalized milestone.id, milestone.fix, milestone.label
+  +8 if filename digits contain YYYYMMDD package date
+  +min(10, file.size / (25*1024*1024))
+Sort descending score; tie-break descending file size, then alphabetical filename.
+normalizeRankToken(v) = uppercase(remove all non [A-Z0-9]).
+Filename auto-fill:
+- Project = first token split on underscore/hyphen/whitespace, only if 3-12 alphanumeric chars.
+- Milestone = longest normalized id/fix/label signal contained in normalized filename.
+- Discipline = first longest matching normalized configured discipline.
+- Date intended to parse YYYY-M-D or YYYYMMDD. The pasted YYYY-M-D regex appears malformed; verify in executable original.
+Package naming check (checkPackageName):
+  n = normalizeToken(filename without .pdf)
+  required tokens = normalizeToken(project), normalizeToken(milestone.fix), normalizeToken('COMBINED')
+  missing = required tokens not substrings of n
+  PASS if none missing, else FAIL package issue.
+  NOTE: backend description mentions discipline and date, but executable checkPackageName only actually requires project, milestone.fix and COMBINED. This mismatch must be resolved in rebuild requirements.
+normalizeToken(s) = uppercase; replace [%_\-–—]+ with spaces; collapse whitespace.
+
+====================================================================
+5. PDF RENDERING / ZONE GEOMETRY
+====================================================================
+PDF.js worker: pdf.worker.min.js 3.11.174.
+Large local PDF loading: custom PDFDataRangeTransport(file.size, null, false); requestDataRange(begin,end) => file.slice(begin,end).arrayBuffer() => Uint8Array => onDataRange. getDocument({range,length:file.size,disableAutoFetch:true,disableStream:true,rangeChunkSize:1048576}); fallback getDocument({data:new Uint8Array(await file.arrayBuffer())}).
+Calibration page rendered with viewport = page.getViewport({scale: calFitScale*calZoom}), clamp overall scale to [0.2,6].
+Fit scale = clamp((stageWidth - 36)/pageWidthAtScale1, 0.35, 2.25), stageWidth=max(520,min(1100,window.innerWidth-455)).
+Zoom buttons: calZoom = clamp(round((calZoom +/- 0.25)*100)/100,0.5,4).
+Ctrl+wheel factor = 1.12 for wheel up, 1/1.12 for down; calZoom clamped 0.5..4; scroll offset adjusted to keep cursor point stable.
+Zone coordinate model: normalized page rectangle {x,y,w,h,page}; x,y are top-left fractions of displayed canvas width/height; 0..1. Draw start/end pointer positions divided by overlay bounds; reject width or height <0.008. Zone overlay and labels drawn in percentages. 'page' saved but zoneItems currently applies the same normalized rectangles to all pages, regardless of stored page.
+Zone extraction for PDF.js text item it:
+  tx = pdfjsLib.Util.transform(viewport.transform, it.transform)
+  x = tx[4]/viewport.width
+  yBase = tx[5]/viewport.height
+  w = max(0.001, abs(it.width*viewport.scale)/viewport.width)
+  h = max(0.002, abs((it.height || hypot(tx[2],tx[3]) || 0)*viewport.scale)/viewport.height)
+  left=x; right=x+w; top=yBase-h; bottom=yBase+0.25*h
+  cx=left+w/2; cy=(top+bottom)/2
+  INCLUDE item iff cx in [zone.x,zone.x+zone.w] and cy in [zone.y,zone.y+zone.h].
+  Sort by cy unless |cy difference|<=0.004, then by x.
+Line grouping: sort items by cy,x; median item height medH; tolerance=max(0.004,min(0.018,medH*0.75)); assign to first line with |line.y-item.cy| <= max(tolerance,item.h*0.65); line.y = average item cy; sort line items x; join text with spaces.
+Limitations: selectable PDF text required; OCR absent; rotated/split glyphs, page crop/rotation, differing title-block layouts and fonts may affect coordinate extraction. A box on one sheet orientation may not generalize to all sheets.
+Calibration storage keys:
+ 'vandelay_pdfqc_cal_'+safeName(project||'PROJECT')+'_'+safeName(discipline||'GENERAL')
+ 'vandelay_pdfqc_cal_LAST_USED'
+ 'vandelay_pdfqc_cal_DEFAULT'
+Saved payload: {version:2,zones,savedAt,project,discipline}. Session memory preferred; then project-specific, LAST_USED, DEFAULT. save writes all three. Clear removes project-specific only, preserving fallbacks. No project/milestone/geometry fingerprint validation in saved payload.
+
+====================================================================
+6. V3 CHECK A: REVISION BLOCK
+====================================================================
+Input: zone A extracted lines, milestone object, packageDate YYYY-MM-DD.
+Revision candidate lines: keep lines with date-like text or tokens SMO, ##%, ISSUE FOR, IFP, IFC, DESIGN, CONSTRUCTION, PERMIT, REV. Trailing isolated revision code after certain keywords stripped.
+looksLikeDate(row) intended to recognise YYYY-MM-DD / YYYY/M/D / YYYY.M.D and M/D/YY variants; pasted second branch regex appears malformed and should be corrected/tested.
+Aliases: milestone.label, milestone.fix, label without '- EP'/'- BOP' suffix; for IFC add ISSUE FOR CONSTRUCTION/IFC; IFC_DRAFT add ISSUE FOR CONSTRUCTION/IFC DRAFT; PERMIT add ISSUE FOR PERMIT/IFP. Normalize with normalizeToken.
+rowHasMilestone(row,m) = any alias is substring of normalized row.
+dateVariants(YYYY-MM-DD) = [YYYY-MM-DD, MM/DD/YYYY, MM/DD/YY, MM-DD-YYYY] after normalizeToken.
+rowHasDate(row,date) = any normalized date variant is substring of normalized row.
+inspectRevision:
+  rows = parseRevisionRows(zoneA.lines)
+  if rows empty => FAIL 'No revision rows detected'
+  matched = FIRST row satisfying rowHasMilestone
+  if none => FAIL expected milestone missing
+  if NOT rowHasDate(matched,packageDate) => FAIL date not on SAME matched revision row
+  if milestone.type == 'IFC':
+     dated = rows.filter(looksLikeDate)
+     prior = dated.filter(row => row !== matched)
+     if prior.length > 0 => FAIL 'IFC cannot retain previous revisions'
+  else => PASS.
+Evidence includes all parsed revision rows, matched row and reason.
+CRITICAL nuances: First matching row is used, so later correct row can be ignored. String equality used to exclude matched row, so identical duplicated revision rows may be missed. IFC_DRAFT does NOT activate no-prior-revisions restriction. Date matching is format-limited. No check that revision value itself equals an expected revision code in V3.
+
+====================================================================
+7. V3 CHECK B: PHASE / PROJECT STATUS
+====================================================================
+Input zone B text and milestone.
+B PASS if any milestoneAliases(milestone) normalized string occurs in normalized B text; else FAIL.
+Evidence: expected milestone label; actual B extracted text; reason.
+No explicit separate IFC title-block condition implemented beyond this B alias check.
+
+====================================================================
+8. V3 CHECK E: SHEET NUMBER / ID
+====================================================================
+Read calibrated E zone (NOT a fixed assumed sheet-number format).
+1. zoneLineObjects(E.items), preserving PDF text positions.
+2. If line contains label token SHEET / SHEET NUMBER / SHEET NO / DRAWING / DRAWING NUMBER etc., concatenate subsequent tokens until next field label or prohibited status/phase words; clean label prefix; return first usable value.
+3. Else collect line text (<=50 chars) and item text (<=40 chars) from E, excluding standalone labels, punctuation, and words like PHASE, DESIGN, PROJECT, STATUS, SCALE, REVISION, DRAWN, CHECKED, DESIGNED.
+4. Deduplicate; rank candidates: containing a digit first; compact /^[A-Z0-9][A-Z0-9._\/-]*$/ next; shorter first. Return first.
+5. Last resort: search entire page for explicit SHEET NUMBER / DRAWING NUMBER label followed by 1-40 char alphanumeric/punctuation identifier.
+6. If no value => FAIL; fallback sheet label 'PAGE n' for display.
+normalizeSheet key for index comparison: uppercase then remove every non [A-Z0-9].
+Potential false positives: fallback full-page label may violate intended zone-only boundary; short numeric fields may win over correct ID; no uniqueness validation; later index reconciliation can overwrite E extraction.
+
+====================================================================
+9. V3 CHECK F: SHEET TITLE
+====================================================================
+For each extracted line in F, remove leading SHEET TITLE / SHEET NAME / DRAWING TITLE / TITLE labels, skip label-only lines; concatenate remaining lines with spaces; fallback raw F text.
+PASS if extracted nonempty; FAIL otherwise.
+normalizeSheetTitle: uppercase; normalize dashes; strip SHEET TITLE/NAME or DRAWING TITLE labels; replace non-alphanumeric with spaces; collapse spaces.
+NOTE: normalized title is recorded as diagnostic evidence, but no actual expected-title or DDI title equality comparison is performed.
+
+====================================================================
+10. V3 CHECK D: INDEX DISCOVERY / X MATRIX
+====================================================================
+Index page detection from entire page text:
+  /\b(?:SHEET|DRAWING|PROJECT\s+SHEET)\s+INDEX\b/i OR /\bSHEET\s+LIST\b/i.
+D is parsed ONLY on index pages. D zone must encompass sheet-number header, milestone header, sheet rows and X columns.
+Milestone markers:
+- ids starting 95_: ['95%','95']; 65_: ['65%','65']; 30_: ['30%','30']
+- SMO_DRAFT: ['SMO DRAFT']; SMO_FINAL: ['SMO FINAL','SMO']
+- IFP_: ['IFP','PERMIT']
+- IFC: draft => ['IFC DRAFT','CONSTRUCTION DRAFT']; otherwise ['IFC','CONSTRUCTION']
+- otherwise [milestone.label].
+Header search: score PDF items matching normalized milestone marker or alias, including partial and paired nearby items. Exact match base 240+length, partial base 150+min(lengths), paired base 180+min(lengths); add +30 if header item cy in top 62% of D; +25 if item cx in right 45% of D. Return best header x.
+Sheet-number header: match SHEET NUMBER / SHEET NO / SHEET # / DRAWING NUMBER / DRAWING NO; or reconstruct SHEET + NUMBER from neighboring text items in one line. If absent => matrix unusable.
+Body: items with cy > sheetHeader.cy + max(0.001, item.h*0.15).
+Sheet first-column region:
+  left = max(0, D.x - 0.008)
+  sheetRight = min(milestoneHeader.x - D.w*0.08, D.x + D.w*0.36)
+  firstCol = body items with cx in [left,sheetRight).
+For each seed in firstCol:
+  id = cleanSheetValue(seed.text); require digit, length<=45, exclude header/grand total prefixes.
+  rowTol = max(0.006,min(0.018,D.h*0.028))
+  xTol = max(0.016,min(0.045,D.w*0.055))
+  sameRow = all D items where abs(item.cy-seed.cy)<=rowTol
+  xmarks = sameRow items whose trimmed text matches /^(?:X|✓|✔)$/i
+  nearest = xmark with minimum abs(xmark.cx - milestoneHeader.x)
+  hasX = nearest exists AND abs(nearest.cx - milestoneHeader.x)<=xTol
+  record {sheetNumber,key,hasX,page,row,rowY,headerX,xPositions}.
+Dedup index rows by normalized sheet key, preferring row with X.
+Matrix usable iff at least one parsed row.
+Cross-check each PDF sheet:
+- If sheet ID absent or PAGE n => WARN.
+- If no usable index matrices => WARN.
+- If sheet key absent from all usable index rows => FAIL.
+- If any matching index row hasX => PASS.
+- Otherwise => FAIL (listed, no X under chosen milestone).
+If NO index page found => package-level WARN.
+If index page found but matrix unusable => package-level WARN per matrix.
+Potential issue: index page itself also gets D cross-check as a sheet; no N/A exclusion. Header detection uses approximate matching and can pick wrong columns; a mark may be in a nearby column. The implementation contains unused helpers indexSheetValueFromRow and groupIndexRowsByY; do not mistake them for active parser. Only text 'X' or tick glyphs count; graphic-drawn X marks will not.
+
+====================================================================
+11. SHEET ID RECONCILIATION AND OVERALL STATUS
+====================================================================
+After all pages, flatten usable index entries. For each NON-index sheet whose extracted sheet key is not in index:
+- normalize entire page text to alphanumeric uppercase;
+- find index entries with key length >=4 that appear as substring of normalized whole-page text;
+- deduplicate matching keys;
+- if EXACTLY ONE match, overwrite sheet.sheetNumber with that index entry's sheet number; modify E evidence found/detail.
+This can mask an incorrect E extraction; E PASS/FAIL status is not recomputed after overwrite.
+Each sheet's evidence includes E, F, A, B, D (plus extraction warning on failure).
+Sheet status = FAIL if ANY applicable evidence FAIL; else WARN if ANY WARN; else PASS. Package naming issues are package-level and not included in sheet status.
+issues = all sheet evidence FAIL/WARN plus package/index warnings and filename failure.
+checks: sheetsScanned, sheetPass, sheetWarn, sheetFail, fail, warn, passEvidence; packageName status.
+No separate overall PASS/FAIL field in manifest; UI run badge based on fail/warn counts.
+
+====================================================================
+12. PHASE 2 DDI AUDIT - SERVER RULES
+====================================================================
+Apps Script calls:
+ getPdfQcV3DdiStructure(ddiUrl, preferredTabName)
+ auditPdfQcManifestAgainstDdi(manifest, ddiUrl, {tabName,issueColumn})
+
+Open DDI: SpreadsheetApp.openByUrl; preferred tab exact case-insensitive, else first tab matching /ae\s*drawing\s*index/i; else error. Read first min(lastRow,3000) rows and min(lastColumn,150) columns as DISPLAY VALUES.
+Header discovery: scan first 35 rows; first cell whose normalized header exactly matches 'sheet no', 'sheet no.', 'sheet number', 'sheet #', 'drawing no', 'drawing number', 'sheet' is sheet-number column; capture its row as headerRow. Also detect 'discipline', 'sheet title'/'drawing title'/'title', 'native model file name'. dataStartRow=headerRow+1.
+Issue columns: start after native model column, else sheet title, else sheet number; inspect headerTop=max(0,headerRow-10) through headerBottom=headerRow-1 inclusive. For each candidate column, join unique nonempty header values as label, first date-looking value as issue date; ignore columns with neither.
+Date-looking regex includes YYYY-M-D, M-D-YY-ish, and Month D, YYYY; exact expression in source looks imperfect and should be validated.
+User chooses issue column NUMBER (1-based); server requires it to appear among discovered issue columns.
+DDI sheet key normalization: uppercase, normalize en/em dash, remove whitespace, remove everything except letters/digits/dot/hyphen, then remove dot/underscore/hyphen. Equivalent final key = uppercase alphanumerics for typical IDs.
+DDI status classification:
+  empty => BLANK
+  DEL / DELETE / DELETED => DELETE
+  FRO / FOR REFERENCE ONLY / REFERENCE ONLY => FRO
+  O / X / REV / ISSUE / ISSUED / YES / Y => ISSUE
+  embedded whole-word DEL => DELETE
+  embedded FRO / FOR REFERENCE ONLY => FRO
+  standalone O / X / REV surrounded by whitespace/bounds => ISSUE
+  otherwise OTHER.
+Build PDF dictionary from manifest.sheets, ignoring empty and PAGE n; aggregate duplicate PDF pages by normalized sheet key.
+Build DDI dictionary from dataStartRow to last scanned row; last row for a duplicate sheet key WINS (no duplicate warning).
+For EACH unique PDF-present sheet only:
+  DDI row missing => FAIL, PDF_PRESENT_DDI_MISSING
+  DDI DELETE => FAIL, DELETED_BUT_IN_PDF
+  DDI ISSUE => PASS, VERIFIED
+  DDI FRO => PASS, PDF_PRESENT_DDI_FRO
+  DDI BLANK/OTHER => FAIL, PDF_PRESENT_NOT_MARKED_TO_ISSUE.
+Do NOT append DDI-only sheets; DDI omission from combined PDF is outside this audit's scope.
+Counts aggregate PASS/WARN/FAIL and result codes. Audit payload {status:'COMPLETE',auditedAt,ddiSpreadsheetName,ddiSpreadsheetId,ddiTabName,scope:'PDF_SHEETS_ONLY',issueColumn,issueColumnLetter,issueLabel,issueDate,legend,counts,results}.
+Legend issue O/REV/X; delete DEL; reference FRO; future BLANK.
+DDI URL, tab, selected column, label persisted in localStorage key 'vandelay_pdfqc_ddi_run_config' for reuse across PDF runs. DDI is read-only, no write.
+IMPORTANT: browser may enable Audit DDI after Load DDI even before a column is selected, but runDdiAudit validates and stops. Also stale persisted issue column can be applied to a changed DDI; rebuild should bind selection to spreadsheet ID/tab/header fingerprint.
+
+====================================================================
+13. V3 OUTPUTS AND DATA CONTRACT
+====================================================================
+Manifest object fields:
+ schemaVersion, toolVersion, createdAt, startedAt, completedAt,
+ project, milestone, milestoneId, milestoneFamily, milestoneType, milestoneFix,
+ discipline, packageDate, package, packageBytes, packageLastModified,
+ pageCount, qcScope, storage, calibration, indexPages, indexMatrices,
+ checks, sheets, evidence, issues, ddiAudit.
+Sheet record: {page,sheetNumber,sheetTitle,indexPage,status,evidence,zones}.
+Evidence row: {page,sheetNumber,area,severity,check,expected,found,detail,revisionRows}.
+Index matrix: {page,usable,header,entryCount,reason,entries}.
+Initial ddiAudit: {status:'NOT_RUN',phase:2,purpose:...}; after audit replaced with COMPLETE result.
+Local TXT manifest: 'VANDELAY PDF QC MANIFEST' + separator + JSON.stringify(manifest,null,2).
+Local ZIP: <project>_<milestoneId>_<discipline>_QC_MANIFEST.txt; ..._QC_REPORT.html; LOCAL_ONLY_NOTICE.txt. JSZip DEFLATE level 6.
+PDF report: browser window opened with generated HTML, then window.print(); user chooses Save as PDF. No server-side PDF binary generation.
+Report contains package metadata, sheet counts, index count, package checks, optional DDI section (only if status COMPLETE), per-sheet checks, found text and revision rows.
+Local storage statement applies to V3 PDF/report/manifest, not to DDI source Sheet, which is read by server.
+
+====================================================================
+14. LEGACY V1/V2 PROCESS AND CHECK RULES
+====================================================================
+Frontend fields: projectName, milestone, expectedRevision, expectedPhase; project PDF required; template PDF optional; side-by-side Google Drive iframe previews; Run PDF QC; Print/Save Report.
+Upload: FileReader.readAsDataURL => base64; google.script.run.stageVandelayPDFQCUploadV21({fileName,base64}); server base64Decode, Utilities.newBlob, folder.createFile; returns Drive fileId and preview URL.
+Execution: runStagedVandelayPDFQCV21({fileId,templateFileId,expectedRevision,expectedPhase,projectName,milestone}) => qcVandelayPDFV2.
+Server: setupVandelayPDFQCV1 creates PDF_QC_Log and PDF_QC_Issues tabs. DriveApp.getFileById; extractVandelayPDFTextV1_ converts PDF via Drive.Files.create({name:'_QC_'+fileName,mimeType:'application/vnd.google-apps.document'},file.getBlob(),{fields:'id,name,mimeType'}); wait 800ms; DocumentApp.openById(...).getBody().getText(); truncate to MAX_EXTRACT_CHARS=250000; trash converted Doc in finally. If Advanced Drive missing, status ADVANCED_DRIVE_SERVICE_REQUIRED; on failure PDF_CONVERSION_FAILED.
+Legacy QC evaluation:
+- PDF_TEXT_EXTRACTION: PASS iff extractionStatus == PDF_TEXT_CONVERTED, else FAIL and return early.
+- REVISION_BLOCK_PRESENT: PASS iff extracted lines match revision / rev / revision description / revision date; else FAIL.
+- EXPECTED_REVISION: if supplied, PASS iff normalized full PDF text contains normalized expected revision as substring; else FAIL. If not supplied WARN.
+- PHASE_FIELD_PRESENT: PASS if phase / issue for / issued for / design development / construction documents / IFC / percentage signal found; else WARN.
+- EXPECTED_PHASE: if supplied, PASS iff normalized PDF text contains normalized expected phase; else FAIL; if absent WARN.
+- SHEET_NUMBER: PASS if sheet-number label or pattern [A-Z]{1,3}-?digits appears; else WARN.
+- SHEET_TITLE: PASS if 'sheet title' or 'drawing title' appears; else WARN.
+- PROJECT_NUMBER: PASS if project-number label appears; else WARN.
+- ISSUE_DATE: PASS if issue/revision/date-issued label appears; else WARN.
+- GRAPHICS: retrieve approved source passages via searchVandelayDocumentsV3 if available, else V22, across four graphics/title-block search phrases; extract sentences containing BOTH a graphic-related term and obligation word (shall/must/required/should/do not/not allowed/ensure/verify/check). Up to 8 MANUAL checks; if none, one generic MANUAL check.
+- TEMPLATE_COMPARISON: if template text supplied, detect six template signal patterns (Revision, Phase/Issuance, Sheet Number, Sheet Title, Project Number, Issue Date); if signal occurs in template but not project PDF, add to missingSignals; WARN if any missing, otherwise PASS. If no template text, MANUAL.
+- Recompute counts after template check; overall FAIL if any FAIL, else REVIEW if WARN or MANUAL, else PASS.
+- Potential problem sheets: regex /\b[A-Z]{1,4}[-.]?\d{2,4}(?:\.\d+)?\b/g across entire extracted PDF text; dedupe up to 200. Assign ALL document-level FAIL/WARN/MANUAL checks to EACH candidate sheet. This is a heuristic, NOT real per-page verification.
+- Logging: PDF_QC_Log append qcId UUID, timestamp, file IDs, expected fields, status, counts, JSON result, user email. PDF_QC_Issues append each problem-sheet/check combination; if no sheet candidates, append document-level issues.
+Legacy constants: VERSION '2.0'; LOG_SHEET 'PDF_QC_Log'; ISSUES_SHEET 'PDF_QC_Issues'; TEMP_FOLDER_NAME '_Vandelay_PDF_QC_Temp'; MAX_STANDARD_RESULTS 12; MAX_EXTRACT_CHARS 250000.
+Legacy source search depends on functions searchVandelayDocumentsV3 or searchVandelayDocumentsV22 from other supplied modules.
+Legacy temp folder under CONFIG.VANDELAY_SOURCE_ROOT_FOLDER_ID if configured, otherwise Drive root. Staged originals remain unless separately cleaned up; not local-only.
+
+====================================================================
+15. KEY FUNCTIONS / REBUILD MODULE MAP
+====================================================================
+V3 browser entry points:
+ boot, applyBootstrap, renderProfile, wireFileInput, wireFolderInput,
+ loadSelectedFolderFiles, combinedNameMatch, parsePackageSetupFromCombinedName,
+ rankDiscoveredPdfs, setFile, openLargeLocalPdf,
+ loadCalibrationPage, renderCalibrationPage, wireZoneLayer,
+ zoneItems, zoneLineObjects, zoneLines, previewActiveZone,
+ calibrationComplete, saveCalibration, loadSavedCalibration,
+ runQc, inspectRevision, inspectBaseSheetZones, extractSheetNumber,
+ extractSheetTitle, isIndexPage, findMilestoneColumn, parseIndexMatrix,
+ indexEvidenceForSheet, checkPackageName, renderResults,
+ loadDdi, runDdiAudit, renderDdiAudit, buildLocalHtmlReport,
+ savePdfReport, downloadQcPackage, downloadManifest.
+V3 server public:
+ getPdfQcV3Bootstrap, validatePdfQcManifestV1,
+ getPdfQcV3DdiAuditCapability, getPdfQcV3DdiStructure,
+ auditPdfQcManifestAgainstDdi.
+V3 server private helpers:
+ detectPdfQcV3DdiLayout_, detectPdfQcV3DdiIssueColumns_,
+ classifyPdfQcV3DdiStatus_, normalizePdfQcV3SheetNumber_,
+ normalizePdfQcV3Header_, looksLikePdfQcV3Date_, columnToLetterPdfQcV3_.
+Legacy public:
+ setupVandelayPDFQCV1, uploadAndQcVandelayPDFV1,
+ stageVandelayPDFQCUploadV21, uploadAndQcVandelayPDFV2,
+ qcVandelayPDFV1, qcVandelayPDFV2, runStagedVandelayPDFQCV21,
+ getVandelayPDFQCReportV2.
+Legacy test functions:
+ testVandelayPDFQCV1_Parser, testVandelayPDFQCV1_Standards,
+ testVandelayPDFQCV2_TemplateCompare.
+
+====================================================================
+16. RULES MATRIX FOR PORTING TO A SMARTER TOOL
+====================================================================
+Rule ID | Scope | Input | Condition | Failure result
+PKG-01 | Package | filename/project/milestone | normalized project, fix, COMBINED all present | FAIL
+CAL-01 | Setup | A/B/D/E/F rectangles | all 5 defined with w,h>0 | block QC
+REV-01 | Sheet | A revision rows | at least one candidate revision row | FAIL
+REV-02 | Sheet | A + milestone | first matching milestone row exists | FAIL
+REV-03 | Sheet | A + date | same matched row contains package date variant | FAIL
+REV-04 | Sheet IFC only | A | no other dated revision rows | FAIL
+PHASE-01 | Sheet | B | contains milestone alias | FAIL
+ID-01 | Sheet | E / optional full-page fallback | usable sheet number extracted | FAIL
+TITLE-01 | Sheet | F | usable title extracted | FAIL
+INDEX-01 | Set | whole PDF text | index page discoverable | WARN
+INDEX-02 | Index | D | milestone header and sheet rows parsed | WARN
+INDEX-03 | Sheet | E ID vs D rows | sheet ID present in index | FAIL, or WARN if index unavailable
+INDEX-04 | Sheet | D | selected milestone column X/tick on matching row | FAIL
+DDI-01 | PDF sheet | DDI | matching DDI sheet row exists | FAIL
+DDI-02 | PDF sheet | DDI | status not DELETE | FAIL
+DDI-03 | PDF sheet | DDI | status ISSUE or FRO | FAIL otherwise
+GRAPH-01 | Sheet | graphical PDF | V3 C scaffold only | NOT IMPLEMENTED
+LEG-01 | Legacy PDF | converted text | text extraction successful | FAIL
+LEG-02 | Legacy PDF | text | revision field signal present | FAIL
+LEG-03 | Legacy PDF | text | expected revision substring | FAIL / WARN if unspecified
+LEG-04 | Legacy PDF | text | phase signal / expected phase | WARN / FAIL
+LEG-05 | Legacy PDF | text | identity/date field signals | WARN
+LEG-06 | Legacy PDF | template text | all six signals that occur in template also occur in project | WARN / MANUAL if no template
+LEG-07 | Legacy PDF | standards | graphic obligations identified | MANUAL.
+
+====================================================================
+17. IMPLEMENTATION RISKS / GAPS TO PRESERVE EXPLICITLY
+====================================================================
+1. No OCR: scanned PDFs may fail all text-based checks.
+2. Calibration rectangles use normalized geometry, not semantic field detection; heterogeneous sheet sizes/orientations/title blocks can break extraction.
+3. Index parser relies on text-item coordinates and literal X/tick text; graphic X marks may be missed.
+4. Filename rule's code does not enforce discipline/date despite UI/check description.
+5. Zone C graphic integrity is not executed in V3.
+6. IFC titleblock requirement listed in backend profile but not implemented as a distinct browser rule.
+7. V3 revision matching checks first milestone row; date regex and filename date regex in pasted source need verification.
+8. DDI audit intentionally excludes DDI-only sheets; it does NOT prove all scheduled deliverables were included.
+9. DDI duplicate sheet IDs silently overwrite previous row; PDF duplicate sheet IDs aggregate pages without warning.
+10. DDI FRO is PASS when present in PDF by explicit rule, even if a future policy might differ.
+11. Sheet title is extracted, not compared against DDI or approved index title.
+12. E sheet ID may be replaced by index reconciliation without rerunning E validation.
+13. V3's server manifest validator checks only schema/project/milestone/package; browser does not call it before DDI audit in supplied code.
+14. V3 reports can be saved before DDI audit; exported content reflects current in-memory manifest at download time.
+15. Browser localStorage may be unavailable in Apps Script iframe; memory fallback lasts only session.
+16. V3 DDI connection sends manifest and DDI URL to Apps Script backend, but not the source PDF binary. Clarify data governance for manifest content.
+17. Legacy Drive uploads are not automatically deleted in supplied code; cleanup policy needed.
+18. Legacy PDF-to-Google-Doc conversion may reorder/lose title-block text and geometry.
+19. Legacy 'potential problem sheets' assigns document-level issues to every regex candidate, not actual per-sheet defects.
+20. Browser UI version labels and internal versions are inconsistent; use explicit semantic release management.
+21. Pasted V3 code includes escaped backticks/interpolations and apparent malformed regexes; reconstruct from original executable source before treating exact syntax as authoritative.
+
+====================================================================
+18. SUGGESTED REBUILD ARCHITECTURE (RECOMMENDATION, NOT EXISTING CODE)
+====================================================================
+A. Package intake: local folder/PDF selection, immutable file fingerprint, filename parser, package metadata confirmation.
+B. PDF intelligence: text geometry extraction, optional OCR, rotation/crop-aware coordinates, page classification and template/layout clustering.
+C. Calibration profiles: versioned, discipline/title-block/template-specific zones, test preview, confidence and manual override.
+D. Rule engine: each rule has ID, scope, applicability, inputs, predicate, expected value, observed value, severity, confidence, evidence coordinates, and version.
+E. Index intelligence: detect header grid, milestone column, sheet row and literal/graphical marks; include confidence and visual evidence crop.
+F. DDI connector: read-only, explicit issue-column mapping and spreadsheet fingerprint; bidirectional completeness option as SEPARATE rule, never silently change existing PDF-driven semantics.
+G. Reporting: machine-readable JSON schema, human-readable HTML/PDF, audit provenance, deterministic repeatability.
+H. Validation: golden test PDFs for EP/BOP/IFP/IFC, scanned, rotated, mixed-size, missing dates, split text, graphic X, duplicates, and malformed DDI.
+I. Smart assistance: propose candidate field values and explanations, but keep deterministic rule predicates and evidence-based FAIL/PASS; allow REVIEW/UNVERIFIABLE instead of guessing.
+
+Recommended test fixtures (expected outcomes):
+- Correct design package A/B/E/F + index X => all PASS.
+- A milestone and date on DIFFERENT rows => REV-03 FAIL.
+- IFC with two dated revision rows => REV-04 FAIL.
+- Index page present but no milestone header => INDEX-02 WARN.
+- Sheet in PDF but absent from index => INDEX-03 FAIL.
+- Sheet in index but X under wrong milestone => INDEX-04 FAIL.
+- Sheet in PDF, DDI DEL => DDI-02 FAIL.
+- Sheet in PDF, DDI FRO => DDI-03 PASS.
+- Sheet in PDF, DDI blank => DDI-03 FAIL.
+- DDI sheet absent from PDF => NO RESULT under current PDF-driven semantics.
+- Scanned title block => UNVERIFIABLE/FAIL according to existing E/F/A/B extraction rules, never invented PASS.
+
+====================================================================
+19. REBUILD PRIORITY / DEFINITION OF DONE
+====================================================================
+1. Capture exact original executable V3 files and representative PDFs/DDIs.
+2. Lock down rule semantics above with acceptance tests, especially filename, revision date, index X, DDI FRO/DEL and IFC.
+3. Implement a typed manifest and versioned rule registry.
+4. Reproduce V3 local-only PDF processing and DDI read-only audit.
+5. Compare new tool against old tool on same test fixtures and preserve per-rule evidence.
+6. Add smarter OCR/field recognition only behind confidence and explicit review states.
+7. Add missing graphics, IFC-specific and bidirectional DDI checks only as NEW versioned rules with approved business definitions.
+
+END OF REFERENCE SPECIFICATION
