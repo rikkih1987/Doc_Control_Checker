@@ -304,3 +304,76 @@ test('two lead team changes from the same starting point are held until explicit
   assert.equal(after.team.find(person => person.id === 'Alex').name,'Alex Morgan');
   await assert.rejects(writeSharedReviewEvent(folder,pack,edit('Stale change')), /shared item changed/);
 });
+
+const roles = [
+  {id:'lead-alex',name:'Alex Morgan',role:'lead',active:true},
+  {id:'lead-priya',name:'Priya Shah',role:'lead',active:true},
+  {id:'review-sam',name:'Sam Taylor',role:'reviewer',active:true},
+];
+
+async function rolesFixture() {
+  const folder = new Directory();
+  const {pack} = await publishSharedReview(folder,{snapshot,lead:'lead-alex',team:structuredClone(roles)});
+  return {pack,folder,other:new Directory(folder.store,folder.behavior)};
+}
+
+test('multiple Leads have the same assignment and conflict resolution rights without sharing a name', async () => {
+  const {pack,folder,other} = await rolesFixture();
+  await writeSharedReviewEvent(folder,pack,{kind:'assign',actor:'lead-priya',sheetKey:b,assignee:'review-sam'});
+  await assert.rejects(writeSharedReviewEvent(other,pack,{kind:'assign',actor:'review-sam',sheetKey:b,assignee:'lead-alex'}),/Invalid assignment/);
+  await Promise.all([
+    writeSharedReviewEvent(folder,pack,decision('review-sam',b)),
+    writeSharedReviewEvent(other,pack,decision('lead-alex',b,'reject')),
+  ]);
+  const clash = (await readSharedReview(folder)).conflicts[0];
+  const resolution = await writeSharedReviewEvent(other,pack,{...decision('lead-priya',b,'return'),resolve:clash.events.map(event => event.id)});
+  const next = await readSharedReview(folder,{verify:true});
+  assert.equal(next.conflicts.length,0);
+  assert.equal(next.decisions[sharedDecisionKey(b,'test-issue')].id,resolution.id);
+  assert.equal(resolution.actorName,'Priya Shah');
+  assert.deepEqual(next.team,roles);
+});
+
+test('a lead can change roles, but the last active lead cannot be demoted or removed', async () => {
+  const {pack,folder} = await rolesFixture();
+  const split = roles.map(person => person.id === 'lead-alex' ? {...person,role:'reviewer'} : person);
+  const prior = await writeSharedReviewEvent(folder,pack,{kind:'assign',actor:'lead-alex',sheetKey:a,assignee:'review-sam'});
+  const change = await writeSharedReviewEvent(folder,pack,{kind:'team',actor:'lead-priya',team:split,basis:null});
+  await assert.rejects(writeSharedReviewEvent(folder,pack,{kind:'assign',actor:'lead-alex',sheetKey:b,assignee:'review-sam'}),/Invalid assignment/);
+  await assert.rejects(writeSharedReviewEvent(folder,pack,{kind:'team',actor:'lead-priya',
+    team:split.map(person => ({...person,role:'reviewer'})),basis:change.id}),/at least one active Lead reviewer/);
+  const stale = {...prior,id:'old-lead-write-123',sheetKey:b};
+  const read = deriveSharedReview(pack,[prior,change,stale]);
+  assert.equal(read.assignments[a],'review-sam');
+  assert.equal(read.assignments[b],undefined);
+  assert.match(read.held[0].reason,/role changed/);
+  assert.equal(read.team.find(person => person.id === 'lead-alex').role,'reviewer');
+  assert.equal(read.pack,undefined); // Projection does not rewrite the published baseline.
+  assert.equal(pack.team[0].role,'lead');
+});
+
+test('concurrent role changes show the last agreed roster until a lead resolves them', async () => {
+  const {pack,folder,other} = await rolesFixture();
+  const promoted = roles.map(person => person.id === 'review-sam' ? {...person,role:'lead'} : person);
+  const promote = await writeSharedReviewEvent(folder,pack,{kind:'team',actor:'lead-priya',team:promoted,basis:null});
+  const left = promoted.map(person => person.id === 'lead-alex' ? {...person,name:'Alex M'} : person);
+  const right = promoted.map(person => person.id === 'lead-priya' ? {...person,name:'Priya S'} : person);
+  await Promise.all([
+    writeSharedReviewEvent(folder,pack,{kind:'team',actor:'lead-alex',team:left,basis:promote.id}),
+    writeSharedReviewEvent(other,pack,{kind:'team',actor:'review-sam',team:right,basis:promote.id}),
+  ]);
+  const conflict = await readSharedReview(folder);
+  assert.equal(conflict.teamHead.id,promote.id);
+  assert.deepEqual(conflict.team,promoted);
+  const resolved = await writeSharedReviewEvent(other,pack,{kind:'team',actor:'review-sam',
+    team:right,resolve:conflict.conflicts[0].events.map(event => event.id)});
+  const next = await readSharedReview(folder);
+  assert.equal(next.teamHead.id,resolved.id);
+  assert.deepEqual(next.team,right);
+  assert.equal(next.conflicts.length,0);
+  assert.equal(next.held.length,0);
+});
+
+test('publishing requires a current Lead reviewer, even with another lead on the team', async () => {
+  await assert.rejects(publishSharedReview(new Directory(),{snapshot,lead:'review-sam',team:roles}),/valid publishing lead/);
+});

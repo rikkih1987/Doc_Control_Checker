@@ -1,4 +1,5 @@
-import { editDraftTeam, editLiveTeam } from './review-team.js';
+import { editLiveTeam } from './review-team.js';
+import { canLead, leadRole, normaliseProfileTeam, roleLabel, validateTeam } from './team-model.js';
 import { openIssues } from './review-decisions.js';
 import { valueOf } from './checks.js';
 import { pickSharedReviewFolder, publishSharedReview, readSharedReview, writeSharedReviewEvents,
@@ -71,7 +72,7 @@ function basisKey(event) {
   return sharedDecisionKey(event.sheetKey, event.issueKey);
 }
 function displayEvent(event, state) {
-  if (event.kind === 'team') return event.team.map(member => member.name + (member.active ? '' : ' (inactive)')).join(', ');
+  if (event.kind === 'team') return event.team.map(member => member.name + ' (' + roleLabel(member.role) + (member.active ? ')' : ', inactive)')).join(', ');
   if (event.kind === 'assign') return event.assignee ? `Assign to ${event.assigneeName ?? memberName(state,event.assignee)}` : 'Unassign';
   if (event.kind === 'correction') return `Correct ${event.correction?.field}: ${short(event.correction?.value)}`;
   if (event.kind === 'confirm') return event.confirmed ? 'Mark drawing reviewed' : 'Reopen';
@@ -135,10 +136,10 @@ export function createSharedReviewControls({
 }) {
   let state = null, actor = '', panel = '', working = false, problem = '', poll = null;
   let status, cancellation = 0, query = '', chosenPackage = '', assignee = '', page = 0;
-  let draftRoster = {lead:'',reviewers:[]};
+  let draftRoster = [], publishingActor = '', lastRoster;
   let selection = new Set();
   const supported = typeof globalThis.showDirectoryPicker === 'function';
-  const isLead = () => Boolean(state && actor && actor === state.pack.lead);
+  const isLead = () => canLead(state?.team,actor);
   const inScope = row => !state || isLead() || Boolean(actor && state.assignments?.[sharedSheetKey(row)] === actor);
   const update = (scopeChanged = false) => onChanged(state, actor, { scopeChanged });
   const stateToken = state => JSON.stringify([
@@ -175,13 +176,13 @@ export function createSharedReviewControls({
     update(true);
   }
   function scopeToken(record) {
-    return !record || !actor || actor === record.pack.lead ? '' : Object.keys(record.assignments ?? {}).filter(key => record.assignments[key] === actor).sort().join('\n');
+    return !record || !actor ? '' : canLead(record.team,actor) ? 'lead' : Object.keys(record.assignments ?? {}).filter(key => record.assignments[key] === actor).sort().join('\n');
   }
   async function sync({ force = false, verify = false } = {}) {
     force ||= verify;
     if (!state || working || (!force && getBusy())) return false;
     const folder = state.folder;
-    const before = stateToken(state), scopeBefore = scopeToken(state), hadProblem = Boolean(problem);
+    const before = stateToken(state), scopeBefore = scopeToken(state), wasLead = isLead(), hadProblem = Boolean(problem);
     const token = cancellation;
     working = true;
     setStatus();
@@ -198,6 +199,7 @@ export function createSharedReviewControls({
         remember(next.pack,'');
       }
       if (assignee && !rosterFor(next).includes(assignee)) assignee = '';
+      if (wasLead !== isLead()) { panel = isLead() ? 'assignments' : ''; selection.clear(); }
       problem = '';
       working = false;
       if (!same || hadProblem) { update(scopeBefore !== scopeToken(next) || !actor); render(); }
@@ -241,7 +243,9 @@ export function createSharedReviewControls({
     const check = canPublish();
     if (check !== true || !getRows().length) { message(typeof check === 'string' ? check : 'Load and extract drawings before publishing a shared review.'); return; }
     const roster = getRoster() || [];
-    draftRoster = {lead:roster.lead || '',reviewers:[...(roster.reviewers || [])]};
+    draftRoster = normaliseProfileTeam(roster);
+    const leads = draftRoster.filter(person => person.role === leadRole);
+    publishingActor = leads.length === 1 ? leads[0].id : '';
     panel = 'publish';
     render();
     mount.querySelector('.shared-publish-edit')?.focus();
@@ -253,14 +257,17 @@ export function createSharedReviewControls({
       message(typeof check === 'string' ? check : 'Load and extract drawings before publishing.');
       return false;
     }
-    const {lead,reviewers} = draftRoster;
-    if (!lead || !reviewers.length) { message('Enter a lead name and at least one other reviewer.'); return false; }
+    const team = draftRoster.filter(person => person.active);
+    try { validateTeam(team,{requireLead:true}); }
+    catch (error) { message(error.message); return false; }
+    const lead = publishingActor;
+    if (!canLead(team,lead)) { message('Choose which Lead reviewer is publishing this review.'); return false; }
     working = true;
     problem = '';
     setStatus();
     try {
       const folder = await pickSharedReviewFolder();
-      const next = await publishSharedReview(folder, { snapshot: getSnapshot(), lead, reviewers });
+      const next = await publishSharedReview(folder, { snapshot: getSnapshot(), lead, team });
       await inherit(next, lead);
       message('Shared review published. Assign drawings, then colleagues can open this folder in DC Wizard.');
       return true;
@@ -274,6 +281,7 @@ export function createSharedReviewControls({
     if (!globalThis.confirm('Leave this shared review? The shared folder will not change. The current view remains as an independent solo copy.')) return false;
     cancellation++;
     clearPoll();
+    lastRoster = state.team;
     state = null; actor = ''; problem = ''; panel = '';
     selection.clear();
     update(true);
@@ -298,7 +306,7 @@ export function createSharedReviewControls({
   }
   async function batchWrite(events) {
     if (!state || !actor || !events.length || working || getBusy()) return false;
-    const source = state, hadProblem = Boolean(problem);
+    const source = state, wasLead = isLead(), hadProblem = Boolean(problem);
     const writes = events.map(event => eventWithBasis(event, source));
     if (writes.some(event => ['assign','team'].includes(event.kind) ? !isLead() :
       !isLead() && source.assignments?.[event.sheetKey] !== actor)) {
@@ -316,9 +324,11 @@ export function createSharedReviewControls({
         throw new Error('The drawing set changed while syncing. Reopen the shared review before continuing.');
       }
       state = next;
+      if (actor && !rosterFor(next).includes(actor)) { actor = ''; remember(next.pack,''); }
       if (assignee && !rosterFor(next).includes(assignee)) assignee = '';
+      if (wasLead !== isLead() || !actor) { panel = isLead() ? 'assignments' : ''; selection.clear(); }
       working = false;
-      update();
+      update(wasLead !== isLead() || !actor);
       render();
       return true;
     } catch (error) {
@@ -501,21 +511,31 @@ export function createSharedReviewControls({
         const details = node('section', '', 'register-note');
         details.append(node('h3', 'Publish shared review'),
           node('p', 'Choose a shared project folder that does not already contain a shared review. Existing solo decisions carry over. Names are self-declared, not verified sign-in.', 'hint'));
-        const ready = Boolean(draftRoster.lead && draftRoster.reviewers.length);
-        const editTeam = button('Team members', () => editDraftTeam(draftRoster, value => {
-          draftRoster = value;
-          render();
-        }, () => mount.querySelector('.shared-publish-edit')?.focus()), {disabled:working,className:'shared-publish-edit'});
+        const leads = draftRoster.filter(person => person.active && person.role === leadRole);
+        const reviewers = draftRoster.filter(person => person.active && person.role !== leadRole);
+        const editTeam = button('Team for this review', () => editLiveTeam({
+          team:draftRoster, publishing:true,
+          onSave(value) {
+            draftRoster = value;
+            const active = value.filter(person => person.active && person.role === leadRole);
+            if (!canLead(value,publishingActor)) publishingActor = active.length === 1 ? active[0].id : '';
+            render();
+          },
+          onClose:() => mount.querySelector('.shared-publish-edit')?.focus(),
+        }), {disabled:working,className:'shared-publish-edit'});
+        const chooseLead = dropdown([['','Choose a Lead reviewer'],...leads.map(person => [person.id,person.name])],publishingActor,'Publishing as');
+        chooseLead.disabled = working || !leads.length;
+        const publishButton = button('Choose folder & publish', () => void publish(), { disabled: working || !publishingActor, className:'primary' });
+        chooseLead.addEventListener('change', () => { publishingActor = chooseLead.value; publishButton.disabled = working || !publishingActor; });
         const actions = node('div', '', 'actions');
-        actions.append(editTeam, button('Choose folder & publish', () => void publish(), { disabled: working || !ready, className: 'primary' }),
-          button('Cancel', () => { panel = ''; render(); }, { disabled: working }));
-        details.append(node('p', draftRoster.lead ? `Lead: ${draftRoster.lead} · ${draftRoster.reviewers.length} reviewers` :
-          'Add a lead and at least one reviewer before publishing.', 'hint'), actions);
+        actions.append(editTeam,publishButton,button('Cancel', () => { panel = ''; render(); }, {disabled:working}));
+        details.append(node('p', leads.length ? `${leads.length} lead ${leads.length === 1 ? 'reviewer' : 'reviewers'} · ${reviewers.length} ${reviewers.length === 1 ? 'reviewer' : 'reviewers'}` :
+          'Add at least one Lead reviewer before publishing.', 'hint'),label('Publishing as (self-declared)',chooseLead),actions);
         body.append(details);
       }
     } else {
       const names = rosterFor(state);
-      const choose = dropdown([['','Choose your name'], ...names.map(name => [name, memberName(state,name)])], actor, 'Reviewing as');
+      const choose = dropdown([['','Choose your name'], ...names.map(name => [name, memberName(state,name) + (canLead(state.team,name) ? ' · Lead reviewer' : '')])], actor, 'Reviewing as');
       choose.disabled = working;
       choose.addEventListener('change', () => {
         actor = choose.value; remember(state.pack, actor); panel = isLead() ? 'assignments' : '';
@@ -534,7 +554,7 @@ export function createSharedReviewControls({
       if (actor) tools.append(button('Team members', () => {
         const source = state;
         const conflict = source.conflicts.some(item => item.kind === 'team');
-        editLiveTeam({team:source.team, lead:source.pack.lead, readOnly:!isLead() || conflict,
+        editLiveTeam({team:source.team, readOnly:!isLead() || conflict,
           async onSave(team) {
             if (JSON.stringify(team) === JSON.stringify(source.team)) return true;
             const updated = await write({kind:'team',sheetKey:'',team,basis:source.teamHead?.id ?? null});
@@ -553,7 +573,7 @@ export function createSharedReviewControls({
   }
   return {
     render, open, publish: showPublish, leave, sync, inScope, write, batchWrite, writeMany: batchWrite,
-    get active() { return Boolean(state); }, get state() { return state; }, get actor() { return actor; },
+    get lastRoster() { return lastRoster; }, get active() { return Boolean(state); }, get state() { return state; }, get actor() { return actor; },
     get isLead() { return isLead(); }, get actorName() { return memberName(state,actor); }, get isSynced() { return Boolean(state?.lastSyncedAt && !problem && !working); },
     get lastError() { return problem; }, get working() { return working; },
   };

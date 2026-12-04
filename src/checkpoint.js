@@ -25,3 +25,6 @@ export const clearCheckpoint = () => operation('readwrite', store => store.delet
 
 export const readProfiles = () => operation('readonly', store => store.get('profiles'));
 export const writeProfiles = profiles => operation('readwrite', store => store.put(profiles, 'profiles'));
+
+export const readTeamDirectory = () => operation('readonly', store => store.get('team-directory'));
+export const writeTeamDirectory = directory => operation('readwrite', store => store.put(directory, 'team-directory'));

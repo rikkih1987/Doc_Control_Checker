@@ -1,3 +1,4 @@
+import { roleLabel } from './team-model.js';
 import { drawingNumberKey } from './reference-comparison.js';
 import { checkedAgreement, describeReadSource } from './ocr-evidence.js';
 import { checkedPresence, presenceFields, presenceLabel } from './presence-fields.js';
@@ -276,7 +277,7 @@ export async function exportRegister(format, rows, rules, missing, coverage, fil
   if (reviewEvents.length) addSheet(workbook, 'Shared review history', [
     ['Time', 'Reviewer', 'Identity', 'Action', 'Package sheet key', 'Check or field', 'Decision or value', 'Reason'],
     ...reviewEvents.map(event => [event.at, event.actorName ?? event.actor, 'Self-declared', event.kind, event.sheetKey, event.issueKey ?? event.heldEventId ?? '',
-      event.decision?.outcome ?? event.correction?.value ?? event.assigneeName ?? event.assignee ?? event.team?.map(member => `${member.name} (${member.active ? 'active' : 'inactive'})`).join('; ') ?? (event.confirmed == null ? '' : String(event.confirmed)),
+      event.decision?.outcome ?? event.correction?.value ?? event.assigneeName ?? event.assignee ?? event.team?.map(member => `${member.name} (${member.role ? roleLabel(member.role) + ', ' : ''}${member.active ? 'active' : 'inactive'})`).join('; ') ?? (event.confirmed == null ? '' : String(event.confirmed)),
       event.decision?.reason ?? event.reason ?? '']),
   ], [25, 30, 18, 18, 58, 58, 26, 55]);
   addCoverageSheet(workbook, coverage);

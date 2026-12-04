@@ -1,5 +1,6 @@
 import { action, createManagementDialog, el, field, group, openListDialog } from './list-dialog.js';
-import { editDraftTeam, normaliseRoster } from './review-team.js';
+import { editProfileTeam, editTeamDirectory } from './review-team.js';
+import { leadRole, normaliseProfileTeam, resolveProfileTeam } from './team-model.js';
 import { createSharedReviewControls } from './shared-review-controls.js';
 import { sharedSheetKey, sharedSheetReviewBasis } from './shared-review.js';
 import { applySharedReviewState, captureSharedBaseline } from './shared-review-projection.js';
@@ -19,7 +20,7 @@ import { addCoverageColumns, exportComparisonWorkbook, exportRegister, openRefer
 
 import { comparisonModes, parseReferenceMapping } from './reference-mapping.js';
 import { expectedPdfNames, indexPreviousPack, issueReadiness, packCoverage, titleBlockBounds } from './issue-pack.js';
-import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles } from './checkpoint.js';
+import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles, readTeamDirectory, writeTeamDirectory } from './checkpoint.js';
 import { colours, fieldColour, isCustomField, readModes, titleBlockField } from './layout-fields.js';
 
 import { blockingIssues, decisionFor, issueKey, openIssues, saveDecision } from './review-decisions.js';
@@ -103,21 +104,51 @@ const sharedScope = row => !sharedActive() || sharedReview.inScope(row);
 const sharedWriteAllowed = row => !sharedActive() || Boolean(sharedReview.actor && sharedScope(row));
 let sharedReview, sharedBaseline, sharedPackId, sharedStale = 0;
 let switchingWorkspace = false, verifyingFinal = false;
-let rosterDraft = normaliseRoster();
+let rosterDraft = {members:[]};
+let teamDirectory = [], directoryLoaded = false;
 function setReviewRoster(value) {
-  rosterDraft = normaliseRoster(value);
-  const count = rosterDraft.reviewers.length + Boolean(rosterDraft.lead);
-  ui['review-team-summary'].textContent = count ? `${count} team members configured for Shared review.` : 'Only needed for a shared review.';
+  rosterDraft = {members:resolveProfileTeam(value,teamDirectory)};
+  const count = rosterDraft.members.length;
+  const leads = rosterDraft.members.filter(member => member.role === leadRole).length;
+  ui['review-team-summary'].textContent = count ? `${count} assigned · ${leads} lead ${leads === 1 ? 'reviewer' : 'reviewers'}` : 'Only needed for a shared review.';
 }
 function reviewRoster() { return rosterDraft; }
-function openTeamMembers(onClose) {
-  return editDraftTeam(reviewRoster(), value => {
-    if (busy || sharedActive()) return false;
-    setReviewRoster(value);
+function openTeamDirectory(onClose) {
+  if (!directoryLoaded) { message('The saved team list is unavailable in this browser.'); return; }
+  editTeamDirectory(teamDirectory, async value => {
+    await writeTeamDirectory(value);
+    teamDirectory = value;
+    setReviewRoster(rosterDraft);
     storeSettings();
     scheduleCheckpoint();
-    message('Review team saved in this workspace. Save the profile to reuse it.');
-  }, onClose);
+    message('Reusable team list saved in this browser.');
+  },onClose);
+}
+function openTeamMembers(profile, onClose) {
+  if (busy || sharedActive()) return;
+  const name = profile?.name ?? profileName;
+  const current = name === profileName;
+  const roster = resolveProfileTeam(current ? rosterDraft : profile?.reviewRoster,teamDirectory);
+  return editProfileTeam({
+    name, roster, directory:teamDirectory, onClose,
+    onManage:directoryLoaded ? () => openTeamDirectory(() => openTeamMembers(profile,onClose)) : undefined,
+    async onSave(value) {
+      if (busy || sharedActive()) return false;
+      const saved = profiles.find(item => item.name === name);
+      if (saved) {
+        const next = profiles.map(item => item === saved ? {...item,reviewRoster:value} : item);
+        await writeProfiles(next);
+        profiles = next;
+      }
+      if (current) {
+        setReviewRoster(value);
+        storeSettings();
+        scheduleCheckpoint();
+      }
+      message(saved ? 'Team saved for this profile. Use Save profile to update the exported JSON.' :
+        'Team saved in this workspace. Use Save profile to make it reusable.');
+    },
+  });
 }
 ui['open-team-members'].addEventListener('click', () => openTeamMembers());
 let profileTab = 'extraction';
@@ -185,7 +216,7 @@ function exportCoverage(coverage = currentCoverage(), final = false) {
 }
 
 function finalRegisterBlocker(status = currentReadiness()) {
-  if (!sharedReview?.isLead) return 'Only the named lead can export the final register.';
+  if (!sharedReview?.isLead) return 'Only an active Lead reviewer can export the final register.';
   if (sharedReview.lastError || !sharedReview.state.lastSyncedAt) return 'Reconnect or refresh the shared folder.';
   if (sharedStale || sharedReview.state.conflicts?.length || sharedReview.state.held?.length) {
     return 'Resolve shared conflicts and held changes first.';
@@ -233,6 +264,7 @@ function updateControls() {
   ui['clear-title-block'].disabled = busy || !template.boxes.titleBlock;
   ui['save-profile'].disabled = busy || !profileName || isActiveProfileArchived();
   ui['open-expected-pdfs'].disabled = busy;
+  ui['open-team-members'].disabled = busy || !profileName;
   ui['expected-pdfs-summary'].textContent = expected.length ? `${expected.length} PDF ${expected.length === 1 ? 'filename' : 'filenames'} on the intake checklist.` : 'No expected filenames added.';
   ui['save-template'].disabled = ui['export-template'].disabled = busy || !mapped;
   ui['delete-template'].disabled = busy || !templateSource.startsWith('saved:');
@@ -2529,13 +2561,7 @@ function snapshot({ local = false } = {}) {
   if (!local) try { layouts = availableTemplates(); } catch { /* Saved layouts remain usable while the draft is being edited. */ }
   const session = saveSession({ inputs, rows: results, rules, templates: layouts, baseline, expected });
   session.profileName = profileName;
-  if (sharedActive()) {
-    const {pack,team} = sharedReview.state;
-    session.reviewRoster = {
-      lead:team.find(member => member.id === pack.lead)?.name ?? pack.lead,
-      reviewers:team.filter(member => member.id !== pack.lead && member.active).map(member => member.name),
-    };
-  } else session.reviewRoster = reviewRoster();
+  session.reviewRoster = sharedActive() ? {members:sharedReview.state.team.filter(member => member.active)} : reviewRoster();
   session.packageGroupingStale = packageRunNeeded;
   session.comparisonSource = comparisonSource;
   session.skippedLoads = [...skippedLoads];
@@ -2563,7 +2589,7 @@ function hasLocalWorkspace() {
   const roster = reviewRoster();
   return Boolean(inputs.length || results.length || documents.size || skippedLoads.size || excludedLoads.size ||
     expected.length || previousInputs.length || baseline !== null || referenceDraftPending ||
-    setupDocument || templates.length || profileName || roster.lead || roster.reviewers.length ||
+    setupDocument || templates.length || profileName || roster.members.length ||
     columnsEdited || checkDraft.length || packageDraft.length ||
     ui['template-name'].value !== newTemplate().name || JSON.stringify(template) !== JSON.stringify(newTemplate()));
 }
@@ -3314,6 +3340,7 @@ ui['new-profile-form'].addEventListener('submit', async event => {
   try {
     const profile = { version: 1, type: 'hdr-doc-control-profile', name,
       rules: profileName ? defaultRules : rules, templates: profileName ? [] : availableTemplates(),
+      reviewRoster: profileName ? {members:[]} : reviewRoster(),
       setupDrawing: profileName ? undefined : serialiseProfileDrawing(setupDocument, setupPage) };
     const saved = await saveJson(profile, 'profile');
     if (saved.cancelled) { message(saved.message); return; }
@@ -3375,17 +3402,18 @@ ui['manage-project'].addEventListener('click', () => openManageProject());
 function openManageProject() {
   if (busy || sharedActive()) return;
   const { dialog, body, footer, status, show } = createManagementDialog('Manage project',
-    'Manage reusable profiles and the optional review team.', 'manage-project-dialog');
+    'Manage reusable profiles and a team list shared by those profiles in this browser.', 'manage-project-dialog');
   let showArchived = false, task = false;
   let editorRow;
   const allowLeave = () => !task && (!editorRow || window.confirm('Discard the unsaved profile name?'));
-  const tabs = group(action('Profiles', () => {}), action('Team', () => {
-    if (!allowLeave()) return;
+  const backToProjects = () => { if (!busy && !sharedActive()) openManageProject(); };
+  const teamTab = action('Team', () => {
+    if (!allowLeave() || !directoryLoaded) return;
     dialog.close();
-    openTeamMembers(() => {
-      if (!busy && !sharedActive()) openManageProject();
-    });
-  }));
+    openTeamDirectory(backToProjects);
+  });
+  teamTab.disabled = !directoryLoaded;
+  const tabs = group(action('Profiles', () => {}),teamTab);
   tabs.firstElementChild.setAttribute('aria-pressed','true');
   const search = el('input'); search.type = 'search'; search.placeholder = 'Search profiles…'; search.setAttribute('aria-label','Search profiles');
   const archived = action('Show archived', () => { showArchived = !showArchived; draw(); });
@@ -3447,7 +3475,7 @@ function openManageProject() {
     archived.setAttribute('aria-pressed',String(showArchived));
     count.textContent = `${matching.length} ${showArchived ? 'archived' : 'active'} profiles`;
     const table = el('table'), head = el('thead'), tr = el('tr'), tbody = el('tbody');
-    tr.append(...['Project profile','Status','Actions'].map(text => el('th',text)));
+    tr.append(...['Project profile','Status','Team','Actions'].map(text => el('th',text)));
     head.append(tr); table.append(head,tbody);
     for (const profile of matching) {
       const active = profile.name === profileName;
@@ -3461,8 +3489,14 @@ function openManageProject() {
       },'destructive-action');
       remove.disabled = active;
       actions.append(profile.archived ? group(restore,remove) : group(action('Rename', () => edit(profile,false)),
-        action('Duplicate', () => edit(profile,true)),archive));
-      row.append(el('td',profile.name), el('td',active ? profile.archived ? 'Archived · open here' : 'In use' : profile.archived ? 'Archived' : 'Saved'), actions);
+        action('Duplicate', () => edit(profile,true)),action('Edit team', () => {
+          if (!allowLeave()) return;
+          dialog.close();
+          openTeamMembers(profile,backToProjects);
+        }),archive));
+      const team = active ? rosterDraft.members : normaliseProfileTeam(profile.reviewRoster);
+      row.append(el('td',profile.name), el('td',active ? profile.archived ? 'Archived · open here' : 'In use' : profile.archived ? 'Archived' : 'Saved'),
+        el('td',`${team.length} assigned`),actions);
       tbody.append(row);
     }
     list.replaceChildren(matching.length ? table : el('p', 'No matching profiles.', 'register-note hint'));
@@ -3645,6 +3679,7 @@ sharedReview = createSharedReviewControls({
   },
   onChanged(state, _actor, { scopeChanged } = {}) {
     if (!state) {
+      if (sharedBaseline && sharedReview?.lastRoster) setReviewRoster({members:sharedReview.lastRoster.filter(member => member.active)});
       sharedBaseline = undefined;
       sharedPackId = undefined;
       sharedStale = 0;
@@ -3804,6 +3839,12 @@ readCheckpoint().then(saved => {
 }).catch(() => {
   message('Automatic checkpoints are unavailable in this browser. You can save a review backup manually.');
 });
+
+readTeamDirectory().then(saved => {
+  teamDirectory = Array.isArray(saved) ? saved : [];
+  directoryLoaded = true;
+  if (!sharedActive()) setReviewRoster(rosterDraft);
+}).catch(() => { /* A profile can still carry its own team when browser storage is unavailable. */ });
 
 readProfiles().then(async saved => {
   profiles = Array.isArray(saved) ? saved : [];
