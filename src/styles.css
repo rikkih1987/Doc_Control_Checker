@@ -443,3 +443,7 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 #project-setup-controls { display:contents; }
 
 .folder-scope { display:inline-flex; gap:.35rem; align-items:center; margin-top:.4rem; }
+
+#skipped-drawings-list { max-height: 15rem; overflow: auto; margin-bottom: .35rem; }
+#skipped-drawings p, #reset-failed-intake { margin-top: .45rem; }
+.folder-picker-note { margin-top: .3rem; }

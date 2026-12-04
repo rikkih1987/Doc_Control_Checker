@@ -36,13 +36,13 @@ Packages group drawings for filtering and assignment. They do not change which c
 # Add PDFs
 Use one drawing per PDF for filename-to-title-block checks. Keep source PDFs accessible so you can reconnect them later.
 
-1. **Add the drawings.** Select **Choose PDFs**, drag files in, or use **Pick folder**. On a network drive, choose the nearest folder containing the drawings, not the parent issue tree. Clear **Include subfolders** for a flat folder. **Use standard folder picker** is a fallback.
+1. **Add the drawings.** Select **Choose PDFs**, drag files in, or use **Pick folder**, which opens the standard file picker. On a network drive, go straight to the folder containing the single-sheet PDFs, not the parent issue folder. Clear **Include subfolders** for a flat folder.
 2. **Set the expected list.** Open **Expected drawings**, add filenames, **Paste list** or **Import CSV**. Check the preview for duplicates and invalid filenames, add the valid entries, then select **Save expected list**.
 3. **Run extraction.** After the PDFs connect, select **Extract drawing data**. The stages are folder scanning, PDF loading and extraction. With the single-sheet rule active, multi-page files are skipped and flagged for splitting.
 
 {pair intake expected|Add PDFs shows the folder options. Expected drawings previews which filenames will be added or skipped.}
 
-> **If a network scan stalls:** Use **Stop scan and load PDFs found**. The incomplete scan stays flagged. Retry the folder or record a reason for an exclusion. Excluding a file does not clear it from the expected list. For text-based PDFs, tight mapped boxes help; OCR-heavy sets and network drives can take longer.
+> **If no PDFs load:** For **Scan folder in app**, use **Stop scan and load PDFs found**, then retry with **Pick folder** or **Choose PDFs** in the single-sheet folder. If no PDFs were accepted, **Reset failed intake** lets you start again without changing the profile or expected list. Do not exclude required drawings to clear a timeout.
 
 # Review
 Use the evidence shown alongside each issue. A clear Issues view is not, by itself, sign-off for the drawing set.

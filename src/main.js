@@ -298,6 +298,7 @@ function updateControls() {
   ui['open-expected-pdfs'].disabled = busy;
   ui['open-team-members'].disabled = busy || !profileName;
   ui['single-page-pdf-note'].hidden = !requiresSinglePage(rules);
+  ui['reset-failed-intake'].disabled = busy;
   ui['expected-pdfs-summary'].textContent = expected.length ? `${expected.length} PDF ${expected.length === 1 ? 'filename' : 'filenames'} on the intake checklist.` : 'No expected filenames added.';
   ui['save-template'].disabled = ui['export-template'].disabled = busy || !mapped;
   ui['delete-template'].disabled = busy || !templateSource.startsWith('saved:');
@@ -575,9 +576,21 @@ function beginDrawingProgress(label, total) {
   ui.progress.value = 0;
 }
 
+const canResetFailedIntake = () => !busy && !sharedActive() && !inputs.length && !results.length && skippedLoads.size > 0;
+ui['reset-failed-intake'].addEventListener('click', () => {
+  if (!canResetFailedIntake()) return;
+  if (!window.confirm('Reset this failed intake? No PDFs are connected. The project profile, expected drawings and any exclusions will be kept.')) return;
+  skippedLoads.clear();
+  ui['skipped-drawings'].open = false;
+  refresh();
+  message('Failed intake reset. Use Pick folder or Choose PDFs to retry.');
+});
+
 function drawSkippedDrawings() {
   const { items, failed } = currentCoverage();
   ui['skipped-drawings'].hidden = !items.length;
+  ui['folder-scan-recovery'].hidden = !items.some(item => item.stage === 'Folder scan' && !item.excluded);
+  ui['reset-failed-intake'].hidden = !canResetFailedIntake();
   ui['skipped-drawings-title'].textContent = `Skipped drawings (${failed})${excludedLoads.size ? ` · ${excludedLoads.size} excluded` : ''}`;
   ui['skipped-drawings-list'].replaceChildren(...items.map(item => {
     const { file, stage, reason, page, excluded, note } = item;
@@ -663,7 +676,8 @@ async function addFiles(files, scanNote = '') {
         if (sharedActive()) { unrecognised.push(label); continue; }
         excludedLoads.delete(label);
         skippedLoads.set(label, ['TimeoutError', 'SinglePageRequired'].includes(error.name) || !/\.pdf$/i.test(file.name) ? error.message :
-          error.name === 'PasswordException' ? 'This PDF requires a password.' : 'This PDF could not be opened.');
+          error.name === 'PasswordException' ? 'This PDF requires a password.' :
+          error.name === 'NotReadableError' || error.name === 'NotAllowedError' ? 'The browser could not read this file. Check it opens in File Explorer, then select it again in Choose PDFs.' : 'This PDF could not be opened.');
       } finally {
         ui.progress.value = index + 1;
       }
@@ -971,21 +985,20 @@ function showFolderScan(text) {
 
 function openStandardFolderPicker() {
   if (busy) return;
-  showFolderScan('Choose a folder with the standard picker.');
+  showFolderScan('Choose a folder. The file picker lists files before DC Wizard opens the PDFs.');
   ui['pdf-folder'].click();
 }
 
-ui['standard-folder-picker'].hidden = !supportsFolderScan;
-ui['standard-folder-picker'].addEventListener('click', openStandardFolderPicker);
+ui['scan-folder-in-app'].hidden = !supportsFolderScan;
+ui['pick-folder'].addEventListener('click', openStandardFolderPicker);
 ui['stop-folder-scan'].addEventListener('click', () => {
   if (!activeFolderScan) return;
   ui['stop-folder-scan'].disabled = true;
   activeFolderScan.abort(new DOMException('Folder scan stopped by the user.', 'AbortError'));
 });
 
-ui['pick-folder'].addEventListener('click', async () => {
-  if (busy) return;
-  if (!supportsFolderScan) { openStandardFolderPicker(); return; }
+ui['scan-folder-in-app'].addEventListener('click', async () => {
+  if (busy || !supportsFolderScan) return;
   showFolderScan('Choose a folder.');
   const includeSubfolders = ui['include-subfolders'].checked;
   let files = [], scanNote = '';
@@ -1021,12 +1034,12 @@ ui['pick-folder'].addEventListener('click', async () => {
       }
     }
     scanNote = scan.stopped ? ' Folder scan stopped early; only the PDFs found were loaded.' :
-      scan.failed.size ? ` ${scan.failed.size} folder${scan.failed.size === 1 ? '' : 's'} could not be fully scanned.` : '';
+      scan.failed.size ? ` ${scan.failed.size} folder${scan.failed.size === 1 ? '' : 's'} could not be fully scanned. Try Pick folder or Choose PDFs in a folder containing the single sheets.` : '';
     if (!includeSubfolders && scan.childFolders) scanNote += ' Subfolders were not scanned.';
     if (!files.length) message('No PDFs found in the scanned folders.' + scanNote);
   } catch (error) {
     if (error.name === 'AbortError') message('Folder selection cancelled or unavailable.');
-    else message('This browser could not scan the folder. Try Use standard folder picker, or Choose PDFs in the specific folder.');
+    else message('This browser could not scan the folder. Try Pick folder or Choose PDFs in the specific folder.');
   } finally {
     activeFolderScan = undefined;
     ui['stop-folder-scan'].hidden = true;
@@ -1054,7 +1067,7 @@ ui['pdf-folder'].addEventListener('change', event => {
   if (files.length) void addFiles(files,includeSubfolders ? '' : ' Subfolders were not included.');
   else {
     ui.progress.hidden = true;
-    message('No PDFs found in the selected folder.');
+    message(includeSubfolders ? 'No PDFs found in the selected folder.' : 'No PDFs found at the top level. Pick a folder containing PDFs directly, or turn on Include subfolders.');
   }
 });
 ui['pdf-folder'].addEventListener('cancel', () => {

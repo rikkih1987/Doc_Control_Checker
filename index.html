@@ -41,6 +41,8 @@
       </div>
       <details id="skipped-drawings" class="register-note" hidden>
         <summary id="skipped-drawings-title">Skipped drawings</summary>
+        <p id="folder-scan-recovery" class="hint" hidden>For a network folder, use Pick folder or Choose PDFs directly in a folder that contains the single-sheet drawings. Do not exclude folders that contain required drawings.</p>
+        <button id="reset-failed-intake" type="button" hidden>Reset failed intake</button>
         <ul id="skipped-drawings-list"></ul>
       </details>
       <section class="workspace" id="workspace" data-step="template" aria-label="Drawing workspace">
@@ -62,10 +64,11 @@
             </label>
             <div class="actions">
               <button type="button" id="pick-folder" class="selection-action">Pick folder</button>
-              <button type="button" id="standard-folder-picker" hidden>Use standard folder picker</button>
+              <button type="button" id="scan-folder-in-app" hidden>Scan folder in app</button>
               <input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder with the browser file picker" hidden>
             </div>
             <label class="hint folder-scope"><input type="checkbox" id="include-subfolders" checked> Include subfolders</label>
+            <p class="hint folder-picker-note">Pick folder uses the standard file picker. On a network drive, go straight to the folder containing the single-sheet PDFs.</p>
             <ul id="documents" class="documents"></ul>
             <div id="pdf-list-pager" class="actions" hidden>
               <button type="button" id="pdf-list-prev">Previous PDFs</button>
