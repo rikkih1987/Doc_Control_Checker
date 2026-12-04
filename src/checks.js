@@ -36,7 +36,7 @@ export const metadataFields = [
 ];
 export const checkKinds = {
   exists: 'Exists', required: 'Has a value', allowed: 'Equals an allowed value', mask: 'Matches a format mask',
-  segments: 'Matches a segmented format', unique: 'Is unique in the pack',
+  segments: 'Matches a segmented format', unique: 'Is unique in the drawing set',
   filenameNumber: 'Matches the drawing number in the title block',
   filenameRevision: 'Matches drawing number and revision',
   printedSize: 'Matches the measured PDF size', historyRevision: 'Matches the title-block revision',
@@ -122,7 +122,7 @@ const formatRules = ['allowed', 'mask', 'segments'];
 export function testDrawingCheck(check, value) {
   const text = check.field === 'filename' ? fileStem(value) : canonical(value);
   if (['exists', 'unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(check.kind)) {
-    return 'Run this check on a PDF or issue pack to test it against the other drawing values.';
+    return 'Run this check on a PDF or drawing set to test it against the other drawing values.';
   }
   if (!text) return 'A value is required.';
   if (check.kind === 'allowed' && !check.values.includes(text)) return `Must equal one of ${check.values.join(', ')}.`;
@@ -253,7 +253,7 @@ export function checkRegister(rows, rules, baseline, previousPack) {
     const issues = [...configured[index]];
     const flag = (field, text, group, blocking = true) => issues.push({ field, text, group, blocking });
     if (row.error) flag('', row.error, 'PDF extraction');
-    if (row.templateWarning) flag('', row.templateWarning, 'Template assignment');
+    if (row.templateWarning) flag('', row.templateWarning, 'Title block layout');
     for (const field of reviewFields(row.template)) {
       const source = row.values[field.id];
       if (source?.review && source.override === undefined) flag(field.id, `Check ${field.label.toLowerCase()} from ${source.source}.`, `${field.label} extraction review`, false);

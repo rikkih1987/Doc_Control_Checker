@@ -112,7 +112,7 @@ export function compareAgainstReference(rows, baseline, pending = 0, mapping, ex
     } else if (reference) {
       add('paired', sheets[0], reference);
     } else if (excluded.has(key)) {
-      add('outOfScope', sheets[0], null, 'The drawing number exists in the register outside the selected issue-pack scope.');
+      add('outOfScope', sheets[0], null, 'The drawing number exists in the register outside the selected reference register scope.');
     } else {
       const candidates = [];
       for (const [candidate, matches] of expected) {
@@ -134,8 +134,8 @@ export function compareAgainstReference(rows, baseline, pending = 0, mapping, ex
     } else if (!current.has(key)) {
       const provisional = incomplete || pending || unidentified || failed || !rows.length;
       add(provisional ? 'provisional' : 'referenceOnly', null, references[0], provisional
-        ? 'PDF match is provisional while the pack or drawing identification is incomplete.'
-        : 'Drawing number absent from the extracted PDF pack.');
+        ? 'PDF match is provisional while the drawing set or drawing identification is incomplete.'
+        : 'Drawing number absent from the extracted drawing set.');
     }
   }
   drawings.sort((a, b) => Number(!a.row) - Number(!b.row) || a.number.localeCompare(b.number, undefined, { numeric: true }));

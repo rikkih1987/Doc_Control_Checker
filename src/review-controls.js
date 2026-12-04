@@ -66,7 +66,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   function updateFacets() {
     for (const id of ['revision', 'template', 'discipline']) {
       const state = [...new Set([...lastMeta.values()].map(item => item[id]).filter(Boolean))].sort(compareReviewText);
-      const names = ['All revisions', 'All templates', 'All disciplines'];
+      const names = ['All revisions', 'All title block layouts', 'All disciplines'];
       const control = byId(id);
       if (filters[id] && !state.includes(filters[id])) filters[id] = '';
       const values = ['', ...state];
@@ -207,7 +207,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   }
   function setMode(next) { mode = next; repaint(); }
   function drawingFilterState() { return { ...filters, sort: drawingSort, drawingGroup, meta: lastMeta }; }
-  function columnVisibility(headers) {
+  function columnVisibility(headers, displayName = name => name) {
     const panel = byId('column-options');
     const optional = headers.filter(name => !['Select', 'Drawing number', 'Checks'].includes(name));
     if (JSON.stringify(optional) !== panel.dataset.columns) {
@@ -221,7 +221,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
           if (check.checked) hiddenColumns.delete(name); else hiddenColumns.add(name);
           persist(); repaint();
         });
-        label.append(check, cell('span', name));
+        label.append(check, cell('span', displayName(name)));
         return label;
       }));
     }
@@ -274,7 +274,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   byId('preview-bulk').addEventListener('click', () => {
     draft = selected();
     if (bulkReviewProblem(draft)) return;
-    byId('bulk-summary').textContent = `${draft.length} issues on ${new Set(draft.map(entry => entry.row)).size} sheets selected. This does not confirm the sheets or make an incomplete pack ready.`;
+    byId('bulk-summary').textContent = `${draft.length} issues on ${new Set(draft.map(entry => entry.row)).size} sheets selected. Approving an issue does not mark the drawing reviewed or make the drawing set ready.`;
     batchPage = 0; drawBatchPage();
     byId('bulk-reason').value = '';
     byId('bulk-dialog').showModal();

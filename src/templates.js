@@ -25,7 +25,7 @@ function parseLayoutEntries(entries, isId, kind) {
 export function parseTemplate(value, { draft = false } = {}) {
   if (![1, 2, 3, 4].includes(value?.version) || typeof value.name !== 'string' ||
       !value.name.trim() || value.name.trim().length > 80 || !value.boxes || typeof value.boxes !== 'object') {
-    throw new Error('This file is not a supported title-block template.');
+    throw new Error('This file is not a supported title block layout.');
   }
   const configured = value.version >= 3 ? value.fields ?? captureFields : captureFields;
   const fields = parseLayoutEntries(configured, id => captureFields.some(field => field.id === id) ||
@@ -63,11 +63,11 @@ export function parseTemplate(value, { draft = false } = {}) {
     const { x, y, width, height } = box;
     if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 ||
         width < 0.001 || height < 0.001 || x + width > 1.000001 || y + height > 1.000001) {
-      throw new Error('The template contains an invalid capture box.');
+      throw new Error('The layout contains an invalid capture box.');
     }
     boxes[id] = { x, y, width, height };
   }
-  if (!draft && !Object.keys(boxes).length) throw new Error('The template has no capture boxes.');
+  if (!draft && !Object.keys(boxes).length) throw new Error('The layout has no capture boxes.');
   for (const plan of keyPlans) {
     if (!draft && !boxes[plan.id]) throw new Error(`Draw a capture box for key plan type “${plan.label}”.`);
   }
@@ -162,7 +162,7 @@ export function toCsv(rows) {
 
 
 export function matchTemplate(candidates, evidence, sizes = new Map()) {
-  if (!candidates.length) return { warning: 'No mapped layout is available. Save a template before extracting.' };
+  if (!candidates.length) return { warning: 'No mapped layout is available. Save a title block layout before extracting.' };
   const printedCodes = new Set([...sizes.values()].filter(size => size && size.confidence >= 65).map(size => size.code));
   const measured = pdfPaperSize(evidence.size);
   const scores = candidates.flatMap(template => {
@@ -200,5 +200,5 @@ export function matchTemplate(candidates, evidence, sizes = new Map()) {
     return { warning: `Layout match is uncertain between “${scores[0].template.name}” and “${scores[1].template.name}”. Assign a layout and re-extract.` };
   }
   const { template, score, warning } = scores[0];
-  return { template, warning: warning || (score <= 0 && candidates.length > 1 ? 'Verify the suggested template against the sheet.' : '') };
+  return { template, warning: warning || (score <= 0 && candidates.length > 1 ? 'Verify the suggested layout against the sheet.' : '') };
 }

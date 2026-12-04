@@ -68,7 +68,7 @@ function basisKey(event) {
 function displayEvent(event) {
   if (event.kind === 'assign') return event.assignee ? `Assign to ${event.assignee}` : 'Unassign';
   if (event.kind === 'correction') return `Correct ${event.correction?.field}: ${short(event.correction?.value)}`;
-  if (event.kind === 'confirm') return event.confirmed ? 'Confirm clean' : 'Reopen';
+  if (event.kind === 'confirm') return event.confirmed ? 'Mark drawing reviewed' : 'Reopen';
   const decision = event.decision;
   return [decision?.outcome ?? event.kind, short(decision?.reason, 180)].filter(Boolean).join(' · ');
 }
@@ -92,12 +92,12 @@ function chooseWorkspaceSwitch(save) {
     const saveAndSwitch = button('Save and switch', async () => {
       saving = true;
       cancel.disabled = discard.disabled = saveAndSwitch.disabled = true;
-      status.textContent = 'Saving the solo session…';
+      status.textContent = 'Saving the review backup…';
       try {
         if (await save()) { close(true); return; }
-        status.textContent = 'The solo session was not saved. It is still open.';
+        status.textContent = 'The review backup was not saved. It is still open.';
       } catch (error) {
-        status.textContent = error?.message || 'The solo session could not be saved. It is still open.';
+        status.textContent = error?.message || 'The review backup could not be saved. It is still open.';
       } finally {
         saving = false;
         cancel.disabled = discard.disabled = saveAndSwitch.disabled = false;
@@ -114,8 +114,8 @@ function chooseWorkspaceSwitch(save) {
       resolve(result);
     }, {once:true});
     actions.append(cancel, discard, saveAndSwitch);
-    dialog.append(title, node('p', 'Opening this shared pack will replace the solo work currently on screen. Save a copy first if you want to reopen it later.'),
-      node('p', 'The session does not include the drawing PDFs. Keep the original files so you can reconnect them after reopening the session.', 'hint'), status, actions);
+    dialog.append(title, node('p', 'Opening this shared review will replace the solo work currently on screen. Save a copy first if you want to reopen it later.'),
+      node('p', 'The review backup does not include the drawing PDFs. Keep the original files to reconnect them when you open it.', 'hint'), status, actions);
     document.body.append(dialog);
     dialog.showModal();
   });
@@ -183,7 +183,7 @@ export function createSharedReviewControls({
       const next = await readSharedReview(folder, { verify: force });
       if (token !== cancellation) return false;
       if (next.pack.id !== state.pack.id || next.pack.version !== state.pack.version) {
-        throw new Error('The published pack changed in this folder. Reopen the shared review before recording any more decisions.');
+        throw new Error('The shared drawing set changed in this folder. Reopen the shared review before recording any more decisions.');
       }
       const same = before === stateToken(next);
       state = next;
@@ -205,7 +205,7 @@ export function createSharedReviewControls({
   }
   async function open() {
     if (working || getBusy()) return false;
-    if (state) { message('Leave this shared review before opening another pack.'); return false; }
+    if (state) { message('Leave this shared review before opening another one.'); return false; }
     if (!supported) { message('This browser cannot open a shared review folder. Solo review is still available.'); return false; }
     working = true;
     problem = '';
@@ -306,7 +306,7 @@ export function createSharedReviewControls({
       count = (await writeSharedReviewEvents(source.folder, source.pack, writes)).length;
       const next = await readSharedReview(source.folder);
       if (next.pack.id !== source.pack.id || next.pack.version !== source.pack.version) {
-        throw new Error('The pack changed while syncing. Reopen it before continuing.');
+        throw new Error('The drawing set changed while syncing. Reopen the shared review before continuing.');
       }
       state = next;
       working = false;
@@ -491,7 +491,7 @@ export function createSharedReviewControls({
       if (panel === 'publish') {
         const details = node('section', '', 'register-note');
         details.append(node('h3', 'Publish shared review'),
-          node('p', 'Choose a shared project folder that does not already contain a published pack. Existing solo decisions carry over. Names are self-declared, not verified sign-in.', 'hint'));
+          node('p', 'Choose a shared project folder that does not already contain a shared review. Existing solo decisions carry over. Names are self-declared, not verified sign-in.', 'hint'));
         const name = node('input'); name.value = draftLead; name.maxLength = 100;
         const names = node('textarea'); names.value = draftNames; names.rows = 3;
         name.addEventListener('input', () => { draftLead = name.value; });
@@ -514,9 +514,9 @@ export function createSharedReviewControls({
         label('Reviewing as (self-declared)', choose),
         button('Refresh now', () => void sync({force:true}), {disabled:working || getBusy()}),
         button('Leave shared review', leave, {disabled:working || getBusy()}));
-      const name = state.pack.snapshot.profileName || state.folder?.name || 'Published pack';
+      const name = state.pack.snapshot.profileName || state.folder?.name || 'Shared drawing set';
       const mine = actor && !isLead() ? ' · ' + getRows().filter(inScope).length + ' assigned drawings' : '';
-      body.append(node('p', `${name} · pack v${state.pack.version}${mine}`, 'hint'));
+      body.append(node('p', `${name} · drawing set v${state.pack.version}${mine}`, 'hint'));
       if (!actor) body.append(node('p', 'Choose your name to see the drawings assigned to you.', 'hint'));
       if (isLead()) tools.append(button('Assignments', () => { panel = panel === 'assignments' ? '' : 'assignments'; render(); },
         {pressed:panel === 'assignments', disabled:working}));

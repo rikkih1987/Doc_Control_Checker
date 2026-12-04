@@ -128,12 +128,12 @@ test('batch validates all targets before writing; incompatible pack versions are
   const { folder, pack } = await fixture();
   await assert.rejects(writeSharedReviewEvents(folder, pack, [decision('Alex'), decision('Alex')]), /same review target/);
   assert.equal((await readSharedReview(folder)).events.length, 0);
-  await assert.rejects(writeSharedReviewEvent(folder, { ...pack, version: 2 }, decision('Alex')), /shared pack changed/);
+  await assert.rejects(writeSharedReviewEvent(folder, { ...pack, version: 2 }, decision('Alex')), /drawing set changed/);
   const [event] = await writeSharedReviewEvents(folder, pack, [decision('Alex'), decision('Priya', b)]);
   const held = deriveSharedReview({ ...pack, version: 2 }, [event]);
-  assert.match(held.held[0].reason, /different pack version/);
+  assert.match(held.held[0].reason, /different drawing set version/);
   assert.equal(held.decisions[key], undefined);
-  await assert.rejects(publishSharedReview(folder, { snapshot, lead: 'Rikki' }), /already has a review pack/);
+  await assert.rejects(publishSharedReview(folder, { snapshot, lead: 'Rikki' }), /already contains a shared review/);
 });
 
 test('failed writes do not show as synced; editing or removing existing immutable files is surfaced', async () => {
@@ -161,7 +161,7 @@ test('competing publication never overwrites either baseline; readers refuse an 
   ]);
   const published = [...folder.store.keys()].filter(name => name.startsWith('DCW-pack-'));
   assert.equal(published.length, 2);
-  await assert.rejects(readSharedReview(folder), /Multiple shared packs/);
+  await assert.rejects(readSharedReview(folder), /Multiple shared reviews/);
 });
 
 test('new malformed files prevent a successful-sync timestamp, then recovery loads the valid records', async () => {
@@ -214,7 +214,7 @@ test('lead can acknowledge a well-formed stale-pack record with an unknown drawi
   const writer = await file.createWritable();
   await writer.write(JSON.stringify(foreign));
   await writer.close();
-  assert.match((await readSharedReview(other)).held[0].reason, /different pack version/);
+  assert.match((await readSharedReview(other)).held[0].reason, /different drawing set version/);
   const dismissal = await writeSharedReviewEvent(folder, pack, {
     kind: 'dismiss', actor: 'Rikki', sheetKey: foreign.sheetKey, heldEventId: foreign.id,
   });

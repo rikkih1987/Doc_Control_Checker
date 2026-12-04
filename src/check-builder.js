@@ -43,7 +43,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
       const note = testNotes.get(key(check));
       const status = cell('span', setup || note || 'Not tested', 'check-test-badge');
       status.dataset.kind = setup ? 'attention' : note ? 'tested' : 'neutral';
-      if (note) status.title = 'Tested in this editing session. Rerun on a new or changed drawing pack.';
+      if (note) status.title = 'Tested in this editing session. Rerun on a new or changed drawing set.';
       const edit = button('Edit', event => open(index, false, event.currentTarget),
         { 'aria-label': `Edit ${name} check`, 'data-check-edit': String(index) });
       const duplicate = button('Duplicate', event => open(index, true, event.currentTarget),
@@ -182,14 +182,14 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
         pack = evaluateDraftCheck(draft, getRows(), getChecks().filter((_, i) => i !== index));
         packPage = 0;
         packType = pack.failed.length ? 'failed' : 'notEvaluated';
-        sessionTest = pack.passed || pack.failed.length ? 'Pack tested' : 'No sheets evaluated';
+        sessionTest = pack.passed || pack.failed.length ? 'Drawing set tested' : 'No sheets evaluated';
         byId('feedback').textContent = '';
         drawPack();
       } catch (err) { byId('feedback').textContent = err.message; }
     });
     runPack.disabled = !draft.field || !getRows().length;
     testControls.push(runPack);
-    if (!getRows().length) testControls.push(cell('p', 'Extract drawings in Step 3 to test this rule on a pack.', 'hint'));
+    if (!getRows().length) testControls.push(cell('p', 'Extract drawings in Step 3 to test this rule on the drawing set.', 'hint'));
     byId('test-controls').replaceChildren(...testControls);
   }
 

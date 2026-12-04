@@ -36,7 +36,7 @@ export function parseReferenceMapping(value) {
   if (value.scope != null) {
     const allowed = [...new Set((Array.isArray(value.scope.values) ? value.scope.values : [])
       .filter(value => typeof value === 'string').map(value => value.trim().slice(0, 300)).filter(Boolean))].slice(0, 100);
-    if (!allowed.length) throw new Error('Enter at least one value for the issue-pack scope.');
+    if (!allowed.length) throw new Error('Enter at least one value for the reference register scope.');
     scope = { ...parseColumn(value.scope), values: allowed };
   }
   return { sheet, header, first, last: last ?? null, columns, scope };

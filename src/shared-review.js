@@ -18,18 +18,18 @@ export const sharedDecisionKey = (sheetKey, issueKey) => JSON.stringify([sheetKe
 function validSnapshot(snapshot) {
   if (!object(snapshot) || snapshot.type !== 'hdr-doc-control-session' || snapshot.version !== 1 ||
       !Array.isArray(snapshot.rows) || !Array.isArray(snapshot.inputs) || !Array.isArray(snapshot.templates) ||
-      !snapshot.rows.length) throw new Error('Extract at least one drawing before sharing a DC Wizard pack.');
+      !snapshot.rows.length) throw new Error('Extract at least one drawing before sharing a drawing set.');
   const inputs = new Map();
   for (const input of snapshot.inputs) {
     if (!limit(input?.key, 8000) || !input.key || !Number.isSafeInteger(input.pages) || input.pages < 1 ||
-        !/^[0-9a-f]{64}$/.test(input.hash ?? '') || inputs.has(input.key)) throw new Error('Invalid PDF reference in the shared pack.');
+        !/^[0-9a-f]{64}$/.test(input.hash ?? '') || inputs.has(input.key)) throw new Error('Invalid PDF reference in the shared drawing set.');
     inputs.set(input.key, input.pages);
   }
   const keys = new Set();
   for (const row of snapshot.rows) {
     const key = sharedSheetKey(row);
     if (!Number.isSafeInteger(row.number) || row.number < 1 || row.number > (inputs.get(row.inputKey) ?? 0) || keys.has(key)) {
-      throw new Error('Invalid sheet reference in the shared pack.');
+      throw new Error('Invalid sheet reference in the shared drawing set.');
     }
     keys.add(key);
   }
@@ -40,7 +40,7 @@ function validatePack(pack) {
   if (pack?.type !== 'dcw-shared-review-pack' || pack.format !== format || !identifier(pack.id) ||
       !Number.isSafeInteger(pack.version) || pack.version < 1 || !limit(pack.createdAt, 40) ||
       !Array.isArray(pack.reviewers) || pack.reviewers.length > 100 || !object(pack.assignments)) {
-    throw new Error('The shared folder has an invalid or unsupported pack.');
+    throw new Error('The shared folder has an invalid or unsupported shared review.');
   }
   const members = [pack.lead, ...pack.reviewers];
   if (members.some(name => !limit(name, 90) || !name || name !== name.trim()) ||
@@ -66,14 +66,14 @@ const scopeOf = kind => kind === 'return' ? 'decision' : kind;
 function validateEvent(pack, context, event) {
   if (event?.type !== 'dcw-shared-review-event' || event.format !== format || !identifier(event.id) ||
       !kinds.has(event.kind) || !limit(event.at, 40) || !Number.isFinite(Date.parse(event.at))) return 'Invalid event format.';
-  if (event.packId !== pack.id || event.packVersion !== pack.version) return 'The action refers to a different pack version.';
+  if (event.packId !== pack.id || event.packVersion !== pack.version) return 'The action refers to a different drawing set version.';
   if (event.kind === 'dismiss') {
     return event.actor === pack.lead && event.basis === null && event.resolve === undefined &&
       (event.sheetKey === '' || context.sheets.has(event.sheetKey)) && identifier(event.heldEventId) &&
       event.heldEventId !== event.id && limit(event.reason, 1000) ? '' : 'Invalid held-action dismissal.';
   }
-  if (!context.sheets.has(event.sheetKey)) return 'The drawing is no longer part of this pack.';
-  if (!context.members.includes(event.actor)) return 'The reviewer is not on this pack’s roster.';
+  if (!context.sheets.has(event.sheetKey)) return 'The drawing is no longer part of this drawing set.';
+  if (!context.members.includes(event.actor)) return 'The reviewer is not on the shared review roster.';
   if (event.basis !== null && !identifier(event.basis)) return 'Invalid previous decision reference.';
   if (event.resolve !== undefined && (event.actor !== pack.lead || event.basis !== null ||
       !Array.isArray(event.resolve) || event.resolve.length < 2 || event.resolve.length > 1000 ||
@@ -278,7 +278,7 @@ export async function publishSharedReview(folder, { snapshot, lead, reviewers = 
     lead: cleanName(lead), reviewers: reviewers.map(cleanName), assignments: { ...assignments },
   };
   validatePack(pack);
-  if ((await entries(folder, packPrefix)).length) throw new Error('This folder already has a review pack. Connect to it, or choose a separate folder for a new pack.');
+  if ((await entries(folder, packPrefix)).length) throw new Error('This folder already contains a shared review. Open it or choose a separate folder for a new one.');
   await folder.getDirectoryHandle(journalName, { create: true });
   await writeNewFile(folder, `${packPrefix}${pack.id}.json`, pack);
   return readSharedReview(folder);
@@ -301,8 +301,8 @@ async function readSharedReviewOnce(folder, verify) {
   if (!folder) throw new Error('Choose a shared project folder first.');
   const started = Date.now(), cache = readCache.get(folder);
   const packs = await entries(folder, packPrefix);
-  if (!packs.length) throw new Error('No published DC Wizard pack was found in this folder.');
-  if (packs.length !== 1) throw new Error('Multiple shared packs are present in this folder. Review is stopped until the lead identifies the correct pack.');
+  if (!packs.length) throw new Error('No DC Wizard shared review was found in this folder.');
+  if (packs.length !== 1) throw new Error('Multiple shared reviews are present in this folder. Ask the lead which drawing set to open.');
   const [packName, packHandle] = packs[0];
   const packFile = await packHandle.getFile();
   let pack;
@@ -311,9 +311,9 @@ async function readSharedReviewOnce(folder, verify) {
   } else {
     pack = await readEntry(packName, packHandle, packFile);
     validatePack(pack);
-    if (packName !== `${packPrefix}${pack.id}.json`) throw new Error('The shared pack filename does not match its pack identifier.');
+    if (packName !== `${packPrefix}${pack.id}.json`) throw new Error('The shared review filename does not match its drawing set identifier.');
     if (cache?.packName === packName && JSON.stringify(cache.pack) !== JSON.stringify(pack)) {
-      throw new Error('The published pack was edited in place. Ask the lead to publish the revision in a new folder.');
+      throw new Error('The shared drawing set was edited in place. Ask the lead to publish the revision in a new folder.');
     }
   }
   const journal = await folder.getDirectoryHandle(journalName);
@@ -354,7 +354,7 @@ export function sharedSheetReviewBasis(state, sheetKey) {
 function prepareEvent(current, expectedPack, action, context, seenByDrawing) {
   const { pack } = current;
   if (pack.id !== expectedPack?.id || pack.version !== expectedPack?.version) {
-    throw new Error('The shared pack changed. Reopen the published pack before saving.');
+    throw new Error('The drawing set changed. Reopen the shared review before saving.');
   }
   const event = {
     type: 'dcw-shared-review-event', format, id: globalThis.crypto.randomUUID(), packId: pack.id, packVersion: pack.version,
@@ -375,7 +375,7 @@ function prepareEvent(current, expectedPack, action, context, seenByDrawing) {
     const latestAssignment = current.assignmentEvents[event.sheetKey]?.id ?? null;
     event.assignmentBasis = own(action, 'assignmentBasis') ? action.assignmentBasis : latestAssignment;
     if (event.assignmentBasis !== latestAssignment || current.conflicts.some(item => item.kind === 'assign' && item.sheetKey === event.sheetKey) && event.actor !== pack.lead) {
-      throw new Error('This drawing’s assignment changed. Refresh the shared pack before saving.');
+      throw new Error('This drawing’s assignment changed. Refresh the shared review before saving.');
     }
     if (event.actor !== pack.lead && current.assignments[event.sheetKey] !== event.actor) {
       throw new Error('This drawing is no longer assigned to you. Refresh your queue or ask the lead.');

@@ -1,13 +1,13 @@
 const guidance = new Map(Object.entries({
   'step-compare': 'Compare extracted drawing values with the expected values in the reference register.',
-  'step-verification': 'Configure drawing checks, matching phrases and reference-register mappings.',
-  'step-template': 'Choose a saved project profile or configure its templates, checks and key plans.',
+  'step-verification': 'Configure drawing checks, drawing packages and reference-register mappings.',
+  'step-template': 'Choose a saved project profile or configure its title block layouts, checks and key plans.',
   'step-files': 'Load individual PDFs or pick a folder, including its subfolders.',
   'step-review': 'See extracted fields, source locations and review decisions.',
   'save-profile': 'Update the active profile file. If file access is unavailable, choose the save location again.',
-  'setup-pdf': 'Choose a representative drawing for mapping. It stays outside the issue pack.',
+  'setup-pdf': 'Choose a representative drawing for mapping. It stays outside the drawing set.',
   'import-profile': 'Load a project profile from a DC Wizard export.',
-  'saved-templates': 'Choose an existing layout or select New template to start a new one.',
+  'saved-templates': 'Choose an existing layout or select New layout to start a new one.',
   'save-template': 'Save these capture areas to the current profile draft.',
   'export-template': 'Save this layout as a JSON file that others can import.',
   'use-sheet-size': 'Match this layout only to sheets of the previewed size.',
@@ -18,15 +18,15 @@ const guidance = new Map(Object.entries({
   'matching-text': 'Use phrases to select a layout, verify a sheet, or do both.',
   'add-check': 'Build a rule for a standard field or a custom field from the profile’s layouts.',
   'add-match': 'Add a phrase that identifies the layout. Required phrases must match when the page has readable text.',
-  'next-files': 'Continue to the PDF picker with these settings.',
+  'next-files': 'Continue to Add PDFs with these settings.',
   files: 'Choose or drop PDFs here. Each page becomes a separate register row.',
   'pdf-folder': 'Load PDFs from this folder and its subfolders.',
   scan: 'Read mapped fields from your PDFs, with OCR when needed, and apply the profile rules.',
   'quick-review': 'Go through outstanding checks one at a time, with the source sheet open.',
   'previous-register': 'Compare drawing values with a previous CSV or Excel register.',
   'previous-pdfs': 'Load a previous PDF issue to compare the title blocks side by side.',
-  'bulk-extract': 'Apply the chosen template to the selected sheets and read their fields again.',
-  'bulk-confirm': 'Confirm the selected, connected sheets with no open checks.',
+  'bulk-extract': 'Apply the chosen title block layout to the selected sheets and read their fields again.',
+  'bulk-confirm': 'Mark selected drawings reviewed if their PDFs are connected and no issues are open.',
   'export-excel': 'Export the register, exceptions and review decisions to an Excel workbook.',
   'export-csv': 'Export the register as a CSV file.',
   'fit-sheet': 'Fit the entire sheet in the viewer.',
@@ -34,8 +34,8 @@ const guidance = new Map(Object.entries({
   'zoom-in': 'Magnify the sheet. You can also scroll over the PDF to zoom at the pointer.',
   'zoom-out': 'Reduce magnification. You can also scroll over the PDF to zoom at the pointer.',
   'pan-mode': 'Drag to move around the sheet. Holding the mouse wheel and dragging also works.',
-  'save-session': 'Download the register, templates and decisions. Keep the original PDFs to reconnect the evidence.',
-  'open-session': 'Restore a previously saved review session.',
+  'save-session': 'Download a local backup of the register, layouts and decisions. This is not the live shared review. Keep the original PDFs to reconnect the evidence.',
+  'open-session': 'Open a saved review backup as a local copy.',
 }));
 
 function helpFor(target) {
@@ -142,32 +142,32 @@ const stepHelp = {
   template: ['Map your layout', [
     'Choose a representative setup PDF and map the title-block fields. The magnifier sits below and to the left of the pointer where there is room.',
     'Map the printed sheet size on each layout and choose its expected size, or use the saved PDF dimensions. Run Test setup drawing to see what each crop reads.',
-    'Use Drawing checks & verification to choose required fields, validation rules and export columns.',
+    'Use Drawing checks to choose required fields, validation rules and export columns.',
   ]],
   verification: ['Configure drawing checks', [
     'Choose Add check and select an extracted field, PDF filename or measured PDF size. Build the rule and try a test value on the same card.',
-    'Use a segmented format for drawing numbers with conditional ranges. Add allowed-value checks for codes such as revision or suitability.',
+    'Use a segmented format for drawing numbers with linked rules, optional suffixes and separators. Add allowed-value checks for codes such as revision or suitability.',
     'Choose the reference workbook, map its worksheet, rows and columns, and check the preview. Step 5 uses that workbook automatically. Save the profile to reuse the mapping on later runs.',
     'Drawing number masks are optional. S-MY#-####@-#.# matches S-MY2-2022A-6.1. Leave it blank if the project has no fixed format.',
   ]],
   files: ['Load and extract', [
     'Add the issue PDFs or pick a folder. The setup PDF stays outside the register.',
-    'DC Wizard uses the measured PDF dimensions, mapped size text and layout evidence to choose a template. Re-extract loaded sheets after changing your templates.',
+    'DC Wizard uses the measured PDF dimensions, mapped size text and layout evidence to choose a title block layout. Re-extract loaded sheets after changing your layouts.',
   ]],
   review: ['Review the register', [
     'Select a value or a flagged check to see its evidence. Printed size comes from the mapped title block. PDF size comes from the page dimensions.',
     'If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract.',
-    'Use Group by check or Quick review to handle repeating checks together. Ignore all similar records the reason against the outstanding instances in this register.',
+    'Group by check or use Quick review for repeated issues. Approve exception records why one issue is acceptable; Mark drawing reviewed records completion for the whole drawing.',
     'OCR confidence comes from the text reader. A reference-match percentage describes visual similarity for a key plan or north arrow.',
   ]],
-  compare: ['Compare with the plan', [
-    'Step 5 uses the workbook selected in Drawing checks & verification. Choose a register here if you need to load or replace it.',
+  compare: ['Compare', [
+    'Step 5 uses the workbook selected in Drawing checks. Choose a register here if you need to load or replace it.',
     'Search by drawing number, title or filename. Filter by Complete matches, Partial matches, PDF only, Reference only or Needs review. Expand the mapped fields to see both values and any similar reference numbers. Use Next difference to inspect flagged fields and Export comparison Excel for a drawing summary and exceptions.',
     'Duplicate reference numbers appear under Needs review with their row numbers. DC Wizard skips those entries and compares the rest. Select a drawing to inspect its PDF evidence.',
   ]],
   sheet: ['Review this sheet', [
-    'Choose a title-block template and re-extract if the fields are empty or misaligned.',
-    'Select a source to inspect the mapped crop. Correct extracted values against the drawing and confirm the sheet when reviewed.',
+    'Choose a title block layout and re-extract if the fields are empty or misaligned.',
+    'Select a source to inspect the mapped crop. Correct extracted values against the drawing then use Mark drawing reviewed. This does not approve open issues.',
   ]],
 };
 

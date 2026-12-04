@@ -319,13 +319,13 @@ export async function exportComparisonWorkbook(summary, exceptions, candidates, 
 export function parseSession(data) {
   if (data?.type !== 'hdr-doc-control-session' || data.version !== 1 ||
       !Array.isArray(data.inputs) || !Array.isArray(data.rows) || !Array.isArray(data.templates)) {
-    throw new Error('Choose a DC Wizard session JSON file.');
+    throw new Error('Choose a DC Wizard review backup JSON file.');
   }
   const inputs = new Map();
   for (const input of data.inputs) {
     if (typeof input?.name !== 'string' || !input.name.trim() || !/^[a-f0-9]{64}$/.test(input.hash) ||
         !Number.isSafeInteger(input.pages) || input.pages < 1 || typeof input.key !== 'string' ||
-        !input.key || inputs.has(input.key)) throw new Error('The session contains an invalid PDF reference.');
+        !input.key || inputs.has(input.key)) throw new Error('The review backup contains an invalid PDF reference.');
     inputs.set(input.key, { key: input.key, name: input.name, path: short(input.path), hash: input.hash, pages: input.pages });
   }
   const snapshots = Array.isArray(data.snapshots) ? data.snapshots.map(parseTemplate) : [];
@@ -335,11 +335,11 @@ export function parseSession(data) {
     const number = item?.number;
     const key = JSON.stringify([item?.inputKey, number]);
     if (!input || !Number.isSafeInteger(number) || number < 1 || number > input.pages || rowKeys.has(key)) {
-      throw new Error('The session contains an invalid sheet reference.');
+      throw new Error('The review backup contains an invalid sheet reference.');
     }
     rowKeys.add(key);
     const template = item.template ? parseTemplate(item.template) : snapshots[item.templateIndex] ?? null;
-    if (item.templateIndex != null && !template) throw new Error('The session contains an invalid layout reference.');
+    if (item.templateIndex != null && !template) throw new Error('The review backup contains an invalid layout reference.');
     const values = Object.fromEntries(reviewFields(template).flatMap(({ id }) => {
       const value = item.values?.[id];
       return value && typeof value === 'object' ? [[id, {
