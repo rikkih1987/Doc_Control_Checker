@@ -1,3 +1,5 @@
+import { createPdfCache } from './pdf-cache.js';
+import { scanPdfFolders } from './folder-scan.js';
 import { action, createManagementDialog, el, field, group, openListDialog } from './list-dialog.js';
 import { editProfileTeam, editTeamDirectory } from './review-team.js';
 import { collectTeamDirectory, leadRole, normaliseProfileTeam, personKey, resolveProfileTeam } from './team-model.js';
@@ -71,9 +73,15 @@ let inputs = [];
 let skippedLoads = new Map();
 let excludedLoads = new Map();
 const currentCoverage = () => packCoverage(inputs, results, skippedLoads, excludedLoads);
-let useNativeFolderPicker = typeof window.showDirectoryPicker !== 'function';
+const supportsFolderScan = typeof window.showDirectoryPicker === 'function';
+let activeFolderScan;
 const documents = new Map();
 let activeDocument;
+const pdfCache = createPdfCache(openPdf,{pinned:entry => entry === activeDocument});
+const pageCount = entry => entry.input?.pages ?? entry.pdf?.numPages;
+const acquirePdf = (entry,signal) => entry.acquire ? entry.acquire(signal) : Promise.resolve({pdf:entry.pdf,release() {}});
+let pdfListPage = 0;
+const pdfListPageSize = 50;
 let setupDocument;
 let setupPage = 1;
 let registerLinkStep = 'setup';
@@ -301,7 +309,7 @@ function updateControls() {
   const reviewing = ['review', 'sheet', 'compare'].includes(step);
   const adjacent = offset => results.some(row => row.input === selectedRow?.input && row.number === pageNumber + offset);
   ui.prev.disabled = busy || (reviewing ? !adjacent(-1) : pageNumber <= 1 || !activeDocument);
-  ui.next.disabled = busy || (reviewing ? !adjacent(1) : !activeDocument || pageNumber >= activeDocument.pdf.numPages);
+  ui.next.disabled = busy || (reviewing ? !adjacent(1) : !activeDocument || pageNumber >= pageCount(activeDocument));
   ui['zoom-out'].disabled = busy || !activeDocument || zoom <= minZoom;
   ui['zoom-in'].disabled = busy || !activeDocument || zoom >= maxZoom;
   ui['save-session'].disabled = busy || (!sharedActive() && !hasLocalWorkspace());
@@ -327,12 +335,21 @@ function updateControls() {
   ui['restore-checkpoint'].disabled = ui['clear-checkpoint'].disabled = busy || sharedActive();
 }
 
+ui['pdf-list-prev'].addEventListener('click', () => { if (pdfListPage) {pdfListPage--; drawSetup();} });
+ui['pdf-list-next'].addEventListener('click', () => { pdfListPage++; drawSetup(); });
+
 function drawSetup() {
   drawStageStatus();
   ui['setup-pdf-status'].textContent = setupDocument
     ? `${setupDocument.file.name} · included when you save this profile`
     : 'No setup PDF selected.';
-  ui.documents.replaceChildren(...inputs.map(input => {
+  const pages = Math.max(1,Math.ceil(inputs.length / pdfListPageSize));
+  pdfListPage = Math.min(pdfListPage,pages-1);
+  ui['pdf-list-pager'].hidden = pages <= 1;
+  ui['pdf-list-prev'].disabled = busy || pdfListPage === 0;
+  ui['pdf-list-next'].disabled = busy || pdfListPage + 1 >= pages;
+  ui['pdf-list-page'].textContent = `Page ${pdfListPage+1} of ${pages} · ${inputs.length} PDFs`;
+  ui.documents.replaceChildren(...inputs.slice(pdfListPage*pdfListPageSize,(pdfListPage+1)*pdfListPageSize).map(input => {
     const item = document.createElement('li');
     const entry = documents.get(input.key);
     const open = button((input.path || input.name) + (entry ? '' : ' · Reconnect PDF'), () => {
@@ -535,18 +552,20 @@ async function showPage(entry, number, result) {
   ui['preview-empty'].hidden = false;
   ui['preview-empty'].textContent = entry ? 'Rendering sheet…' : result ? 'Reconnect this PDF from Add PDFs to preview it.' : step === 'template' ? 'Choose a setup PDF to map the layout.' : 'Open a PDF to preview its sheets.';
   ui['preview-name'].textContent = entry?.file.name ?? result?.row.input.name ?? '';
-  ui['page-number'].textContent = entry ? `${number} / ${entry.pdf.numPages}` : '';
+  ui['page-number'].textContent = entry ? `${number} / ${pageCount(entry)}` : '';
   drawSetup();
   resizeSheet();
   if (!entry) return;
+  let lease;
   try {
-    const page = await entry.pdf.getPage(number);
+    lease = await acquirePdf(entry);
+    const page = await lease.pdf.getPage(number);
     if (revision !== previewRevision) return;
     previewPage = page;
     await refreshPreview();
   } catch {
     if (revision === previewRevision) ui['preview-empty'].textContent = 'This sheet could not be rendered.';
-  }
+  } finally { lease?.release(); }
 }
 
 function beginDrawingProgress(label, total) {
@@ -583,7 +602,7 @@ function drawSkippedDrawings() {
   }));
 }
 
-async function addFiles(files) {
+async function addFiles(files, scanNote = '') {
   if (busy || !files.length) return;
   busy = true;
   drawSetup();
@@ -591,6 +610,16 @@ async function addFiles(files) {
   let failures = 0;
   let connected = 0;
   const unrecognised = [];
+  const byHash = new Map(), seen = new Map();
+  function indexInput(input) {
+    const group = byHash.get(input.hash) ?? [];
+    group.push(input);
+    byHash.set(input.hash,group);
+    const paths = seen.get(input.hash) ?? new Set();
+    paths.add(input.path || input.name);
+    seen.set(input.hash,paths);
+  }
+  for (const input of inputs) indexInput(input);
   try {
     for (const [index, file] of files.entries()) {
       const path = file.path || file.webkitRelativePath || '';
@@ -607,10 +636,10 @@ async function addFiles(files) {
           void close().catch(() => {});
           throw Object.assign(new Error(singlePageIssue(pdf.numPages)), { name: 'SinglePageRequired' });
         }
-        const matches = inputs.filter(input => input.hash === hash && input.pages === pdf.numPages && !documents.has(input.key));
+        const matches = (byHash.get(hash) ?? []).filter(input => input.pages === pdf.numPages && !documents.has(input.key));
         const exact = matches.find(input => (input.path || input.name) === label);
         const input = exact ?? (matches.length === 1 && (!path || !matches[0].path || matches[0].path.split('/').slice(1).join('/') === path.split('/').slice(1).join('/')) ? matches[0] : null);
-        if (!input && inputs.some(candidate => candidate.hash === hash && (candidate.path || candidate.name) === label)) {
+        if (!input && seen.get(hash)?.has(label)) {
           void close().catch(() => {});
           continue;
         }
@@ -625,8 +654,9 @@ async function addFiles(files) {
           excludedLoads.delete(label);
         }
         const reference = input ?? { key: JSON.stringify([hash, label]), path, name: file.name, hash, pages: pdf.numPages };
-        if (!input) inputs.push(reference);
-        documents.set(reference.key, { input: reference, file: readable, pdf, close });
+        if (!input) { inputs.push(reference); indexInput(reference); }
+        documents.set(reference.key,pdfCache.register(reference,readable,{pdf,close}));
+        await pdfCache.trim();
         connected++;
       } catch (error) {
         failures++;
@@ -643,8 +673,8 @@ async function addFiles(files) {
     if (step === 'files' && !activeDocument && documents.size) void showPage(documents.values().next().value, 1);
     refresh();
     if (skippedLoads.size) ui['skipped-drawings'].open = true;
-    message(sharedActive() ? `${connected} published PDFs reconnected.${unrecognised.length ? ` ${unrecognised.length} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` :
-      `${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.`);
+    message(sharedActive() ? `${connected} published PDFs reconnected.${unrecognised.length ? ` ${unrecognised.length} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` + scanNote :
+      `${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.` + scanNote);
   }
 }
 
@@ -939,56 +969,67 @@ function showFolderScan(text) {
   message(text);
 }
 
-async function discoverFolderPdfs(folder) {
-  const directories = [[folder, folder.name]];
-  const files = [];
-  let visited = 0;
-  let lastUpdate = performance.now();
-  for (const [directory, path] of directories) {
-    showFolderScan(`Scanning ${path} · ${files.length} PDFs found so far…`);
-    const entries = directory.values();
-    try {
-      while (true) {
-        const { value: entry, done } = await withDrawingDeadline(() => entries.next());
-        if (done) break;
-        const childPath = `${path}/${entry.name}`;
-        if (entry.kind === 'directory') directories.push([entry, childPath]);
-        else if (/\.pdf$/i.test(entry.name)) files.push({ name: entry.name, path: childPath, getFile: () => entry.getFile() });
-        visited++;
-        if (performance.now() - lastUpdate >= 120) {
-          showFolderScan(`Scanning folder · ${visited} items checked · ${files.length} PDFs found…`);
-          await new Promise(resolve => setTimeout(resolve, 0));
-          lastUpdate = performance.now();
-        }
-      }
-      skippedLoads.delete(path);
-      excludedLoads.delete(path);
-    } catch (error) {
-      excludedLoads.delete(path);
-      skippedLoads.set(path, error.name === 'TimeoutError' ? 'Folder scan timed out.' : 'This folder could not be listed.');
-    }
-  }
-  return files;
+function openStandardFolderPicker() {
+  if (busy) return;
+  showFolderScan('Choose a folder with the standard picker.');
+  ui['pdf-folder'].click();
 }
+
+ui['standard-folder-picker'].hidden = !supportsFolderScan;
+ui['standard-folder-picker'].addEventListener('click', openStandardFolderPicker);
+ui['stop-folder-scan'].addEventListener('click', () => {
+  if (!activeFolderScan) return;
+  ui['stop-folder-scan'].disabled = true;
+  activeFolderScan.abort(new DOMException('Folder scan stopped by the user.', 'AbortError'));
+});
 
 ui['pick-folder'].addEventListener('click', async () => {
   if (busy) return;
-  showFolderScan('Choose a folder. Large folders may take a moment to list.');
-  if (useNativeFolderPicker) { ui['pdf-folder'].click(); return; }
-  let files = [];
+  if (!supportsFolderScan) { openStandardFolderPicker(); return; }
+  showFolderScan('Choose a folder.');
+  const includeSubfolders = ui['include-subfolders'].checked;
+  let files = [], scanNote = '';
   busy = true;
   updateControls();
   try {
-    const folder = await window.showDirectoryPicker({ mode: 'read' });
-    files = await discoverFolderPdfs(folder);
-    if (!files.length) message('No readable PDFs found in the selected folder.');
+    const folder = await window.showDirectoryPicker({ mode:'read' });
+    const started = Date.now();
+    activeFolderScan = new AbortController();
+    ui['stop-folder-scan'].hidden = false;
+    ui['stop-folder-scan'].disabled = false;
+    let last = '';
+    const scan = await scanPdfFolders(folder,{
+      includeSubfolders, signal:activeFolderScan.signal,
+      progress({files,active,queued,folders,failed,items}) {
+        const elapsed = Math.round((Date.now()-started)/1000);
+        const line = `Scanning folders · ${files} PDFs found · ${items} entries checked · ${folders} folders finished · ${active} active, ${queued} queued${failed ? ` · ${failed} skipped` : ''} · ${elapsed}s`;
+        if (line !== last) { last = line; showFolderScan(line); }
+      },
+    });
+    files = scan.files;
+    if (!sharedActive()) {
+      for (const path of scan.completed) {
+        // A top-level-only scan cannot clear a previous recursive interruption.
+        const previous = skippedLoads.get(path) || excludedLoads.get(path)?.reason;
+        if (!includeSubfolders && scan.childFolders && previous?.startsWith('Folder ')) continue;
+        if (skippedLoads.get(path)?.startsWith('Folder ') || skippedLoads.get(path) === 'This folder could not be listed.') skippedLoads.delete(path);
+        if (excludedLoads.get(path)?.stage === 'Folder scan') excludedLoads.delete(path);
+      }
+      for (const [path,reason] of scan.failed) {
+        excludedLoads.delete(path);
+        skippedLoads.set(path,reason);
+      }
+    }
+    scanNote = scan.stopped ? ' Folder scan stopped early; only the PDFs found were loaded.' :
+      scan.failed.size ? ` ${scan.failed.size} folder${scan.failed.size === 1 ? '' : 's'} could not be fully scanned.` : '';
+    if (!includeSubfolders && scan.childFolders) scanNote += ' Subfolders were not scanned.';
+    if (!files.length) message('No PDFs found in the scanned folders.' + scanNote);
   } catch (error) {
     if (error.name === 'AbortError') message('Folder selection cancelled or unavailable.');
-    else {
-      useNativeFolderPicker = true;
-      message('This browser could not scan the folder directly. Pick the folder again to use the standard file picker.');
-    }
+    else message('This browser could not scan the folder. Try Use standard folder picker, or Choose PDFs in the specific folder.');
   } finally {
+    activeFolderScan = undefined;
+    ui['stop-folder-scan'].hidden = true;
     busy = false;
     if (!files.length) {
       ui.progress.hidden = true;
@@ -996,7 +1037,7 @@ ui['pick-folder'].addEventListener('click', async () => {
       if (skippedLoads.size) ui['skipped-drawings'].open = true;
     }
   }
-  if (files.length) void addFiles(files);
+  if (files.length) void addFiles(files,scanNote);
 });
 
 ui['files'].addEventListener('change', event => {
@@ -1005,9 +1046,12 @@ ui['files'].addEventListener('change', event => {
   void addFiles(files);
 });
 ui['pdf-folder'].addEventListener('change', event => {
-  const files = [...event.target.files].filter(file => /\.pdf$/i.test(file.name));
+  const includeSubfolders = ui['include-subfolders'].checked;
+  const selected = [...event.target.files];
+  const files = selected.filter(file => /\.pdf$/i.test(file.name) &&
+    (includeSubfolders || file.webkitRelativePath.split('/').length <= 2));
   event.target.value = '';
-  if (files.length) void addFiles(files);
+  if (files.length) void addFiles(files,includeSubfolders ? '' : ' Subfolders were not included.');
   else {
     ui.progress.hidden = true;
     message('No PDFs found in the selected folder.');
@@ -1290,9 +1334,10 @@ const packageEvidence = new WeakMap();
 async function readSheet(entry, target, candidates, chosen, getOcr, signal) {
   const { input, number } = target;
   const row = { input, number, template: null, values: {}, history: null, confirmed: null };
-  let page;
+  let page, lease;
   try {
-    page = await entry.pdf.getPage(number);
+    lease = await acquirePdf(entry,signal);
+    page = await lease.pdf.getPage(number);
     signal?.throwIfAborted();
     const evidence = await readPageEvidence(page);
     if (rules.drawingPackages?.length) packageEvidence.set(row, evidence);
@@ -1335,6 +1380,7 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal) {
     row.error = 'Could not read this sheet.';
   } finally {
     page?.cleanup();
+    lease?.release();
   }
   return row;
 }
@@ -1366,7 +1412,7 @@ async function readTimedSheet(entry, target, candidates, chosen, batch, isolated
       const read = source => readSheet(source, target, candidates, chosen, () => batch.get(signal), signal);
       if (!isolated) return read(entry);
       // A fresh worker lets the batch proceed after a PDF worker or OCR job stalls.
-      const source = await openPdf(entry.file, { signal, isolated: true, knownHash: entry.input.hash });
+      const source = await openPdf(entry.file, { signal, isolated: true, knownHash: entry.input.hash, ranged:true });
       signal.addEventListener('abort', source.abort, { once: true });
       try { return await read(source); }
       finally {
@@ -1391,12 +1437,15 @@ async function groupDrawing(row, entry, batch) {
   if (row.error || !entry || !rules.drawingPackages?.length) return [];
   try {
     return await withDrawingDeadline(async signal => {
-      const page = await entry.pdf.getPage(row.number);
-      signal.throwIfAborted();
-      const evidence = packageEvidence.get(row) ?? await readPageEvidence(page);
-      signal.throwIfAborted();
-      return await classifyDrawingPackages(page, evidence, row.template, rules.drawingPackages,
-        () => batch.get(signal), signal, { resetOcr: () => batch.reset() });
+      const lease = await acquirePdf(entry,signal);
+      try {
+        const page = await lease.pdf.getPage(row.number);
+        signal.throwIfAborted();
+        const evidence = packageEvidence.get(row) ?? await readPageEvidence(page);
+        signal.throwIfAborted();
+        return await classifyDrawingPackages(page, evidence, row.template, rules.drawingPackages,
+          () => batch.get(signal), signal, { resetOcr: () => batch.reset() });
+      } finally { lease.release(); }
     }, 12_000);
   } catch {
     batch.reset();
@@ -1440,6 +1489,7 @@ async function runExtraction(queue, candidates, chosen) {
   const packageBatch = createBatchOcr(createOcr);
   let isolated = false;
   let skipped = 0;
+  const existing = new Map(results.map((row,index) => [row,index]));
   try {
     for (const [index, target] of queue.entries()) {
       const { input, number } = target;
@@ -1449,8 +1499,8 @@ async function runExtraction(queue, candidates, chosen) {
       isolated ||= row.extractionTimedOut === true;
       if (row.error) skipped++;
       else if (rules.drawingPackages?.length) row.packages = await groupDrawing(row, entry, packageBatch);
-      if (results.includes(target)) {
-        results[results.indexOf(target)] = row;
+      if (existing.has(target)) {
+        results[existing.get(target)] = row;
         if (bulkSelection.delete(target)) bulkSelection.add(row);
         if (selectedRow === target) selectedRow = row;
       } else {
@@ -2991,9 +3041,10 @@ ui['previous-pdfs'].addEventListener('change', async event => {
           continue;
         }
         const input = saved ?? { key: JSON.stringify([hash, file.name]), name: file.name, hash, pages: pdf.numPages };
-        entry = { input, file, pdf, close };
+        entry = pdfCache.register(input,file,{pdf,close});
         if (!saved) previousInputs.push(input);
         previousDocuments.set(input.key, entry);
+        await pdfCache.trim();
       } catch (error) {
         failures.push(error.name === 'TimeoutError' ? `${file.name} (load timed out)` : file.name);
         if (!reconnecting) previousReadFailures++;
@@ -3051,13 +3102,16 @@ async function openComparison(previous, row) {
     ui['comparison-pair'].append(panel);
     if (!side.entry || !box) { note.textContent = 'No title-block capture is available for this sheet.'; return; }
     const canvas = document.createElement('canvas');
+    let lease;
     try {
-      const page = await side.entry.pdf.getPage(side.row.number);
+      lease = await acquirePdf(side.entry);
+      const page = await lease.pdf.getPage(side.row.number);
       await renderRegionPreview(page, canvas, box).promise;
       if (revision === comparisonRevision) note.replaceWith(canvas);
     } catch {
       if (revision === comparisonRevision) note.textContent = 'The title block could not be rendered.';
     } finally {
+      lease?.release();
       if (!canvas.isConnected) canvas.width = canvas.height = 0;
     }
   }));

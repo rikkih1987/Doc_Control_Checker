@@ -441,3 +441,5 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .management-summary { display:flex; justify-content:space-between; gap:.5rem; align-items:center; flex-wrap:wrap; }
 
 #project-setup-controls { display:contents; }
+
+.folder-scope { display:inline-flex; gap:.35rem; align-items:center; margin-top:.4rem; }

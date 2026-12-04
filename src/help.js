@@ -20,7 +20,7 @@ const guidance = new Map(Object.entries({
   'add-match': 'Add a phrase that identifies the layout. Required phrases must match when the page has readable text.',
   'next-files': 'Continue to Add PDFs with these settings.',
   files: 'Choose or drop PDFs here. Each page becomes a separate register row.',
-  'pdf-folder': 'Load PDFs from this folder and its subfolders.',
+  'pdf-folder': 'Load PDFs from this folder. Clear Include subfolders if your drawings are all in one folder.',
   scan: 'Read mapped fields from your PDFs, with OCR when needed, and apply the profile rules.',
   'quick-review': 'Go through outstanding checks one at a time, with the source sheet open.',
   'previous-register': 'Compare drawing values with a previous CSV or Excel register.',

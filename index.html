@@ -37,6 +37,7 @@
       <div class="feedback">
         <p id="status" class="status" role="status" aria-live="polite">Choose or create a project profile.</p>
         <progress id="progress" aria-label="Extraction progress" hidden></progress>
+        <button id="stop-folder-scan" type="button" hidden>Stop scan and load PDFs found</button>
       </div>
       <details id="skipped-drawings" class="register-note" hidden>
         <summary id="skipped-drawings-title">Skipped drawings</summary>
@@ -61,9 +62,16 @@
             </label>
             <div class="actions">
               <button type="button" id="pick-folder" class="selection-action">Pick folder</button>
+              <button type="button" id="standard-folder-picker" hidden>Use standard folder picker</button>
               <input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder with the browser file picker" hidden>
             </div>
+            <label class="hint folder-scope"><input type="checkbox" id="include-subfolders" checked> Include subfolders</label>
             <ul id="documents" class="documents"></ul>
+            <div id="pdf-list-pager" class="actions" hidden>
+              <button type="button" id="pdf-list-prev">Previous PDFs</button>
+              <span id="pdf-list-page" class="hint" aria-live="polite"></span>
+              <button type="button" id="pdf-list-next">Next PDFs</button>
+            </div>
             <section class="section-card">
               <h3 class="section-heading">Expected drawings</h3>
               <p class="hint" id="expected-pdfs-summary">No expected filenames added.</p>

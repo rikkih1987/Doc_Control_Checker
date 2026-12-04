@@ -1,5 +1,5 @@
 import { selectOcrReading } from './ocr-evidence.js';
-import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFWorker, Util } from 'pdfjs-dist';
+import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFDataRangeTransport, PDFWorker, Util } from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker, OEM, PSM } from 'tesseract.js';
 import { parsePaperSize } from './sheet-size.js';
@@ -50,8 +50,29 @@ function readPdfBytes(file, signal) {
   });
 }
 
-export async function openPdf(file, { signal, isolated = false, knownHash } = {}) {
-  const data = await readPdfBytes(file, signal);
+// After the intake hash verifies the file, a cached reopen can read just the
+// ranges PDF.js needs instead of reading another complete network file.
+class FileRangeTransport extends PDFDataRangeTransport {
+  constructor(file, signal, failed) {
+    super(file.size,null,false);
+    this.file = file;
+    this.signal = signal;
+    this.failed = failed;
+    this.stopped = false;
+  }
+  requestDataRange(begin,end) {
+    if (this.stopped) return;
+    readPdfBytes(this.file.slice(begin,end),this.signal).then(data => {
+      if (!this.stopped) this.onDataRange(begin,new Uint8Array(data));
+    }).catch(error => { if (!this.stopped) this.failed(error); });
+  }
+  abort() { this.stopped = true; }
+}
+
+export async function openPdf(file, { signal, isolated = false, knownHash, ranged = false } = {}) {
+  // PDF.js uses this Map method in the worker’s range-stream path.
+  const useRange = ranged && knownHash && file.size > 1024 * 1024 && typeof Map.prototype.getOrInsertComputed === 'function';
+  const data = useRange ? undefined : await readPdfBytes(file, signal);
   signal?.throwIfAborted();
   const digest = knownHash ? null : await crypto.subtle.digest('SHA-256', data);
   const hash = knownHash || Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -62,8 +83,9 @@ export async function openPdf(file, { signal, isolated = false, knownHash } = {}
     standalonePdfWorker = new PDFWorker({ port: new Worker(embeddedWorker('pdfWorker')) });
   }
   const worker = isolated ? new PDFWorker({ port }) : standalone ? standalonePdfWorker : undefined;
+  const range = useRange ? new FileRangeTransport(file,signal,() => { void close().catch(() => {}); }) : undefined;
   const task = getDocument({
-    data, worker,
+    ...(range ? {range,length:file.size,rangeChunkSize:256 * 1024,disableAutoFetch:true,disableStream:true} : {data}), worker,
     cMapUrl: new URL('cmaps/', pdfAssets).href,
     cMapPacked: true,
     standardFontDataUrl: new URL('standard_fonts/', pdfAssets).href,
@@ -81,7 +103,10 @@ export async function openPdf(file, { signal, isolated = false, knownHash } = {}
     worker.destroy();
     port.terminate();
   };
-  const close = () => closing ??= task.destroy().finally(stopWorker);
+  const close = () => {
+    range?.abort();
+    return closing ??= task.destroy().finally(stopWorker);
+  };
   const abort = () => {
     // Future opens use a fresh worker if a shared worker stopped responding.
     if (!isolated && worker === standalonePdfWorker) standalonePdfWorker = undefined;
