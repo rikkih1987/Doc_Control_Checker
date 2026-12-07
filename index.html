@@ -269,8 +269,8 @@
             </div>
           </div>
           <section id="review-quick-pane" class="register-note" hidden aria-label="Quick review queue">
-            <h3>Quick review</h3><p id="review-quick-note" role="status"></p>
-            <div class="actions"><button type="button" id="review-quick-prev">Previous issue</button><button type="button" id="review-quick-next">Skip to next</button><button type="button" id="review-quick-back">Back to issues</button></div>
+            <h3>Quick review</h3><p id="review-quick-note" role="status"></p><div id="review-quick-drawing" hidden></div>
+            <div class="actions"><button type="button" id="review-quick-prev">Previous issue</button><button type="button" id="review-quick-next">Skip to next</button><button type="button" id="review-quick-back">Back to list</button></div>
           </section>
           <details id="issue-readiness" class="register-note readiness" open>
             <summary id="readiness-title">Drawing set readiness</summary>
@@ -288,7 +288,7 @@
             </div>
           </div>
           <div class="register-controls" id="bulk-tools">
-            <div class="actions"><button id="select-visible" type="button">Select visible</button><button id="clear-selection" class="destructive-action" type="button">Clear selection</button><span class="hint" id="bulk-count"></span></div>
+            <div class="actions"><button id="select-visible" type="button">Select page</button><button id="select-filtered-drawings" type="button">Select all filtered</button><button id="clear-selection" class="destructive-action" type="button">Clear selection</button><span class="hint" id="bulk-count"></span></div>
             <div class="actions">
               <select id="bulk-template" aria-label="Title block layout for selected sheets"></select>
               <button id="bulk-extract" class="selection-action" type="button">Assign and re-extract</button>
@@ -321,7 +321,7 @@
               <button type="button" id="export-comparison-excel">Export comparison Excel</button>
             </div>
           </div>
-          <p id="compare-difference" class="register-note" role="status" hidden></p>
+          <div id="compare-difference" class="register-note" role="status" hidden></div>
           <div id="compare-search-controls" class="register-controls" hidden>
             <label class="stack">Search drawings <input type="search" id="compare-search" placeholder="Drawing number, title or filename"></label>
             <button type="button" id="clear-compare-search">Clear search</button>
@@ -346,7 +346,7 @@
           </div>
           <div class="table-wrap">
             <table id="comparison-results" hidden>
-              <thead><tr><th>Drawing</th><th>Result</th><th>Mapped fields</th></tr></thead>
+              <thead><tr><th>Drawing</th><th>Result</th><th>Register vs PDF values</th></tr></thead>
               <tbody id="comparison-rows"></tbody>
             </table>
           </div>

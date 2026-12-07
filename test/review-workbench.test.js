@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { batchReviewSnapshot, bulkReviewProblem, equivalentReviewIssues, filterReviewIssues, isQuickReviewCandidate, qaFailureType, matchesReviewSearch, reviewGroups, reviewIssue, reviewPackageValue, sheetReviewMeta } from '../src/review-workbench.js';
+import { batchReviewSnapshot, bulkReviewProblem, equivalentReviewIssues, filterReviewIssues, isQuickReviewCandidate, qaFailureType, matchesReviewSearch, reviewGroups, reviewIssue, reviewPackageValue, sheetReviewMeta, quickReviewScope } from '../src/review-workbench.js';
 
 const make = (i = 1, value = 'PO3', expected = 'P03', flags = {}) => {
   const row = { input: { key: String(i), name: `Plan${i}.pdf` }, number: 1,
@@ -68,4 +68,12 @@ test('manual and discovered labels share case and spacing facets but keep punctu
   assert.equal(filterReviewIssues(rows,{package:reviewPackageValue('Zone a')}).length,2);
   assert.equal(reviewGroups(rows,'package').length,3);
   assert.equal(reviewGroups(rows,'package')[0][1].length,2);
+});
+
+test('Quick review freezes a unique queue in view order, across pages, never broadens a selection', () => {
+  const rows = Array.from({length: 5000}, (_, key) => ({key, selected: key === 2200 || key === 4999, available: key !== 2200}));
+  const pick = list => quickReviewScope(list, item => item.selected, item => item.available, item => item.key);
+  assert.deepEqual(pick([...rows, rows[4999]]), { selected: true, items: [rows[4999]] });
+  assert.deepEqual(pick([rows[2200], rows[2201]]), { selected: true, items: [] });
+  assert.deepEqual(pick(rows.slice(0, 150)), { selected: false, items: rows.slice(0, 150) });
 });

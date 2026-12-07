@@ -49,29 +49,27 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 > **If intake stalls:** **Waiting for the browser** means DC Wizard has not received the files yet. Use **Stop waiting for folder**, then use **Choose PDFs** in smaller selections, or **Scan folder in app** where available. If that scan stalls, **Stop scan and load PDFs found**. **Stop loading PDFs** keeps connected drawings and flags unchecked files. Retry required PDFs instead of excluding them.
 
 # Review
-Use the evidence shown alongside each issue. A clear Issues view is not, by itself, sign-off for the drawing set.
+Quick review uses your selection or filters, not just the current page.
 
-1. **Find the right work.** **Issues** opens on **Needs attention**. Search by drawing number, title, filename or issue. Active filters appear above the grid and can be removed one at a time. In **Drawings**, expand the arrow for details. Use **Columns** to show, hide or reorder fields, or **Reset columns** to restore the default. **Quick review** moves through the issue queue. **Skip open warnings in Quick review** leaves them in Issues without changing their status.
-2. **Inspect and decide.** Compare the observed and expected values with the PDF evidence. Correct the extracted value, reject an issue, or use **Approve exception** for a justified departure. **Review all similar…** previews equivalent issues in your scope; choose Approve or Reject and give a reason. Use the Approved filter to inspect resolved exceptions.
-3. **Confirm drawings separately.** Use **Mark drawing reviewed** for one sheet or **Mark selected drawings reviewed** for connected, clean drawings. Resolve skipped PDFs or record explicit exclusions. Check **Drawing set readiness** before export.
-4. **Export failures.** In Issues, **Export failed or rejected CSV** ignores screen filters and separates unresolved blocking checks from QA rejections.
-5. **Save the right thing.** Open **Manage exports** to add fields or change column headings, then choose **Save columns**. This does not change what appears in the Drawings grid or recalculate checks. Use **Export Excel** or **Export CSV** for the register, or **Save review backup** to reopen your work.
+1. **Find the right work.** In **Issues**, try **Blocking** or **Warnings**. In **Drawings**, search or filter, expand a row for detail and use **Columns** to customise the grid.
+2. **Start Quick review.** Tick rows to review the selection in this view, or leave them unticked to review all filtered results. The button shows the count. **Issues** steps through checks; **Drawings** steps through PDFs, including clean sheets. **Skip open warnings** leaves them unchanged. **Back to Issues / Drawings** returns to the list.
+3. **Inspect and decide.** Correct the PDF value, reject, or **Approve exception** with a reason. **Review all similar…** previews equivalent issues before a batch decision.
+4. **Confirm separately.** Use **Mark drawing reviewed** on a clean sheet. Resolve skips or record exclusions and check **Drawing set readiness** before export.
+5. **Save or export.** Use **Export failed or rejected CSV** in Issues for all QA failures in scope, regardless of filters. **Manage exports** changes export columns only. Use **Save review backup** to reopen your work.
 
-{img drawing-grid|The Drawings grid stays compact. Expand one row to inspect its full details.}
-{img exports|Manage register export columns in Review without changing your checks or decisions.}
+{pair quick-review exports|Left: scope and navigation for a drawing pass. Right: export columns are separate from grid columns.}
 
 # Compare
-Compare against a reference register independently of the drawing checks.
+Register comparison is separate from drawing QA and sign-off.
 
-1. In **Drawing checks → Reference register**, choose an Excel or CSV file. Pick the worksheet, set the header and first data row, map drawing number and the other fields, then choose **Use mapped register**. Expand **Saved mapping** to inspect the mapped filename, worksheet, rows, columns, modes and scope before reconnecting. Older mappings may not have a filename until applied again. A register can also be selected from **Compare**.
-2. Optionally scope the rows to the issue or discipline using a scope column and its accepted values. For an authenticated SharePoint or OneDrive link, download the workbook in your browser first and choose the saved file. A direct HTTPS file link works only if the server allows the browser download.
-3. In **Compare**, inspect **Partial matches**, **PDF only**, **Reference only** and **Needs review**. Expand a row to inspect the field differences. Reference-only findings can be provisional if extraction or drawing identification is incomplete.
-4. Use **Export comparison Excel** for the comparison. A register match does not certify drawing-set readiness or completion of internal authorisation.
+1. **Map the register.** In **Drawing checks → Reference register**, choose Excel or CSV, map drawing number and other fields, then select **Use mapped register**. **Saved mapping** lists the file, sheet, rows, columns and scope.
+2. **Set the scope.** Optionally filter register rows by milestone or discipline. For a signed-in SharePoint or OneDrive link, download the workbook first and choose the saved file.
+3. **Compare by drawing number.** Expand **Compare field values**. The **Reference register** value is on the left and **Extracted from PDF** on the right. A near match is only a suggestion. **No matching register row** and **Blank in register** mean different things.
+4. **Check the exceptions.** Use **Partial matches**, **PDF only**, **Reference only** and **Needs review**. Register-only rows may be provisional until extraction finishes. Download **Export comparison Excel** for the comparison.
 
-{img saved-reference|Saved mapping shows the applied settings without opening the workbook.}
-{img compare|Compare keeps the register evidence and outcome separate from drawing checks.}
+{img compare|Here the register expects P02 and the PDF reads P01. Other mapped fields are shown in the same order.}
 
-> **Vandelay:** A prepared issue-register export can support membership checks. This is not a live DDI status audit, and does not check a combined PDF’s printed index.
+> **Vandelay:** A prepared issue-register export can support membership checks. This is not a live DDI status audit or a combined PDF index check.
 
 # Optional: Set up the review team
 A solo profile can have no team. Set up a team before publishing when more than one person will review the drawings.

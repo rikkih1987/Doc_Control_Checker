@@ -53,3 +53,12 @@
   font-size: inherit;
   text-decoration: underline;
 }
+
+.quick-drawing-card {
+  margin: .6rem 0;
+  padding: .65rem .8rem;
+  background: var(--paper, #fff);
+  border: 1px solid #b8cdca;
+  border-radius: .45rem;
+}
+.quick-drawing-card p { margin: .35rem 0; }

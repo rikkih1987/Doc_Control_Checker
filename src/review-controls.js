@@ -1,6 +1,6 @@
 import { drawingColumnLayout, moveDrawingColumn } from './drawing-grid-columns.js';
 import './review-filters.css';
-import { batchReviewSnapshot, bulkReviewProblem, compareReviewText, equivalentReviewIssues, filterReviewIssues, isQuickReviewCandidate, qaFailureType, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
+import { batchReviewSnapshot, bulkReviewProblem, compareReviewText, equivalentReviewIssues, quickReviewScope, filterReviewIssues, isQuickReviewCandidate, qaFailureType, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
 import { valueOf } from './checks.js';
 import { addCoverageColumns } from './register-files.js';
 import { download, toCsv } from './templates.js';
@@ -14,13 +14,41 @@ const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', o
 export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy, getExportBusy = getBusy,
   getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, startQueue, moveQueue, repaint, message,
   isRowInScope = () => true, canDecide = () => true, includePackItems = () => true, getExportInfo = () => null,
-  getDrawingStatus = () => 'all', resetDrawingStatus = () => {} }) {
+  getDrawingStatus = () => 'all', resetDrawingStatus = () => {}, getQuickDrawings, openQuickDrawing, resetQuickCheck, getIssueQueuePosition }) {
   const filters = { ...defaults };
   let mode = 'issues', group = null, issuePage = 0, drawingPage = 0, drawingSort = 'number', drawingGroup = '', batchPage = 0, draft = [], draftSnapshots = new Map();
   let hiddenColumns = new Set(), hiddenColumnKeys = new Set(), columnOrder = [];
   let lastEntries = [], shown = [], pageEntries = [], lastMeta = new Map(), dirty = true, groupPage = 0;
   const selection = new Set();
   let applyingBatch = false, deferredWarningCount = 0;
+  let quickOrigin = 'issues', quickScopeText = '', drawingQueue = [], drawingIndex = -1;
+  let drawingQueueReady = false;
+  const quickButton = ui['quick-review'];
+  const countLabel = (n, singular) => `${n} ${singular}${n === 1 ? '' : 's'}`;
+  function setQuickButton(count, description) {
+    quickButton.textContent = `Quick review · ${countLabel(count, description)}`;
+    quickButton.disabled = getBusy() || !count;
+  }
+  const issueChoices = (defer = byId('defer-warnings').checked) => {
+    return quickReviewScope(shown, entry => selection.has(entryKey(entry)), item => isQuickReviewCandidate(item, defer), entryKey);
+  };
+  function updateDrawingQuick(available) {
+    const scope = quickReviewScope(available, item => item.selected, item => item.available, item => item.key);
+    setQuickButton(scope.items.length, scope.selected ? 'selected drawing' : 'filtered drawing');
+  }
+  function changeQuickDrawing(direction) {
+    if (getBusy()) return;
+    for (let i = drawingIndex + direction; i >= 0 && i < drawingQueue.length; i += direction) {
+      drawingIndex = i;
+      drawingQueueReady = true;
+      if (openQuickDrawing(drawingQueue[i])) return;
+      drawingQueueReady = false;
+    }
+    if (direction > 0) drawingIndex = drawingQueue.length;
+    else drawingIndex = -1;
+    resetQuickCheck();
+    repaint();
+  }
   const byId = id => ui[`review-${id}`];
   const filterBar = cell('div', '', 'review-active-filters');
   const filterTitle = cell('strong', 'Filters active');
@@ -127,6 +155,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     byId('select-all').disabled = getBusy() || !shown.some(item => item.actionable && unresolved(item) && !selection.has(entryKey(item)));
     byId('clear-selection').disabled = getBusy() || !selection.size;
     byId('preview-bulk').disabled = getBusy() || Boolean(candidate);
+    const scope = issueChoices();
+    setQuickButton(scope.items.length, scope.selected ? 'selected issue' : 'filtered issue');
     return batch;
   }
   function normalPage(value, total, prefix) {
@@ -262,11 +292,28 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     if (mode === 'issues') renderInbox();
     else if (mode === 'quick') {
       updateFilterBar(0, 0, '');
-      const queueNote = getCurrentKey() ? 'Review the selected check in the PDF evidence panel.' :
-        'No outstanding sheet issues match this queue. Change filters in Issues to start another pass.';
-      byId('quick-note').textContent = queueNote + (deferredWarningCount ?
-        ` ${deferredWarningCount} open warning${deferredWarningCount === 1 ? '' : 's'} left in Issues for later.` : '');
-      byId('quick-next').disabled = byId('quick-prev').disabled = getBusy() || !getCurrentKey();
+      const byDrawing = quickOrigin === 'drawings';
+      const current = drawingQueue[drawingIndex];
+      const detail = byId('quick-drawing');
+      detail.hidden = !byDrawing || !drawingQueueReady || !current;
+      if (!detail.hidden) {
+        const content = current.render(byId('defer-warnings').checked);
+        detail.hidden = !content;
+        detail.replaceChildren(...(content ? [content] : []));
+      } else detail.replaceChildren();
+      const active = byDrawing ? !detail.hidden : Boolean(getCurrentKey());
+      const position = getIssueQueuePosition();
+      const queueNote = byDrawing && active ? `Drawing ${drawingIndex + 1} of ${drawingQueue.length}. Use the PDF preview and checks below.` :
+        active ? 'Review the current check in the PDF evidence panel.' :
+        !byDrawing && position.index < position.length ? 'Use Skip to next issue to continue.' : 'This pass has ended. Return to the list to start another.';
+      byId('quick-note').textContent = `${quickScopeText}. ${queueNote}` + (deferredWarningCount && !byDrawing ?
+        ` ${countLabel(deferredWarningCount, 'open warning')} left in Issues for later.` : '');
+      byId('quick-back').textContent = byDrawing ? 'Back to Drawings' : 'Back to Issues';
+      byId('quick-prev').textContent = byDrawing ? 'Previous drawing' : 'Previous issue';
+      byId('quick-next').textContent = byDrawing ? 'Next drawing' : 'Skip to next issue';
+      byId('quick-prev').disabled = getBusy() || (byDrawing ? drawingIndex <= 0 : position.index <= 0);
+      byId('quick-next').disabled = getBusy() || (byDrawing ? drawingIndex >= drawingQueue.length : position.index >= position.length);
+      quickButton.disabled = true;
     }
   }
   function updateVisibility() {
@@ -279,7 +326,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     byId('search').closest('.review-tools').hidden = mode === 'quick';
     ui.workspace.dataset.reviewMode = mode;
   }
-  function setMode(next) { mode = next; repaint(); }
+  function setMode(next) { if (mode === 'quick' && next !== mode) resetQuickCheck(); mode = next; repaint(); }
   function drawingFilterState() { return { ...filters, sort: drawingSort, drawingGroup, meta: lastMeta }; }
   function columnLayout(columns) {
     const panel = byId('column-options');
@@ -355,18 +402,37 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   byId('clear').addEventListener('click', clearFilters);
   byId('issues-tab').addEventListener('click', () => setMode('issues'));
   byId('drawings-tab').addEventListener('click', () => setMode('drawings'));
-  ui['quick-review'].addEventListener('click', () => {
-    const queue = mode === 'issues' ? shown : filterReviewIssues(lastEntries, filters);
-    mode = 'quick';
-    const deferWarnings = byId('defer-warnings').checked;
-    const candidates = queue.filter(item => isQuickReviewCandidate(item, deferWarnings));
-    deferredWarningCount = deferWarnings ? queue.filter(item => isQuickReviewCandidate(item)).length - candidates.length : 0;
-    startQueue(candidates.map(entryKey));
+  byId('defer-warnings').addEventListener('change', () => repaint());
+  quickButton.addEventListener('click', () => {
+    if (mode === 'quick' || getBusy()) return;
+    quickOrigin = mode;
+    deferredWarningCount = 0;
+    if (mode === 'drawings') {
+      const scope = quickReviewScope(getQuickDrawings(), item => item.selected, item => item.available, item => item.key);
+      if (!scope.items.length) return;
+      drawingQueue = scope.items;
+      drawingIndex = -1;
+      quickScopeText = countLabel(drawingQueue.length, scope.selected ? 'selected drawing' : 'filtered drawing');
+      mode = 'quick';
+      changeQuickDrawing(1);
+    } else {
+      const scope = issueChoices();
+      if (!scope.items.length) return;
+      deferredWarningCount = issueChoices(false).items.length - scope.items.length;
+      quickScopeText = countLabel(scope.items.length, scope.selected ? 'selected issue' : 'filtered issue');
+      mode = 'quick';
+      startQueue(scope.items.map(entryKey));
+    }
     repaint();
+    byId('quick-note').tabIndex = -1;
+    byId('quick-note').focus({ preventScroll: true });
   });
-  byId('quick-back').addEventListener('click', () => setMode('issues'));
-  byId('quick-prev').addEventListener('click', () => moveQueue(-1));
-  byId('quick-next').addEventListener('click', () => moveQueue(1));
+  byId('quick-back').addEventListener('click', () => {
+    setMode(quickOrigin);
+    quickButton.focus();
+  });
+  byId('quick-prev').addEventListener('click', () => quickOrigin === 'drawings' ? changeQuickDrawing(-1) : moveQueue(-1));
+  byId('quick-next').addEventListener('click', () => quickOrigin === 'drawings' ? changeQuickDrawing(1) : moveQueue(1));
   byId('issue-prev').addEventListener('click', () => { issuePage--; renderInbox(); });
   byId('issue-next').addEventListener('click', () => { issuePage++; renderInbox(); });
   byId('drawing-prev').addEventListener('click', () => { drawingPage--; repaint(); });
@@ -467,5 +533,5 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   function showsIssue(key) {
     return mode === 'issues' && shown.some(entry => entry.row && entryKey(entry) === key);
   }
-  return { render, previewSimilar, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnLayout, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; resetPages(); } };
+  return { render, updateDrawingQuick, previewSimilar, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnLayout, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; drawingQueue = []; drawingIndex = -1; drawingQueueReady = false; resetPages(); } };
 }

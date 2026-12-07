@@ -108,6 +108,16 @@ export const isQuickReviewCandidate = (entry, deferWarnings = false) => Boolean(
   ['open', 'reject', 'return'].includes(entry.state) && entry.severity !== 'skipped' &&
   !(deferWarnings && entry.severity === 'warning' && entry.state === 'open');
 
+// An explicit selection narrows the current filtered view, never broadens it.
+export function quickReviewScope(inView, isSelected, isAvailable, getKey) {
+  const marked = inView.filter(isSelected);
+  const unique = new Map();
+  for (const item of (marked.length ? marked : inView)) {
+    if (isAvailable(item) && !unique.has(getKey(item))) unique.set(getKey(item), item);
+  }
+  return { selected: marked.length > 0, items: [...unique.values()] };
+}
+
 export function equivalentReviewIssues(entries, anchor) {
   if (!anchor || !isBatchCandidate(anchor)) return [];
   const key = bulkEvidenceKey(anchor);

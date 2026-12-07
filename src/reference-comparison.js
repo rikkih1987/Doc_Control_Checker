@@ -69,6 +69,27 @@ function fieldEntries(row, reference, mapped, compare) {
   });
 }
 
+// Compare against the reviewed value, but keep the PDF's original reading visible.
+export function comparisonFieldDisplay(item, check) {
+  const reading = check.evidenceField ? item.row?.values[check.evidenceField] : undefined;
+  const corrected = reading?.override != null;
+  const referenceMissing = item.referenceAmbiguous ? 'No unique register row' :
+    !item.reference ? (item.kind === 'outOfScope' ? 'Outside selected register scope' :
+      item.kind === 'pdfOnly' ? 'No matching register row' : 'No register row paired') :
+    item.reference[check.id] === undefined ? 'No value available' : 'Blank in register';
+  const pdfMissing = !item.row ? (item.kind === 'provisional' ? 'PDF match not yet verified' : 'No matching PDF sheet') :
+    item.row.error ? 'Extraction failed' : !check.evidenceField ? 'Field not mapped on this layout' :
+    'No value read from PDF';
+  return {
+    reference: item.referenceAmbiguous ? '' : check.expected,
+    referenceMissing,
+    pdf: reading?.value ?? (corrected ? '' : check.extracted),
+    pdfMissing,
+    corrected,
+    reviewed: corrected ? check.extracted : '',
+  };
+}
+
 export function compareAgainstReference(rows, baseline, pending = 0, mapping, excludedNumbers = [], incomplete = false) {
   const current = new Map();
   const expected = groupReferenceRows(baseline);
@@ -79,12 +100,12 @@ export function compareAgainstReference(rows, baseline, pending = 0, mapping, ex
   let unidentified = 0;
   let failed = 0;
   const drawings = [];
-  const add = (kind, row, reference, detail = '', candidates = []) => {
+  const add = (kind, row, reference, detail = '', candidates = [], referenceAmbiguous = false) => {
     const checks = fieldEntries(row, reference, mapped, kind === 'paired');
     const matched = checks.filter(check => check.kind === 'match').length;
     if (kind === 'paired') kind = matched === checks.length ? 'complete' : 'partial';
     drawings.push({ kind, row, reference, number: row ? valueOf(row, 'number') : reference?.number ?? '',
-      checks, matched, detail, candidates });
+      checks, matched, detail, candidates, referenceAmbiguous });
   };
   for (const row of rows) {
     const number = drawingNumberKey(valueOf(row, 'number'));
@@ -120,7 +141,7 @@ export function compareAgainstReference(rows, baseline, pending = 0, mapping, ex
         candidates.push(matches[0]);
         if (candidates.length === 5) break;
       }
-      add('pdfOnly', sheets[0], null, 'Drawing number absent from the mapped reference rows.', candidates);
+      add('pdfOnly', sheets[0], null, 'No matching drawing number in the selected register rows.', candidates);
     }
   }
 
@@ -129,7 +150,7 @@ export function compareAgainstReference(rows, baseline, pending = 0, mapping, ex
       const sourceRows = references.map(item => item.sourceRow).filter(Boolean);
       const locations = sourceRows.length ? `Reference rows ${sourceRows.join(', ')}` : `${references.length} reference rows`;
       for (const row of current.get(key) ?? [null]) {
-        add('review', row, { number: references[0].number }, `Duplicate in reference register. ${locations} skipped.`);
+        add('review', row, { number: references[0].number }, `Duplicate in reference register. ${locations} skipped.`, [], true);
       }
     } else if (!current.has(key)) {
       const provisional = incomplete || pending || unidentified || failed || !rows.length;

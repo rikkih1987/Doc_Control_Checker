@@ -12,7 +12,7 @@ import { createSharedReviewControls } from './shared-review-controls.js';
 import { sharedSheetKey, sharedSheetReviewBasis } from './shared-review.js';
 import { applySharedReviewState, captureSharedBaseline } from './shared-review-projection.js';
 import { createReviewControls } from './review-controls.js';
-import { compareReviewText, matchesReviewFacets, matchesReviewSearch, reviewDrawingGroup } from './review-workbench.js';
+import { compareReviewText, matchesReviewFacets, matchesReviewSearch, reviewDrawingGroup, isQuickReviewCandidate } from './review-workbench.js';
 import { createBatchOcr, withDrawingDeadline } from './drawing-deadline.js';
 import { encodeSetupDrawing, readProfileDrawing, serialiseProfileDrawing } from './profile-drawing.js';
 import { fetchReferenceFile, referenceAddress } from './reference-link.js';
@@ -21,7 +21,7 @@ import { makePackageControls } from './package-controls.js';
 import { openPackageAreaDialog } from './package-area-dialog.js';
 import { packageAreaOptions, packageLayoutKey, packageLookalikes } from './drawing-packages.js';
 import { makeDrawingCheckBuilder } from './check-builder.js';
-import { compareAgainstReference, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
+import { compareAgainstReference, comparisonFieldDisplay, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
 import { canonical, captureFields, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
@@ -2191,7 +2191,7 @@ function drawRegister() {
     selection.addEventListener('change', () => {
       if (selection.checked) bulkSelection.add(row);
       else bulkSelection.delete(row);
-      drawBulkControls(activeRows);
+      drawBulkControls(activeRows, allMatching);
     });
     const selectCell = cell('td', '', 'select-cell');
     selectCell.append(selection);
@@ -2243,7 +2243,7 @@ function drawRegister() {
     }
     return rendering;
   }));
-  drawBulkControls(activeRows);
+  drawBulkControls(activeRows, allMatching);
   ui['clear-previous-pdfs'].hidden = !previousPack && !previousInputs.length;
   const priorStatus = ui['prior-pack-status'];
   priorStatus.hidden = !previousPack;
@@ -2513,7 +2513,7 @@ function drawComparisonResults() {
   ui['review-reference-mapping'].hidden = !(referenceDraftPending || (ready && profileName));
   ui['clear-baseline'].hidden = !ready;
   ui['compare-source'].textContent = referenceDraftPending ? `${referenceName} · Mapping needs attention` :
-    ready ? `${comparisonSource || 'Saved reference register'} · ${referenceCount()}` : 'Load the register for this drawing set.';
+    ready ? `Reference register: ${comparisonSource || 'Saved register'} · ${referenceCount()}` : 'Load the register for this drawing set.';
   const mapping = ready ? comparisonMapping : null;
   ui['compare-mapping'].textContent = mapping ?
     `Worksheet: ${mapping.sheet} · Drawing number: ${columnLetter(mapping.columns.number.index)} (${mapping.columns.number.heading}) · Rows ${mapping.first}–${mapping.last ?? 'end'}` : '';
@@ -2526,12 +2526,12 @@ function drawComparisonResults() {
     referenceDraftError || 'Review the worksheet, row range and column mapping in Step 2.' :
     !ready ? 'Choose a reference register for this drawing set.' :
     !results.length ? 'Reference loaded. Extract the drawing set to start checking matches.' :
-    !hasPair ? 'No drawing numbers paired. Search for a number from the PDF and check the worksheet, drawing-number column and row range.' : '';
+    !hasPair ? 'No drawing numbers paired. Check the worksheet, drawing-number column, row range and scope.' : '';
   ui['compare-summary'].hidden = !ui['compare-summary'].textContent;
   ui['compare-note'].textContent = coverage && (coverage.incomplete || unidentified) ?
     `${coverage.pending} pages awaiting extraction · ${coverage.failed} unresolved skips · ${unidentified} unidentified sheets. Unmatched reference drawings are provisional.` : '';
   if (ready && results.length) ui['compare-note'].textContent = [
-    'Register matches do not determine drawing set readiness.',
+    'Compare pairs each PDF sheet with a unique register row by drawing number first. Only then does it compare the other mapped fields. Similar numbers are suggestions only. Register matches do not determine drawing set readiness.',
     sharedActive() && 'Shared comparison exports are draft copies.',
     ui['compare-note'].textContent,
   ].filter(Boolean).join(' ');
@@ -2590,23 +2590,10 @@ function drawComparisonRow(item) {
   const evidence = cell('td');
   const details = cell('details', '', 'comparison-detail');
   const paired = kind === 'complete' || kind === 'partial';
-  details.append(cell('summary', paired ? `${matched} of ${checks.length} fields match` : 'View mapped fields'));
-  const list = cell('dl');
-  for (const check of checks) {
-    const status = fieldOutcomes[check.kind];
-    const values = cell('dd');
-    const fieldBadge = cell('span', status.label, 'comparison-badge');
-    fieldBadge.dataset.outcome = status.group;
-    values.append(fieldBadge, cell('p', `Reference: ${check.expected || '—'}`));
-    const extracted = row && check.evidenceField ? button(`PDF: ${check.extracted || '—'}`, () => pickRow(row, check.evidenceField), { class: 'value-link' }) :
-      cell('p', `PDF: ${check.extracted || '—'}`);
-    if (row && check.evidenceField) extracted.disabled = busy;
-    values.append(extracted);
-    list.append(cell('dt', check.label), values);
-  }
-  details.append(list);
+  details.append(cell('summary', paired ? `Compare field values · ${matched} of ${checks.length} match` : 'Compare field values'));
+  for (const check of checks) details.append(drawComparisonField(item, check));
   if (candidates.length) {
-    details.append(cell('p', 'Similar reference numbers · verify before pairing', 'hint'));
+    details.append(cell('p', 'Similar register numbers · suggestions only, not used for comparison', 'hint'));
     const suggestions = cell('ul');
     for (const candidate of candidates) {
       const suggestion = cell('li', [candidate.number, candidate.sourceRow && `row ${candidate.sourceRow}`, candidate.title].filter(Boolean).join(' · '));
@@ -2621,6 +2608,37 @@ function drawComparisonRow(item) {
   evidence.append(details);
   tr.append(drawing, result, evidence);
   return tr;
+}
+
+function drawComparisonField(item, check) {
+  const values = comparisonFieldDisplay(item, check);
+  const status = fieldOutcomes[check.kind];
+  const field = cell('div', '', 'comparison-field');
+  const badge = cell('span', status.label, 'comparison-badge');
+  badge.dataset.outcome = status.group;
+  const heading = cell('div', '', 'comparison-field-heading');
+  heading.append(cell('strong', check.label), badge);
+  const pair = cell('dl', '', 'comparison-value-pair');
+  const reference = cell('div', '', 'comparison-reference-value');
+  reference.append(cell('dt', 'Reference register'), cell('dd', values.reference || values.referenceMissing, values.reference ? '' : 'hint'));
+  const pdf = cell('div', '', 'comparison-pdf-value');
+  pdf.append(cell('dt', 'Extracted from PDF'));
+  const actual = cell('dd');
+  const displayed = values.pdf || values.pdfMissing;
+  if (item.row && check.evidenceField && !item.row.error) {
+    const inspect = button(displayed, () => pickRow(item.row, check.evidenceField), { class: 'value-link' });
+    inspect.disabled = busy;
+    actual.append(inspect);
+  } else actual.append(cell('span', displayed, values.pdf ? '' : 'hint'));
+  if (values.corrected) {
+    const reviewed = cell('p', '', 'comparison-reviewed-value');
+    reviewed.append(cell('strong', 'Compared using correction: '), document.createTextNode(values.reviewed || 'Cleared to blank'));
+    actual.append(reviewed);
+  }
+  pdf.append(actual);
+  pair.append(reference, pdf);
+  field.append(heading, pair);
+  return field;
 }
 
 ui['review-reference-mapping'].addEventListener('click', () => {
@@ -2670,10 +2688,11 @@ function drawComparisonReview(advance = false) {
   next.textContent = queue.length ? `Next difference (${queue.length})` : 'Next difference';
   if (!exception) return;
   const { item, check } = exception;
-  panel.textContent = `${comparisonReviewIndex + 1} of ${queue.length} · ${item.number} · ${check.label} · Reference: ${check.expected || '—'} · PDF: ${check.extracted || '—'}`;
+  panel.replaceChildren(cell('span', `Difference ${comparisonReviewIndex + 1} of ${queue.length} · ${item.number}`),
+    drawComparisonField(item, check));
   if (advance) {
     pickRow(item.row, check.evidenceField || 'number');
-    if (!documents.has(item.row.input.key)) panel.textContent += ' · Reconnect the PDF to inspect the crop.';
+    if (!documents.has(item.row.input.key)) panel.append(cell('p', 'Reconnect the PDF to inspect the crop.', 'hint'));
   }
 }
 
@@ -3324,7 +3343,9 @@ function openExpected() {
 }
 ui['open-expected-pdfs'].addEventListener('click', openExpected);
 
-function drawBulkControls(activeRows) {
+function drawBulkControls(activeRows, allMatching) {
+  reviewControls.updateDrawingQuick(quickDrawingEntries(allMatching));
+  ui['select-filtered-drawings'].disabled = reviewBusy() || !allMatching.some(row => !bulkSelection.has(row));
   const selected = ui['bulk-template'].value;
   let layouts = templates;
   try { layouts = availableTemplates(); } catch { /* Use the saved layouts while editing an incomplete draft. */ }
@@ -3348,6 +3369,10 @@ function updateBulkActions() {
 ui['bulk-template'].addEventListener('change', updateBulkActions);
 ui['select-visible'].addEventListener('click', () => {
   for (const row of reviewControls.drawingSlice(filteredDrawings())) bulkSelection.add(row);
+  drawRegister();
+});
+ui['select-filtered-drawings'].addEventListener('click', () => {
+  for (const row of filteredDrawings()) bulkSelection.add(row);
   drawRegister();
 });
 ui['clear-selection'].addEventListener('click', () => { bulkSelection.clear(); drawRegister(); });
@@ -4101,6 +4126,64 @@ function appendFieldEvidence(parent, row, id) {
 
 const decisionLabels = { return: 'Returned to lead', approve: 'Approved', reject: 'Rejected', ignore: 'Ignored' };
 const queueKey = (row, issue) => JSON.stringify([row.input.key, row.number, issueKey(row, issue)]);
+const quickDrawingKey = row => JSON.stringify([row.input.key, row.number]);
+function resetQuickCheck() { currentCheck = undefined; quick = false; }
+function quickDrawingEntries(rows = filteredDrawings()) {
+  const severity = reviewControls.drawingFilterState().severity;
+  return rows.map(original => {
+    const key = quickDrawingKey(original);
+    const getRow = () => {
+      const row = results.includes(original) ? original : results.find(item => quickDrawingKey(item) === key);
+      return row && sharedScope(row) ? row : null;
+    };
+    return { key, selected: bulkSelection.has(original), available: documents.has(original.input.key) && !original.error,
+      getRow, render: defer => quickDrawingCard(getRow(), severity, defer) };
+  });
+}
+function openQuickDrawing(item) {
+  const row = item.getRow();
+  if (!row || row.error || !documents.has(row.input.key)) return false;
+  resetQuickCheck();
+  pickRow(row);
+  drawCheckReview();
+  return true;
+}
+function quickDrawingCard(row, severity, deferWarnings) {
+  if (!row) return null;
+  const card = cell('div', '', 'quick-drawing-card');
+  const issues = openIssues(row);
+  const connected = documents.has(row.input.key) && !row.error;
+  card.append(cell('strong', valueOf(row, 'number') || row.input.name),
+    cell('p', `${row.input.name} · Page ${row.number} · ${issues.length} open checks`, 'hint'));
+  const checks = issues.filter(issue => {
+    const kind = issue.blocking === false ? 'warning' : 'blocking';
+    return (!severity || severity === kind) && isQuickReviewCandidate({ row, severity: kind, state: decisionFor(row, issue)?.outcome ?? 'open' }, deferWarnings);
+  });
+  if (checks.length) {
+    const list = cell('ul', '', 'inspection-checks');
+    for (const issue of checks) {
+      const li = cell('li');
+      const control = button(issue.text, () => openCheck(row, issue), { class: 'value-link' });
+      control.disabled = reviewBusy() || !connected;
+      li.append(control);
+      list.append(li);
+    }
+    card.append(list);
+  } else card.append(cell('p', issues.length ? 'No open checks match this pass. Other checks are unchanged.' :
+    row.confirmed ? 'Drawing already marked reviewed.' : 'No open checks.', 'hint'));
+  if (!connected) card.append(cell('p', 'Reconnect or re-extract the PDF before reviewing it.', 'hint'));
+  const confirm = button('Mark drawing reviewed', async () => {
+    if (reviewBusy() || !results.includes(row) || !sharedScope(row) || !sharedWriteAllowed(row) ||
+      !documents.has(row.input.key) || row.error || row.confirmed || !row.template || openIssues(row).length) return;
+    if (sharedActive()) { if (!(await sharedReview.write(sharedConfirmation(row, true)))) return; }
+    else row.confirmed = { at: new Date().toISOString(), issueKey: row.issueKey };
+    refresh();
+  }, { class: 'selection-action' });
+  confirm.hidden = !!row.confirmed;
+  confirm.disabled = reviewBusy() || !connected || !!issues.length || !row.template || !sharedWriteAllowed(row);
+  card.append(confirm);
+  return card;
+}
 const currentReviewKey = () => {
   const row = currentCheck?.row;
   const issue = row?.issues?.find(item => issueKey(row, item) === currentCheck.key);
@@ -4160,6 +4243,7 @@ function moveReviewQueue(direction = 1) {
     }
   }
   if (direction < 0) { message('Already at the first available issue.'); return; }
+  quickIndex = quickKeys.length;
   currentCheck = undefined;
   quick = false;
   drawRegister();
@@ -4196,6 +4280,8 @@ const reviewControls = createReviewControls({
   isRowInScope: sharedScope, canDecide: sharedWriteAllowed, includePackItems: () => !sharedActive() || sharedReview.isLead, getExportInfo: sharedExportInfo,
   getCurrentKey: currentReviewKey, keyFor: queueKey, open: openCheck,
   getDrawingStatus: () => filter, resetDrawingStatus: () => { filter = 'all'; },
+  getQuickDrawings: quickDrawingEntries, openQuickDrawing, resetQuickCheck,
+  getIssueQueuePosition: () => ({ index: quickIndex, length: quickKeys.length }),
   retry(entry) {
     ui['skipped-drawings'].open = true;
     setStep('files');
@@ -4311,7 +4397,7 @@ function drawCheckReview(keepDraft = false) {
     'data-help': 'Preview equivalent issues with the same decision state across your review scope. Filters do not narrow this action.',
   });
   similar.disabled = !actionable || reviewBusy() || resolved;
-  const close = button('Close check', () => { currentCheck = undefined; quick = false; drawCheckReview(); });
+  const close = button('Close check', () => { resetQuickCheck(); drawRegister(); drawCheckReview(); });
   const reopen = button('Clear decision', async () => {
     if (await recordDecision(row, issue, '', '')) refresh();
   });
