@@ -23,7 +23,7 @@ function choices(options, value, onChange, disabled) {
   return select;
 }
 
-export function makePackageControls({ container, addButton, getPackages, isBusy, onChange }) {
+export function makePackageControls({ container, addButton, getPackages, getFieldAreas, onMapArea, isBusy, onChange }) {
   function render() {
     const packages = getPackages();
     const disabled = isBusy();
@@ -71,11 +71,35 @@ export function makePackageControls({ container, addButton, getPackages, isBusy,
         onChange();
       };
       const settings = el('div', '', 'package-settings');
+      const fieldAreas = getFieldAreas?.() ?? [];
+      const scopes = [['page', 'Whole page'], ['titleBlock', 'Mapped title block area'],
+        ...fieldAreas.map(([id, label]) => [id, `Field: ${label}`])];
+      if (pkg.area?.startsWith('field:') && !scopes.some(([id]) => id === pkg.area))
+        scopes.push([pkg.area, 'Selected field (not mapped in available layouts)']);
+      scopes.push(['custom', pkg.regions?.length ? 'Drawn package area' : 'Draw a package area…']);
+      const scope = choices(scopes, pkg.area, value => {
+        if (isBusy()) return;
+        if (value === 'custom' && !pkg.regions?.length) {
+          scope.value = pkg.area;
+          onMapArea(pkg, () => { render(); onChange(); });
+        } else { pkg.area = value; render(); onChange(); container.children[index]?.querySelector('select[aria-label="Look in"]')?.focus(); }
+      }, disabled);
+      scope.setAttribute('aria-label', 'Look in');
       settings.append(
         labelled('Match', choices([['any', 'Any of the phrases'], ['all', 'All of the phrases']], pkg.match, change('match'), disabled)),
         labelled('Read from', choices([['auto', 'Auto: PDF text, then OCR'], ['text', 'PDF text only'], ['ocr', 'OCR only']], pkg.source, change('source'), disabled)),
-        labelled('Look in', choices([['page', 'Whole page'], ['titleBlock', 'Mapped title block area']], pkg.area, change('area'), disabled)),
+        labelled('Look in', scope),
       );
+      if (pkg.area === 'custom') {
+        const mapped = pkg.regions?.map(region => region.layout).join(', ');
+        const editArea = el('button', 'Map or redraw package area…');
+        editArea.type = 'button'; editArea.disabled = disabled;
+        editArea.addEventListener('click', () => { if (!isBusy()) onMapArea(pkg, () => { render(); onChange(); }); });
+        const areaSettings = el('div', '', 'management-summary');
+        areaSettings.append(el('span', mapped ? `Mapped on: ${mapped}. Other layouts are skipped.` : 'No area mapped yet.', 'hint'), editArea);
+        settings.append(areaSettings);
+      } else if (pkg.area?.startsWith('field:'))
+        settings.append(el('p', 'Uses the selected field’s mapped area on each drawing’s layout. Unmapped layouts are skipped.', 'hint'));
       const actions = el('div', '', 'actions');
       const remove = el('button', 'Remove package', 'destructive-action');
       remove.type = 'button';

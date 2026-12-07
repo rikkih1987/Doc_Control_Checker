@@ -14,7 +14,10 @@ import { compareReviewText, matchesReviewFacets, matchesReviewSearch, reviewDraw
 import { createBatchOcr, withDrawingDeadline } from './drawing-deadline.js';
 import { encodeSetupDrawing, readProfileDrawing, serialiseProfileDrawing } from './profile-drawing.js';
 import { fetchReferenceFile, referenceAddress } from './reference-link.js';
+import { makeManageExports } from './manage-exports.js';
 import { makePackageControls } from './package-controls.js';
+import { openPackageAreaDialog } from './package-area-dialog.js';
+import { packageAreaOptions, packageLayoutKey } from './drawing-packages.js';
 import { makeDrawingCheckBuilder } from './check-builder.js';
 import { compareAgainstReference, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
@@ -24,6 +27,7 @@ import { download, matchTemplate, parseTemplate, saveJson, storageKey, toCsv, wo
 import { addCoverageColumns, exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
 
 import { comparisonModes, parseReferenceMapping } from './reference-mapping.js';
+import { drawSavedReferenceMapping, referenceColumnLetter as columnLetter } from './saved-reference-mapping.js';
 import { expectedPdfNames, indexPreviousPack, issueReadiness, packCoverage, titleBlockBounds } from './issue-pack.js';
 import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles, updateTeamDirectory } from './checkpoint.js';
 import { colours, fieldColour, isCustomField, readModes, titleBlockField } from './layout-fields.js';
@@ -262,6 +266,7 @@ function finalRegisterBlocker(status = currentReadiness()) {
 
 function updateExportControls() {
   const shared = sharedActive(), actor = sharedReview?.actor;
+  ui['manage-exports'].disabled = busy;
   ui['export-csv'].textContent = shared ? 'Export draft CSV' : 'Export CSV';
   ui['export-excel'].textContent = shared ? 'Export draft Excel' : 'Export Excel';
   ui['export-csv'].disabled = ui['export-excel'].disabled = busy || (shared && !actor) ||
@@ -277,7 +282,7 @@ function updateExportControls() {
 function updateControls() {
   const mapped = Object.keys(template.boxes).length > 0;
   for (const control of document.querySelectorAll('.setup input, .setup select, .setup button, .workflow input, .workflow button')) {
-    if (control.matches('.context-help') || control.closest('#fields, #presence-controls, #column-settings, #extra-checks')) continue;
+    if (control.matches('.context-help') || control.closest('#fields, #presence-controls, #extra-checks')) continue;
     control.disabled = busy;
   }
   const setupReady = !!setupDocument && activeDocument === setupDocument && !!previewPage && !ui.sheet.hidden;
@@ -1268,19 +1273,9 @@ function checkableFields() {
 }
 
 function updateRuleControls() {
-  const rows = [...ui['column-settings'].children];
-  rows.forEach((row, index) => {
-    const [up, down, remove] = row.querySelectorAll('button');
-    row.querySelector('input').disabled = busy;
-    up.disabled = busy || index === 0;
-    down.disabled = busy || index === rows.length - 1;
-    remove.disabled = busy;
-  });
   for (const control of ui['extra-checks'].querySelectorAll('button')) {
     control.disabled = busy || (control.hasAttribute('data-check-duplicate') && checkDraft.length >= 100);
   }
-  ui['column-field'].disabled = busy || ui['column-field'].options.length < 2;
-  ui['add-column'].disabled = busy || !ui['column-field'].value;
   ui['add-check'].disabled = busy || checkDraft.length >= 100;
   ui['drawing-check-search'].disabled = busy || !checkDraft.length;
   ui['add-drawing-package'].disabled = busy || sharedActive() || packageDraft.length >= 50;
@@ -1289,45 +1284,23 @@ function updateRuleControls() {
   ui['legacy-matching-settings'].hidden = !(template.criteria?.some(criterion => criterion.purpose !== 'verify'));
 }
 
-function drawRuleColumns() {
-  const options = checkableFields();
-  if (!columnsEdited && !rules.columnsConfigured) {
-    columnDraft = [...structuredClone(rules.columns),
-      ...[...options].filter(([id]) => !rules.columns.some(column => column.id === id)).map(([id, label]) => ({ id, label }))];
-  }
-  ui['column-settings'].replaceChildren(...columnDraft.map(({ id, label }, index) => {
-    const source = options.get(id) ?? id.slice(7);
-    const row = cell('div', '', 'column-option');
-    const title = cell('label', source);
-    const input = document.createElement('input');
-    input.value = label;
-    input.maxLength = 80;
-    input.setAttribute('aria-label', `Export heading for ${source}`);
-    input.addEventListener('input', () => { columnsEdited = true; columnDraft[index].label = input.value; });
-    title.append(input);
-    const move = offset => {
-      columnsEdited = true;
-      const other = index + offset;
-      [columnDraft[index], columnDraft[other]] = [columnDraft[other], columnDraft[index]];
-      drawRuleColumns();
-      ui['column-settings'].children[other]?.querySelector('input').focus();
-    };
-    const up = button('↑', () => move(-1), { 'aria-label': `Move ${source} up` });
-    const down = button('↓', () => move(1), { 'aria-label': `Move ${source} down` });
-    const remove = button('×', () => {
-      columnsEdited = true;
-      columnDraft.splice(index, 1);
-      drawRuleColumns();
-      ui['column-field'].focus();
-    }, { 'aria-label': `Remove ${source} export column`, class: 'destructive-action' });
-    row.append(title, up, down, remove);
-    return row;
-  }));
-  const picker = ui['column-field'];
-  picker.replaceChildren(new Option('Choose a field', ''), ...[...options]
-    .filter(([id]) => !columnDraft.some(column => column.id === id)).map(([id, label]) => new Option(label, id)));
-  updateRuleControls();
-}
+makeManageExports({
+  ui, getFields: checkableFields, isBusy: () => busy, isShared: sharedActive,
+  getSettings: () => columnsEdited && !sharedActive() ? { columns: columnDraft, columnsConfigured: true } : rules,
+  saveSettings(settings) {
+    if (busy || sharedActive()) return false;
+    const next = parseRules({ ...rules, ...settings });
+    validateExportHeadings(next);
+    rules = next;
+    columnDraft = structuredClone(rules.columns);
+    columnsEdited = false;
+    storeSettings();
+    scheduleCheckpoint();
+    message(profileName ? 'Export columns saved for this workspace. Save the project profile to reuse them.' :
+      'Export columns saved for this workspace.');
+    return true;
+  },
+});
 
 const drawingCheckBuilder = makeDrawingCheckBuilder({
   ui, cell: (...args) => cell(...args), button,
@@ -1340,26 +1313,46 @@ const drawingCheckBuilder = makeDrawingCheckBuilder({
     ui['presence-controls'].querySelector(`[data-presence="${field}"]`)?.focus();
   },
 });
+function mapPackageArea(pkg, updated) {
+  if (busy || sharedActive()) return;
+  if (!setupDocument) { message('Set up a representative PDF and select its layout in Project setup before drawing a package area.'); return; }
+  try {
+    const layout = currentTemplate(true).name;
+    const key = packageLayoutKey(layout);
+    const sample = setupDocument;
+    const number = setupPage;
+    const initial = pkg.regions?.find(region => packageLayoutKey(region.layout) === key)?.box;
+    openPackageAreaDialog({
+      packageName: pkg.name, layout, initial,
+      async loadPreview(canvas, signal) {
+        const page = await sample.pdf.getPage(number);
+        signal.throwIfAborted();
+        return renderRegionPreview(page, canvas, wholeSheet, 2000);
+      },
+      save(box) {
+        if (busy || sharedActive() || setupDocument !== sample || !packageDraft.includes(pkg)) return false;
+        const regions = (pkg.regions ?? []).filter(region => packageLayoutKey(region.layout) !== key);
+        if (regions.length >= 50) throw new Error('Use up to 50 layouts per package.');
+        pkg.regions = [...regions, { layout, box }];
+        pkg.area = 'custom';
+        updated();
+        message(`Package area mapped for “${layout}”. Apply project rules to use it.`);
+      },
+    });
+  } catch (error) { message(error.message); }
+}
+
 const packageControls = makePackageControls({
   container: ui['drawing-package-list'], addButton: ui['add-drawing-package'],
   getPackages: () => packageDraft, isBusy: () => busy || sharedActive(),
-  onChange: drawStageStatus,
+  getFieldAreas: () => packageAreaOptions([...templates, template]),
+  onMapArea: mapPackageArea, onChange: drawStageStatus,
 });
 function drawChecks() {
   drawingCheckBuilder.draw();
   updateRuleControls();
 }
 
-ui['column-field'].addEventListener('change', updateRuleControls);
-ui['add-column'].addEventListener('click', () => {
-  const id = ui['column-field'].value;
-  const label = checkableFields().get(id);
-  if (!label || columnDraft.some(column => column.id === id)) return;
-  columnsEdited = true;
-  columnDraft.push({ id, label });
-  drawRuleColumns();
-  ui['column-settings'].lastElementChild?.querySelector('input').focus();
-});
 function drawRuleForm() {
   drawingCheckBuilder.clearTestNotes();
   columnDraft = structuredClone(rules.columns);
@@ -1367,14 +1360,14 @@ function drawRuleForm() {
   checkDraft = structuredClone(rules.drawingChecks);
   packageDraft = structuredClone(rules.drawingPackages ?? []);
   packageControls.render();
-  drawRuleColumns();
   drawChecks();
 }
 
-function readRuleForm() {
+function readRuleForm({ includeRestoredExportDraft = false } = {}) {
   const next = parseRules({
-    drawingChecks: checkDraft, drawingPackages: packageDraft, columns: columnsEdited ? columnDraft : rules.columns,
-    columnsConfigured: columnsEdited || rules.columnsConfigured, referenceMapping: rules.referenceMapping,
+    drawingChecks: checkDraft, drawingPackages: packageDraft,
+    columns: includeRestoredExportDraft && columnsEdited ? columnDraft : rules.columns,
+    columnsConfigured: rules.columnsConfigured || (includeRestoredExportDraft && columnsEdited), referenceMapping: rules.referenceMapping,
   });
   validateExportHeadings(next);
   return next;
@@ -1432,7 +1425,6 @@ function setProfileTab(next) {
   ui['next-files'].hidden = !profileName || next !== 'verification';
   if (next === 'verification') {
     drawReferenceStatus();
-    drawRuleColumns();
     drawChecks();
     packageControls.render();
   }
@@ -2419,22 +2411,12 @@ function setComparisonReference(book, mapping, name) {
 
 function drawReferenceStatus() {
   const mapping = rules.referenceMapping;
-  const saved = mapping ? ` · Saved mapping for ${mapping.sheet} · Header row ${mapping.header} · Data rows ${mapping.first}–${mapping.last ?? 'end'}` : '';
   ui['reference-status'].textContent = referenceDraftPending ?
     `${referenceName} · ${referenceDraftError || 'Check the preview. DC Wizard will use this mapping when you continue.'}` :
-    baseline ? `${comparisonSource || 'Saved reference register'} · ${referenceCount()} · Ready for Step 5${saved}` :
-    mapping ? `Choose a workbook to use the saved mapping${saved}.` :
+    baseline ? `${comparisonSource || 'Saved reference register'} · ${referenceCount()} · Ready for Step 5` :
+    mapping ? 'Choose a workbook to use the saved mapping.' :
     'Choose a register to map the worksheet, headers and rows used for comparison.';
-}
-
-function columnLetter(index) {
-  let label = '';
-  while (index > 0) {
-    index--;
-    label = String.fromCharCode(65 + index % 26) + label;
-    index = Math.floor(index / 26);
-  }
-  return label;
+  drawSavedReferenceMapping(ui['reference-status'], mapping, checkableFields());
 }
 
 function referenceSelection() {
@@ -2789,7 +2771,7 @@ function snapshot({ local = false } = {}) {
   session.separateReference = true;
   if (local) {
     session.localDraft = {
-      template: currentTemplate(true), templateSource, rules: readRuleForm(),
+      template: currentTemplate(true), templateSource, rules: readRuleForm({ includeRestoredExportDraft: true }),
       setupDrawing: serialiseProfileDrawing(setupDocument, setupPage) ?? null,
     };
   }
@@ -2905,7 +2887,6 @@ async function restoreWorkspace(data) {
     columnsEdited = JSON.stringify(draftRules.columns) !== JSON.stringify(rules.columns) ||
       draftRules.columnsConfigured !== rules.columnsConfigured;
     packageControls.render();
-    drawRuleColumns();
     drawChecks();
   }
   missing = checkRegister(results, rules, previousPack?.baseline, previousPack);

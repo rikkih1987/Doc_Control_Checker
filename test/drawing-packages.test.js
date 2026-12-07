@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchDrawingPackages, parseDrawingPackages } from '../src/drawing-packages.js';
+import { matchDrawingPackages, packageAreaOptions, packageSearchBox, parseDrawingPackages, resolvePackageAreas } from '../src/drawing-packages.js';
 import { checkRegister, parseRules } from '../src/checks.js';
 
 test('normalises labels and deduplicates alternative phrases without losing display text', () => {
@@ -57,4 +57,56 @@ test('packages and legacy verify-only phrase misses never generate drawing issue
     matchingText: [{ index: 0, status: 'missing' }], packages: [] };
   checkRegister([row], parseRules({ drawingPackages: [{ name: 'Phase A', phrases: ['Phase A'] }] }));
   assert.deepEqual(row.issues, []);
+});
+
+
+const crop = { x: .12, y: .24, width: .3, height: .08 };
+const otherCrop = { x: .57, y: .7, width: .4, height: .08 };
+const layoutA = { name: 'A1 title block', boxes: { title: crop, history: otherCrop },
+  fields: [{ id: 'title', label: 'Drawing title' }, { id: 'revision', label: 'Revision' }] };
+const layoutB = { name: 'A3 title block', boxes: { title: otherCrop }, fields: layoutA.fields };
+
+test('mapped field options list only actual text crops and resolve per selected layout', () => {
+  assert.deepEqual(packageAreaOptions([layoutA, layoutB]), [['field:title', 'Drawing title']]);
+  const rules = parseRules({ drawingPackages: [{ name:'Zone A', phrases:['Zone A'], area:'field:title' }] });
+  const [rule] = rules.drawingPackages;
+  assert.equal(rule.area, 'field:title');
+  assert.deepEqual(packageSearchBox(rule, layoutA), crop);
+  assert.deepEqual(packageSearchBox(rule, layoutB), otherCrop);
+  assert.equal(packageSearchBox(rule, { ...layoutA, boxes:{} }), undefined);
+  assert.equal(packageSearchBox(rule, null), undefined);
+  assert.equal(packageSearchBox({ ...rule, area:'field:history' }, layoutA), undefined, 'unmapped/unlisted source is not guessed');
+});
+
+test('drawn package areas persist separately per named layout with strict bounds', () => {
+  const input = { name:'Steel', phrases:['Steel'], area:'custom', source:'ocr',
+    regions:[{layout:layoutA.name,box:crop},{layout:layoutB.name,box:otherCrop}] };
+  const [rule] = parseRules(JSON.parse(JSON.stringify({ drawingPackages:[input] }))).drawingPackages;
+  assert.deepEqual(rule, { ...input, match:'any' });
+  assert.deepEqual(packageSearchBox(rule, { ...layoutA, name:'a1 title block' }), crop);
+  assert.deepEqual(packageSearchBox(rule, layoutB), otherCrop);
+  assert.equal(packageSearchBox(rule, { ...layoutA, name:'A0 title block' }), undefined);
+  assert.throws(() => parseDrawingPackages([{...input, regions:[]}]), /at least one layout/);
+  assert.throws(() => parseDrawingPackages([{...input, regions:[{layout:'A1',box:{...crop,width:.99}}]}]), /valid mapped area/);
+  assert.throws(() => parseDrawingPackages([{...input, regions:[{layout:'A1',box:crop},{layout:'a1',box:crop}]}]), /one valid mapped area/);
+  assert.throws(() => parseDrawingPackages([{...input, area:'field:__proto__'}]), /valid Look in/);
+});
+
+test('independent custom crops read independently, shared crop OCR is cached and unavailable crops never scan the page', async () => {
+  const rules = parseDrawingPackages([
+    { name:'In title', phrases:['steel'], area:'field:title', source:'ocr' },
+    { name:'Same region', phrases:['notes'], area:'custom', source:'auto', regions:[{layout:layoutA.name,box:crop}] },
+    { name:'Elsewhere', phrases:['concrete'], area:'custom', source:'text', regions:[{layout:layoutA.name,box:otherCrop}] },
+    { name:'Missing field', phrases:['steel'], area:'field:revision', source:'ocr' },
+    { name:'Other layout', phrases:['steel'], area:'custom', source:'ocr', regions:[{layout:layoutB.name,box:crop}] },
+  ]);
+  const { resolved, boxes } = resolvePackageAreas(rules, layoutA);
+  assert.deepEqual(resolved.map(rule=>rule.name), ['In title','Same region','Elsewhere']);
+  assert.equal(boxes.size,2);
+  let ocr=0;
+  assert.deepEqual(await matchDrawingPackages(resolved,{
+    readText:key=>boxes.get(key).x===otherCrop.x?'concrete':'',
+    readOcr:key=>{ocr++; assert.equal(boxes.get(key).x,crop.x);return 'steel notes';},
+  }), ['In title','Same region','Elsewhere']);
+  assert.equal(ocr,1);
 });

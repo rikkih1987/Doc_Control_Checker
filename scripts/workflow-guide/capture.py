@@ -41,7 +41,13 @@ segments=[
 ]
 checks=[{'field':f,'kind':k} for f,k in [('pdfPages','singlePage'),('number','required'),('number','unique'),('title','required'),('revision','required'),('filename','filenameRevision')]]
 checks.append(dict(field='number',kind='segments',segments=segments))
-profile=dict(type='hdr-doc-control-profile',version=1,name='Riverside Works',templates=[layout],rules=dict(drawingChecks=checks,drawingPackages=[dict(name='Structures',phrases=['Structural plan','Riverside Works'],match='any',source='auto',area='page')]))
+profile=dict(type='hdr-doc-control-profile',version=1,name='Riverside Works',templates=[layout],rules=dict(drawingChecks=checks,drawingPackages=[dict(name='Structures',phrases=['Structural plan','Riverside Works','Level 01 general arrangement'],match='any',source='auto',area='page')]))
+profile['rules']['referenceMapping']=dict(sheet='CSV',header=1,first=2,last=3,columns={
+ 'number':dict(index=1,heading='Drawing number'),
+ 'title':dict(index=2,heading='Drawing title',mode='normalised'),
+ 'revision':dict(index=3,heading='Revision',mode='exact'),
+ 'status':dict(index=4,heading='Status',mode='normalised'),
+},scope=dict(index=4,heading='Status',values=['S2']))
 reference="Drawing number,Drawing title,Revision,Status\n"+f"{number1},Level 01 general arrangement,P01,S2\n{number2},Level 01 general arrangement,P02,S2\n"
 share={'/':None}
 def io(source,method,path,arg=None):
@@ -105,6 +111,13 @@ def run():
   click('Save profile team',d)
   click('Done',page.locator('#manage-project-dialog'))
   page.locator('#step-verification').click()
+  page.locator('#reference-section > summary').click()
+  saved_reference=page.locator('#saved-reference-mapping')
+  saved_reference.locator('summary').click()
+  expect(saved_reference).to_contain_text('CSV')
+  expect(saved_reference).to_contain_text('Exact text')
+  shot('saved-reference','#saved-reference-mapping')
+  page.locator('#reference-section > summary').click()
   check=page.locator('#extra-checks tr').filter(has_text='DISCIPLINE')
   check.get_by_role('button',name='Edit Drawing number check',exact=True).click()
   d=page.locator('#drawing-check-dialog')
@@ -118,6 +131,21 @@ def run():
   click('Matching phrases for Structures')
   shot('phrases','#matching-phrases-dialog')
   click('Cancel',page.locator('#matching-phrases-dialog'))
+  package=page.locator('.drawing-package').filter(has_text='Package: Structures')
+  look=package.get_by_label('Look in',exact=True)
+  look.select_option('field:title')
+  click('Apply project rules')
+  look.select_option('custom')
+  area=page.get_by_role('dialog',name='Map package area')
+  expect(area.get_by_role('status')).to_contain_text('Drag a box')
+  for label,value in [('Left (%)','4'),('Top (%)','5'),('Width (%)','65'),('Height (%)','10')]:
+   area.get_by_label(label,exact=True).fill(value)
+  expect(area.locator('.package-area-rect')).to_be_visible()
+  shot('package-area','.package-area-dialog')
+  click('Save package area',area)
+  expect(look).to_have_value('custom')
+  look.select_option('field:title')
+  click('Apply project rules')
   page.locator('#step-files').click()
   click('Expected drawings')
   d=page.locator('#expected-drawings-dialog')
@@ -144,6 +172,17 @@ def run():
   expect(page.locator('#results-title')).to_be_visible(timeout=25000)
   page.locator('#step-files').click()
   click('Manage drawings')
+  expect(manager.get_by_text('Automatic: Structures',exact=True)).to_have_count(2)
+  click('Done',manager)
+  page.locator('#step-verification').click()
+  section=page.locator('#drawing-packages-settings')
+  if not section.evaluate('(el) => el.open'): section.locator('summary').click()
+  look.select_option('custom')
+  click('Apply project rules')
+  click('Refresh package groups')
+  expect(page.get_by_text('Package groups refreshed. Review decisions unchanged.',exact=True)).to_be_visible(timeout=25000)
+  page.locator('#step-files').click()
+  click('Manage drawings')
   manager.get_by_role('combobox',name='Drawing package').select_option(label='Zone A')
   expect(manager.get_by_text('Automatic: Structures',exact=True)).to_be_visible()
   expect(manager.get_by_text('Manual: Zone A',exact=True)).to_be_visible()
@@ -161,6 +200,12 @@ def run():
   page.get_by_role('row').filter(has_text='Filename revision').get_by_role('button',name=number2,exact=True).click()
   page.wait_for_timeout(700)
   shot('review')
+  page.locator('#manage-exports').click()
+  exports=page.locator('#manage-exports-dialog')
+  expect(exports).to_be_visible()
+  expect(exports.get_by_label('Export heading for Drawing number',exact=True)).to_be_visible()
+  shot('exports','#manage-exports-dialog')
+  click('Cancel',exports)
   page.locator('#step-verification').click()
   page.locator('#reference-section > summary').click()
   page.locator('#reference-file').set_input_files(dict(name='Riverside issue register.csv',mimeType='text/csv',buffer=reference.encode()))

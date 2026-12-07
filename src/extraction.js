@@ -3,7 +3,7 @@ import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFDataRangeTransport
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker, OEM, PSM } from 'tesseract.js';
 import { parsePaperSize } from './sheet-size.js';
-import { matchDrawingPackages } from './drawing-packages.js';
+import { matchDrawingPackages, resolvePackageAreas } from './drawing-packages.js';
 import { extractionFields, parseRevisionHistory, validFormat } from './checks.js';
 
 const standalone = document.getElementById('standalone-assets');
@@ -241,12 +241,11 @@ export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto'
 // drawing issue. A separate batch OCR worker is recommended for these calls.
 export async function classifyDrawingPackages(page, evidence, template, drawingPackages, getOcr, signal, { resetOcr, timeoutMs = 8_000 } = {}) {
   if (!drawingPackages?.length) return [];
-  const whole = { x: 0, y: 0, width: 1, height: 1 };
-  const areaBox = area => area === 'titleBlock' ? template?.boxes?.titleBlock : whole;
-  const readText = area => area === 'titleBlock' ?
-    (areaBox(area) ? evidence.textIn(areaBox(area)) : '') : evidence.text;
-  if (!getOcr || drawingPackages.every(pkg => pkg.source === 'text')) {
-    return matchDrawingPackages(drawingPackages, { readText });
+  const { resolved, boxes } = resolvePackageAreas(drawingPackages, template);
+  if (!resolved.length) return [];
+  const readText = area => area === 'page' ? evidence.text : evidence.textIn(boxes.get(area));
+  if (!getOcr || resolved.every(pkg => pkg.source === 'text')) {
+    return matchDrawingPackages(resolved, { readText });
   }
 
   const controller = new AbortController();
@@ -262,7 +261,7 @@ export async function classifyDrawingPackages(page, evidence, template, drawingP
   else signal?.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(abort, timeoutMs);
   async function readOcr(area) {
-    const box = areaBox(area);
+    const box = boxes.get(area);
     if (!box || controller.signal.aborted) return '';
     // A PDF render can be cancelled. Tesseract does not cancel an individual
     // recognition, so the caller can reset its dedicated worker on timeout.
@@ -278,7 +277,7 @@ export async function classifyDrawingPackages(page, evidence, template, drawingP
     });
   }
   try {
-    return await matchDrawingPackages(drawingPackages, { readText, readOcr });
+    return await matchDrawingPackages(resolved, { readText, readOcr });
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', abort);

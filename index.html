@@ -207,11 +207,6 @@
                     <button type="button" id="apply-reference" class="save-action selection-action">Use mapped register</button>
                   </div>
                 </details>
-                <fieldset><legend>Drawing field export columns</legend>
-                  <p class="hint">Choose the fields, headings and order for Excel and CSV. Register metadata and check results are included separately.</p>
-                  <div id="column-settings"></div>
-                  <div class="actions"><select id="column-field" aria-label="Field to export"></select><button type="button" id="add-column" class="selection-action">Add column</button></div>
-                </fieldset>
                 <button type="submit" class="save-action">Apply project rules</button>
               </form>
             </section>
@@ -222,7 +217,7 @@
         <section class="panel results" aria-labelledby="results-title" hidden>
           <div class="panel-header">
             <div><h2 id="results-title">Review</h2><p class="hint" id="results-summary"></p></div>
-            <div class="actions"><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button><button id="export-final-register" type="button" class="primary" hidden>Verify &amp; export final register</button></div>
+            <div class="actions"><button id="manage-exports" type="button">Manage exports</button><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button><button id="export-final-register" type="button" class="primary" hidden>Verify &amp; export final register</button></div>
           </div>
           <div id="shared-review-tools"></div>
           <p id="package-grouping-status" class="register-note hint" role="status" hidden>Package rules changed. In Step 2, choose Refresh package groups to regroup connected drawings without clearing reviews.</p>
@@ -374,6 +369,27 @@
           <div id="inspection-body"></div>
         </aside>
       </section>
+      <dialog id="manage-exports-dialog" class="management-dialog" aria-labelledby="manage-exports-title">
+        <form id="manage-exports-form" class="management-layout">
+          <header class="management-header">
+            <div><h2 id="manage-exports-title">Manage exports</h2><p class="hint">Choose the drawing fields, headings and order for the register Excel and CSV exports.</p></div>
+          </header>
+          <section class="management-body">
+            <p class="hint" id="export-columns-mode"></p>
+            <div id="column-settings"></div>
+            <div class="actions" id="export-columns-options">
+              <select id="column-field" aria-label="Field to export"></select>
+              <button type="button" id="add-column" class="selection-action">Add column</button>
+              <button type="button" id="reset-export-columns">Reset to defaults</button>
+            </div>
+          </section>
+          <p id="export-columns-status" class="management-status" role="status"></p>
+          <footer class="management-footer">
+            <button type="button" id="cancel-export-columns">Cancel</button>
+            <button type="submit" id="save-export-columns" class="save-action">Save columns</button>
+          </footer>
+        </form>
+      </dialog>
       <dialog id="review-bulk-dialog" aria-labelledby="review-bulk-title">
         <form id="review-bulk-form">
           <h2 id="review-bulk-title">Preview batch decisions</h2>

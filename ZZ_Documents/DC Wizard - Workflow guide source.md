@@ -26,10 +26,10 @@ Packages group drawings for filtering and assignment. They do not change which c
 
 1. In **Drawing checks → Drawing packages**, select **Add package** and give the group a useful name, e.g. Structures or Zone A.
 2. Open **Matching phrases**. Add one phrase or use **Paste list**, preview the recognized entries, then select **Save phrases**.
-3. Choose whether **any** or **all** phrases must match and whether to search the **whole page** or **mapped title block area**. Use **Auto** for PDF/SHX text with OCR fallback, **PDF text only** when available, or **OCR only** for image text. A drawing can be in several packages or none.
-4. Select **Apply project rules**. If drawings have already been extracted, select **Refresh package groups** to rescan the connected PDFs without resetting review decisions.
+3. Under **Look in**, pick **Whole page**, **Mapped title block area** or a named **Field:** already mapped in Project setup. For a separate crop, choose **Draw a package area…**, drag a box on the setup PDF and select **Save package area**. Map it for each layout you use. Layouts without a mapped area or field are skipped.
+4. Match **Any** or **All** phrases. Choose **Auto** for PDF text with OCR fallback, **PDF text only**, or **OCR only** for image text. Select **Apply project rules**. If drawings have already been extracted, select **Refresh package groups** to rescan the connected PDFs without resetting review decisions.
 
-{img phrases|Manage phrases in their own searchable dialog; bulk paste is optional.}
+{img package-area|A separate package area searches only the marked rectangle. It does not become a drawing check or export field.}
 
 > **Keep the terms distinct:** A drawing set is the PDFs for this review. Packages are groups inside that set. An expected list checks that specific PDF files are present.
 
@@ -51,18 +51,20 @@ Use the evidence shown alongside each issue. A clear Issues view is not, by itse
 1. **Find the right work.** **Issues** opens on **Needs attention**. Search by drawing number, title, filename or issue. Filter and group by check, package, layout, severity or revision. **Drawings** gives the wider register; **Quick review** moves through the issue queue in order.
 2. **Inspect and decide.** Compare the observed and expected values with the PDF evidence. Correct the extracted value, reject an issue, or use **Approve exception** for a justified departure. Blocking exceptions need a reason. Batch actions preview the selection and only apply to equivalent issues.
 3. **Confirm drawings separately.** Use **Mark drawing reviewed** for one sheet or **Mark selected drawings reviewed** for connected, clean drawings. Resolve skipped PDFs or record explicit exclusions. Check **Drawing set readiness** before export.
-4. **Save the right thing.** Use **Export Excel** or **Export CSV** for the register. Use **Save review backup** to reopen this workspace; the original PDFs are still needed.
+4. **Save the right thing.** Open **Manage exports** to add fields or change column headings, then choose **Save columns**. This does not change what appears in the Drawings grid or recalculate checks. Use **Export Excel** or **Export CSV** for the register, or **Save review backup** to reopen your work.
 
-{img review|An issue found in the filename sits beside the drawing evidence.}
+{img review|Inspect issues beside the drawing evidence.}
+{img exports|Manage register export columns in Review without changing your checks or decisions.}
 
 # Compare
 Compare against a reference register independently of the drawing checks.
 
-1. In **Drawing checks → Reference register**, choose an Excel or CSV file. Pick the worksheet, set the header and first data row, map drawing number and the other fields, then choose **Use mapped register**. A register can also be selected from **Compare**.
+1. In **Drawing checks → Reference register**, choose an Excel or CSV file. Pick the worksheet, set the header and first data row, map drawing number and the other fields, then choose **Use mapped register**. Expand **Saved mapping** to inspect the worksheet, rows, columns, modes and scope before reconnecting the register. A register can also be selected from **Compare**.
 2. Optionally scope the rows to the issue or discipline using a scope column and its accepted values. For an authenticated SharePoint or OneDrive link, download the workbook in your browser first and choose the saved file. A direct HTTPS file link works only if the server allows the browser download.
 3. In **Compare**, inspect **Partial matches**, **PDF only**, **Reference only** and **Needs review**. Expand a row to inspect the field differences. Reference-only findings can be provisional if extraction or drawing identification is incomplete.
 4. Use **Export comparison Excel** for the comparison. A register match does not certify drawing-set readiness or completion of internal authorisation.
 
+{img saved-reference|Saved mapping shows the applied settings without opening the workbook.}
 {img compare|Compare keeps the register evidence and outcome separate from drawing checks.}
 
 > **Vandelay:** A prepared issue-register export can support membership checks. This is not a live DDI status audit, and does not check a combined PDF’s printed index.

@@ -145,10 +145,11 @@ const stepHelp = {
   template: ['Map your layout', [
     'Choose a representative setup PDF and map the title-block fields. The magnifier sits below and to the left of the pointer where there is room.',
     'Map the printed sheet size on each layout and choose its expected size, or use the saved PDF dimensions. Run Test setup drawing to see what each crop reads.',
-    'Use Drawing checks to choose required fields, validation rules and export columns.',
+    'Use Drawing checks to choose required fields and validation rules. Manage export columns in Review.',
   ]],
   verification: ['Configure drawing checks', [
     'Choose Add check and select an extracted field, PDF filename or measured PDF size. Build the rule and try a test value on the same card.',
+    'In Drawing packages, Look in can use an existing mapped field or a separate box drawn on the setup PDF. Either scope groups drawings without adding checks.',
     'Use a segmented format for drawing numbers with linked rules, optional suffixes and separators. Add allowed-value checks for codes such as revision or suitability.',
     'Choose the reference workbook, map its worksheet, rows and columns, and check the preview. Step 5 uses that workbook automatically. Save the profile to reuse the mapping on later runs.',
     'Drawing number masks are optional. S-MY#-####@-#.# matches S-MY2-2022A-6.1. Leave it blank if the project has no fixed format.',
@@ -162,6 +163,7 @@ const stepHelp = {
     'Select a value or a flagged check to see its evidence. Printed size comes from the mapped title block. PDF size comes from the page dimensions.',
     'If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract.',
     'Group by check or use Quick review for repeated issues. Approve exception records why one issue is acceptable; Mark drawing reviewed records completion for the whole drawing.',
+    'Use Manage exports to configure register columns and headings. It does not change the columns shown in the Drawings view.',
     'OCR confidence comes from the text reader. A reference-match percentage describes visual similarity for a key plan or north arrow.',
   ]],
   compare: ['Compare', [

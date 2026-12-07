@@ -466,3 +466,14 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
   #drawing-intake-pickers,.drawing-manager-filters { grid-template-columns:minmax(0,1fr); }
   #drawing-intake-pickers .drop-zone { grid-row:auto; }
 }
+
+.package-area-dialog { width: min(1120px, 95vw); max-height: 94vh; }
+.package-area-dialog h2 { margin-top: 0; }
+.package-area-frame { max-height: 57vh; overflow: auto; background: #e6ecf3; border: 1px solid #a4b1c1; }
+.package-area-sheet { width: 100%; position: relative; user-select: none; }
+.package-area-sheet.mapping { touch-action: none; cursor: crosshair; }
+.package-area-sheet canvas { display: block; width: 100%; height: auto; pointer-events: none; }
+.package-area-rect { position: absolute; pointer-events: none; border: 2px solid #006b56; background: #60d3a340; }
+.package-area-coordinates { display: flex; gap: .6rem; flex-wrap: wrap; margin: .75rem 0; }
+.package-area-coordinates label { display: grid; flex: 1 0 85px; }
+.package-area-coordinates input { min-width: 0; width: 100%; }
