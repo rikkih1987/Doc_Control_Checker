@@ -68,12 +68,12 @@ def fig(y,key,note,cap=300):
  c.drawImage(ImageReader(str(path)),x,y-size[1],width=size[0],height=size[1],mask=None)
  return para(L,y-size[1]-7,note,usable,8.7,12,muted)-14
 def pair(y,left,right,note):
-    spans = [(left, usable*.23),(right, usable*.74)]
+    spans = [(left, usable*.48),(right, usable*.48)]
     maxh = 0
     for index,(key,span) in enumerate(spans):
         path = root/'img'/f'{key}.jpg'
         with Image.open(path) as im: iw,ih = im.size
-        k = min(span/iw,245/ih)
+        k = min(span/iw,178/ih)
         ww,hh = iw*k,ih*k
         x = L if index == 0 else R-ww
         c.setStrokeColor(color('#C8D9D3'));c.setLineWidth(.7)
@@ -115,7 +115,7 @@ today=datetime.now(UTC)
 date=f'{today.day} {today.strftime("%B %Y")}'
 word(L,61,f'Screens captured from {commit} · {date} · Fictional sample data',8.2,'Body',muted)
 chrome(1,total);c.showPage()
-caps={'setup':275,'check':282,'phrases':270,'package-area':255,'expected':275,'intake':192,'review':140,'drawing-grid':140,'exports':115,'compare':140,'saved-reference':125,'directory':165,'team':183,'assign':195,'publish':95,'queue':165}
+caps={'setup':275,'check':245,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'intake':155,'review':140,'drawing-grid':120,'exports':90,'compare':132,'saved-reference':125,'directory':165,'team':183,'assign':195,'publish':95,'queue':165}
 for i,(heading,body) in enumerate(pages,1):
  c.bookmarkPage(f'p{i}');c.addOutlineEntry(heading,f'p{i}')
  word(L,H-44,('CORE WORKFLOW  /  STEP ' if i<=6 else 'SHARED REVIEW  /  ')+workflow_tags[i-1],9,'Bold',accent)

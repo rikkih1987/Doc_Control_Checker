@@ -76,6 +76,7 @@ export function resolvePackageAreas(packages, layout) {
   const boxes = new Map();
   const resolved = [];
   for (const rule of packages ?? []) {
+    if (rule.manualOnly) continue;
     const box = packageSearchBox(rule, layout);
     if (!box) continue;
     const key = rule.area == null || rule.area === 'page' ? 'page' : [box.x, box.y, box.width, box.height].join(',');
@@ -98,6 +99,7 @@ export function parseDrawingPackages(input) {
     const key = nameKey(name);
     if (names.has(key)) throw new Error(`Package “${name}” already exists. Give each package a different name.`);
     names.add(key);
+    if (draft?.manualOnly === true) return { ...blankDrawingPackage(), name, manualOnly: true };
     const supplied = Array.isArray(draft?.phrases) ? draft.phrases : String(draft?.phrases ?? '').split(/\r?\n/);
     const unique = new Map();
     for (const phrase of supplied) {
@@ -138,6 +140,7 @@ export async function matchDrawingPackages(packages, { readText, readOcr }) {
     return map.get(area);
   }
   for (const rule of packages ?? []) {
+    if (rule.manualOnly) continue;
     const area = rule.area ?? 'page';
     let text = rule.source === 'ocr' ? '' : await cached(knownText, area, readText);
     if (!text && rule.source !== 'text' && readOcr) text = await cached(knownOcr, area, readOcr);

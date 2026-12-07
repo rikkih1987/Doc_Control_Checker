@@ -208,6 +208,12 @@ textarea { min-width: 0; padding: .4rem; font: inherit; border: 1px solid var(--
 .profile-tabs [aria-selected=true] { border-color: var(--accent); color: #005246; background: #e1f3ed; font-weight: 650; }
 button.save-action { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 650; }
 button.save-action:enabled:hover { background: #004f44; }
+#apply-project-rules:disabled { background: #e4e8ec; border-color: #c7ced6; color: #40505e; opacity: 1; }
+.project-rule-actions { margin-top: .8rem; }
+.project-rule-actions .hint { margin: .35rem 0 0; }
+.workflow-blocker-dialog { width: min(32rem, calc(100vw - 2rem)); }
+#saved-reference-mapping dd, #reference-status { overflow-wrap: anywhere; }
+
 #required-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); gap: .55rem; padding: .15rem 0; }
 #required-fields label { display: flex; gap: .45rem; align-items: center; }
 #required-fields input { flex: 0 0 auto; margin: 0; accent-color: var(--accent); }
@@ -416,8 +422,9 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .shared-assignments .table-wrap { max-height: 32vh; }
 .shared-assignments ul, .shared-conflicts ul { max-height: 32vh; overflow: auto; }
 .shared-assignments td, .shared-assignments th { min-width: 0; }
-#drawing-package-list fieldset { border-radius: .45rem; background: #f9fcfb; }
-#drawing-package-list textarea { min-height: 4rem; }
+#drawing-package-list .drawing-package { border: 1px solid #dbe7e3; border-radius: .45rem; background: #f9fcfb; padding: .45rem .65rem; margin-top: .35rem; }
+#drawing-package-dialog .management-status:not(:empty) { color: #811e24; font-weight: 650; }
+#drawing-package-dialog input[aria-invalid="true"] { border: 2px solid #a01d2e; }
 #drawing-packages-settings > .actions { margin-top: .6rem; }
 
 /* Project management and reusable list dialogs */

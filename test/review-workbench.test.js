@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bulkReviewProblem, filterReviewIssues, matchesReviewSearch, reviewGroups, reviewIssue, sheetReviewMeta } from '../src/review-workbench.js';
+import { batchReviewSnapshot, bulkReviewProblem, equivalentReviewIssues, filterReviewIssues, isQuickReviewCandidate, qaFailureType, matchesReviewSearch, reviewGroups, reviewIssue, sheetReviewMeta } from '../src/review-workbench.js';
 
 const make = (i = 1, value = 'PO3', expected = 'P03', flags = {}) => {
   const row = { input: { key: String(i), name: `Plan${i}.pdf` }, number: 1,
@@ -23,4 +23,38 @@ test('equivalent connected issues can be batched; changed evidence, skipped and 
   assert.match(bulkReviewProblem([a, make(2, 'PO3', 'P04')]), /same check/);
   assert.match(bulkReviewProblem([a, make(2, 'PO3', 'P03', { error: 'Timeout' })]), /unresolved, connected/);
   assert.match(bulkReviewProblem([a, make(2, 'PO3', 'P03', { disconnected: true })]), /unresolved, connected/);
+});
+
+test('equivalent issue shortcut matches only exact evidence and decision state in the available scope', () => {
+  const a = make(1), b = make(2), rejected = { ...make(3), state: 'reject' };
+  const changedSource = { ...make(4), evidence: { ...a.evidence, source: 'OCR' } };
+  const changedLayout = make(5, 'PO3', 'P05');
+  assert.deepEqual(equivalentReviewIssues([a, rejected, b, changedSource, changedLayout], a), [a, b]);
+  assert.deepEqual(equivalentReviewIssues([a, b], { ...a, actionable: false }), []);
+  assert.notEqual(batchReviewSnapshot(a), batchReviewSnapshot(changedSource));
+  assert.notEqual(batchReviewSnapshot(a), batchReviewSnapshot({ ...a, state: 'reject' }));
+  assert.notEqual(batchReviewSnapshot(rejected), batchReviewSnapshot({ ...rejected, decision: { reason: 'New reason' } }));
+});
+
+test('QA report distinguishes unresolved blocking checks from explicit human rejection', () => {
+  const open = make(1), warning = { ...open, severity: 'warning' };
+  assert.equal(qaFailureType(open), 'Blocking check failed');
+  assert.equal(qaFailureType({ ...open, state: 'return' }), 'Blocking check failed');
+  assert.equal(qaFailureType({ ...open, state: 'approve' }), '');
+  assert.equal(qaFailureType({ ...open, state: 'ignore' }), '');
+  assert.equal(qaFailureType(warning), '');
+  assert.equal(qaFailureType({ ...open, severity: 'skipped' }), '');
+  assert.equal(qaFailureType({ ...warning, state: 'reject' }), 'QA rejected');
+  assert.equal(qaFailureType({ ...open, state: 'reject' }), 'Blocking check failed and QA rejected');
+});
+
+test('defer warnings only changes the Quick review queue, not decisions', () => {
+  const warning = { ...make(1), severity: 'warning' };
+  assert.equal(isQuickReviewCandidate(warning), true);
+  assert.equal(isQuickReviewCandidate(warning, true), false);
+  assert.equal(isQuickReviewCandidate({ ...warning, state: 'reject' }, true), true);
+  assert.equal(isQuickReviewCandidate({ ...warning, state: 'return' }, true), true);
+  assert.equal(isQuickReviewCandidate({ ...warning, state: 'approve' }, true), false);
+  assert.equal(isQuickReviewCandidate({ ...warning, severity: 'skipped' }, true), false);
+  assert.equal(warning.state, 'open');
 });

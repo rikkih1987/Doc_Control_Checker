@@ -1,3 +1,12 @@
+// Browsers expose a file name, not the full path from the local picker. Keep only
+// this display label in profiles and backups. Never persist a URL or link token.
+export function referenceFileLabel(value) {
+  if (typeof value !== 'string') return '';
+  const name = value.trim();
+  if (!name || name.length > 255 || /[\\/:\x00-\x1f\x7f]/u.test(name) || !/\.(xlsx|csv)$/iu.test(name)) return '';
+  return name;
+}
+
 export const comparisonModes = {
   normalised: 'Ignore case and extra spacing',
   exact: 'Exact text',
@@ -39,5 +48,6 @@ export function parseReferenceMapping(value) {
     if (!allowed.length) throw new Error('Enter at least one value for the reference register scope.');
     scope = { ...parseColumn(value.scope), values: allowed };
   }
-  return { sheet, header, first, last: last ?? null, columns, scope };
+  const sourceFile = referenceFileLabel(value.sourceFile);
+  return { sheet, header, first, last: last ?? null, columns, scope, ...(sourceFile ? { sourceFile } : {}) };
 }

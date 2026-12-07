@@ -75,9 +75,9 @@
               <input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder with the browser file picker" hidden>
             </div>
             <label class="hint folder-scope"><input type="checkbox" id="include-subfolders" checked> Include subfolders</label>
-            <label class="hint folder-scope"><input type="checkbox" id="extract-in-batches"> Extract in batches so I can review early</label>
+            <label class="hint folder-scope"><input type="checkbox" id="extract-in-batches"> Start review while PDFs load</label>
             <p class="hint">With this selected, PDF loading and extraction continue when you open Review. A mapped title block layout is needed first.</p>
-            <p class="hint folder-picker-note">On network drives, pick the folder containing the single-sheet PDFs. If the standard picker stalls, try Choose PDFs or Scan folder in app.</p>
+            <p class="hint folder-picker-note">For large network sets, use Choose PDFs in the folder containing the single sheets, or Scan folder in app when available. Pick folder uses the browser’s folder picker and won’t start reading until the browser hands over the list.</p>
             </div></div>
             <section class="section-card">
               <h3 class="section-heading">Expected drawings</h3>
@@ -172,10 +172,10 @@
                 </fieldset>
                   <details class="section-card" id="drawing-packages-settings">
                     <summary class="section-heading">Drawing packages</summary>
-                    <p class="hint">Group drawings by phrases found in PDF text or OCR. A drawing can join several packages. No match leaves it unpackaged and never fails a drawing check.</p>
+                    <p class="hint">Create packages for manual assignment in Add PDFs or automatic matching from PDF text and OCR. A drawing can join several packages; grouping never affects check results.</p>
                     <div id="drawing-package-list"></div>
                     <div class="actions"><button id="add-drawing-package" type="button">Add package</button><button id="reclassify-drawing-packages" type="button">Refresh package groups</button></div>
-                    <p class="hint">Apply project rules first. Refresh package groups uses connected PDFs without re-extracting fields or resetting review decisions.</p>
+                    <p class="hint">Apply project rules to make these names available in Manage drawings. Refresh package groups updates automatic matches without changing manual assignments or review decisions.</p>
                   </details>
                   <details class="section-card" id="legacy-matching-settings" hidden>
                     <summary id="matching-text" class="section-heading">Saved layout identification</summary>
@@ -210,7 +210,10 @@
                     <button type="button" id="apply-reference" class="save-action selection-action">Use mapped register</button>
                   </div>
                 </details>
-                <button type="submit" class="save-action">Apply project rules</button>
+                <div class="project-rule-actions">
+                  <button id="apply-project-rules" type="submit" class="save-action" aria-describedby="project-rule-status" disabled>Rules applied</button>
+                  <p id="project-rule-status" class="hint" role="status">No unapplied changes.</p>
+                </div>
               </form>
             </section>
             <button type="button" class="primary run-button" id="next-verification">Continue to drawing checks</button>
@@ -230,6 +233,7 @@
             <button type="button" id="review-issues-tab" aria-pressed="true">Issues</button>
             <button type="button" id="review-drawings-tab" aria-pressed="false">Drawings</button>
             <button type="button" id="quick-review" aria-pressed="false">Quick review</button>
+            <label class="hint"><input type="checkbox" id="review-defer-warnings"> Skip open warnings in Quick review</label>
           </nav>
           <div class="review-tools" aria-label="Search and filter review">
             <label class="review-search">Search<input id="review-search" type="search" placeholder="Drawing no., title, filename or issue"></label>
@@ -243,7 +247,7 @@
             <button type="button" id="review-clear">Reset filters</button>
           </div>
           <div id="review-issues-pane">
-            <div class="review-section-title"><h3>Open issues</h3><button type="button" id="review-export">Export filtered CSV</button></div>
+            <div class="review-section-title"><h3>Issues</h3><div class="actions"><button type="button" id="review-export">Export filtered CSV</button><button type="button" id="review-export-failures" title="Includes unresolved blocking checks and any QA rejection in your review scope. Ignores filters.">Export failed or rejected CSV</button></div></div>
             <p id="review-coverage" class="hint" hidden></p>
             <div class="review-inbox">
               <aside id="review-groups" aria-label="Issue groups"></aside>
@@ -398,7 +402,7 @@
         <form id="review-bulk-form">
           <h2 id="review-bulk-title">Preview batch decisions</h2>
           <p id="review-bulk-summary"></p><ul id="review-bulk-items"></ul><div class="review-pager"><button id="review-bulk-prev" type="button">Previous</button><span id="review-bulk-page" aria-live="polite"></span><button id="review-bulk-next" type="button">Next</button></div>
-          <label class="stack">Decision<select id="review-bulk-outcome"><option value="approve">Approve exceptions</option><option value="reject">Reject issues</option></select></label>
+          <label class="stack">Decision<select id="review-bulk-outcome" required><option value="" selected disabled>Choose a decision</option><option value="approve">Approve exceptions</option><option value="reject">Reject issues</option></select></label>
           <label class="stack">Reason<textarea id="review-bulk-reason" required maxlength="1000" rows="3"></textarea></label>
           <div class="actions"><button id="review-bulk-apply" type="submit" class="primary">Apply decisions</button><button id="review-bulk-cancel" type="button">Cancel</button></div>
         </form>

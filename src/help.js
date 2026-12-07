@@ -19,6 +19,7 @@ const guidance = new Map(Object.entries({
   'add-check': 'Build a rule for a standard field or a custom field from the profile’s layouts.',
   'add-match': 'Add a phrase that identifies the layout. Required phrases must match when the page has readable text.',
   'next-files': 'Continue to Add PDFs with these settings.',
+  'apply-project-rules': 'Apply draft checks and package changes. The button greys out once applied. Save the profile separately to make changes reusable.',
   'open-drawing-manager': 'Add more PDFs, search and filter the drawing set, or organise PDFs into optional packages.',
   files: 'Choose or drop PDFs here. Each page becomes a separate register row.',
   'pdf-folder': 'Use the standard folder picker. Choose the folder that directly contains the drawing PDFs.',
@@ -156,8 +157,8 @@ const stepHelp = {
   ]],
   files: ['Load and extract', [
     'Open Manage drawings to add or reconnect PDFs, filter the drawing set, and assign optional manual packages. The setup PDF stays outside the register.',
-    'Tick Extract in batches so I can review early before choosing PDFs. Review loaded drawings becomes available when the first batch is extracted.',
-    'If the browser does not hand over a folder, use Stop waiting for folder and try Choose PDFs or Scan folder in app. Stop loading PDFs keeps any drawings already connected.',
+    'Tick Start review while PDFs load before choosing PDFs. Review loaded drawings becomes available as soon as the first sheet is extracted; the remaining files continue in the background.',
+    'If the browser does not hand over a network folder, use Stop waiting for folder and Choose PDFs in smaller selections, or Scan folder in app if available. Stopping intake keeps connected drawings.',
     'DC Wizard uses the measured PDF dimensions, mapped size text and layout evidence to choose a title block layout. Re-extract loaded sheets after changing your layouts.',
   ]],
   review: ['Review the register', [

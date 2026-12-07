@@ -1,4 +1,4 @@
-import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
+import { loadingCoverage, queueDrawingExtraction, runDrawingBatches } from './drawing-batches.js';
 import { runPdfIntake } from './pdf-intake.js';
 import { openDrawingManager } from './drawing-manager.js';
 import { combinePackageNames, drawingManagerRows, manualPackageLimit, packageKey, setAutomaticPackages } from './drawing-manager-model.js';
@@ -345,6 +345,7 @@ function updateControls() {
   ui['apply-reference'].disabled = busy || !referenceDraftPending || !referenceSelectionReady;
   ui['pack-count'].textContent = sharedActive() ? `${documents.size}/${inputs.length} published PDFs reconnected · extraction is locked for this drawing set` : documents.size ? `${documents.size} PDFs connected · ${pendingSheets()} sheets awaiting extraction` : 'Choose individual PDFs or a folder to begin.';
   updateRuleControls();
+  drawProjectRulesButton();
   const hasPage = !!previewPage && !ui.sheet.hidden;
   const canPan = panMode || step !== 'template';
   ui['fit-sheet'].disabled = reviewBusy() || !hasPage;
@@ -649,7 +650,7 @@ async function addFiles(files, scanNote = '') {
       candidates = availableTemplates();
       if (!candidates.length) throw new Error('Map a title block layout before starting drawing batches.');
       ensureDrawingChecksApplied(readRuleForm());
-    } catch (error) { message(error.message); return; }
+    } catch (error) { showExtractionBlocker(error); return; }
   }
   busy = true;
   progressiveIntake = candidates ? { pending: new Set(files), extracted: 0 } : undefined;
@@ -657,12 +658,16 @@ async function addFiles(files, scanNote = '') {
   const packageOcr = candidates ? createBatchOcr(createOcr) : undefined;
   let isolated = false;
   const intakeStarted = Date.now();
-  let batchKeys = candidates ? new Set() : undefined;
+  const extractedPages = new Map();
+  if (candidates) for (const row of results) {
+    if (!extractedPages.has(row.input.key)) extractedPages.set(row.input.key,new Set());
+    extractedPages.get(row.input.key).add(row.number);
+  }
   const {signal} = activePdfIntake = new AbortController();
   intakeStop('Stop loading PDFs');
   beginDrawingProgress('PDF loading progress', files.length);
   let failures = 0, connected = 0, duplicates = 0, remaining = 0;
-  let unexpected;
+  let unexpected, publishTimer;
   const byHash = new Map(), seen = new Map();
   function indexInput(input) {
     const group = byHash.get(input.hash) ?? [];
@@ -715,8 +720,7 @@ async function addFiles(files, scanNote = '') {
       opened = undefined; // Ownership moved to the cache.
       await pdfCache.trim();
       connected++;
-      batchKeys?.add(reference.key);
-      return true;
+      return reference.key;
     } catch (error) {
       if (signal.aborted) return false;
       failures++;
@@ -735,32 +739,65 @@ async function addFiles(files, scanNote = '') {
   try {
     // Let the browser paint the “received” message before opening any files.
     await new Promise(resolve => setTimeout(resolve,0));
-    const loadBatch = (chunk, offset) => runPdfIntake(chunk,{signal,load,update({checked,current}) {
-      ui.progress.value = offset + checked;
-      const first = current[0];
+    let extracting = '';
+    let checkedTotal = 0;
+    let currentReaders = [];
+    let unpublished = 0;
+    let firstSuccess = false;
+    const showProgress = () => {
       const elapsed = Math.floor((Date.now() - intakeStarted) / 1000);
-      const review = progressiveIntake && results.length ? ` · ${results.length} sheets available in Review` : '';
-      message(`Loading PDFs · ${offset + checked} of ${files.length} checked · ${connected} connected · ${failures} skipped · ${elapsed}s${first ? ` · Reading ${sourceLabel(first)}${current.length > 1 ? ` and ${current.length-1} more` : ''}` : ''}${review}`);
-    }});
-    const extractBatch = async () => {
-      const targets = rowsPending(batchKeys);
-      batchKeys = new Set();
-      if (!targets.length) return;
-      intakeStop('Stop after current sheet');
-      for (const [index,target] of targets.entries()) {
-        if (signal.aborted) break;
-        const entry = documents.get(target.input.key);
-        message(`Extracting batch · sheet ${index + 1} of ${targets.length} · ${target.input.name}${results.length ? ` · ${results.length} sheets available in Review` : ''}`);
-        const row = await readTimedSheet(entry,target,candidates,undefined,batchOcr,isolated);
-        isolated ||= row.extractionTimedOut === true;
-        setAutomaticPackages(row,!row.error && rules.drawingPackages?.length ? await groupDrawing(row,entry,packageOcr) : []);
-        results.push(row);
-        if (!row.error) progressiveIntake.extracted++;
-      }
-      refresh(false,true);
-      if (!signal.aborted) intakeStop('Stop loading PDFs');
+      const reading = currentReaders[0] ? ` · Reading ${sourceLabel(currentReaders[0])}${currentReaders.length > 1 ? ` and ${currentReaders.length-1} more` : ''}` : '';
+      const activeExtraction = extracting ? ` · Extracting ${extracting}` : '';
+      const review = progressiveIntake ? ` · ${progressiveIntake.extracted} newly extracted for Review` : '';
+      message(`Loading PDFs · ${checkedTotal} of ${files.length} checked · ${connected} connected · ${failures} skipped · ${elapsed}s${reading}${activeExtraction}${review}`);
     };
-    const unfinished = candidates ? await runDrawingBatches(files,{signal,loadBatch,extractBatch}) : await loadBatch(files,0);
+    const publish = () => {
+      clearTimeout(publishTimer);
+      publishTimer = undefined;
+      if (!unpublished) return;
+      unpublished = 0;
+      refresh(false,true);
+    };
+    const consume = candidates ? queueDrawingExtraction(signal, async key => {
+      if (typeof key !== 'string') return;
+      const entry = documents.get(key);
+      const {input} = entry;
+      const done = extractedPages.get(key) ?? new Set();
+      if (done.size === input.pages) return;
+      intakeStop('Stop after current sheet');
+      try {
+        for (let number = 1; number <= input.pages && !signal.aborted; ++number) {
+          if (done.has(number)) continue;
+          extracting = input.name + (input.pages > 1 ? ` (page ${number} of ${input.pages})` : '');
+          showProgress();
+          const row = await readTimedSheet(entry,{input,number},candidates,undefined,batchOcr,isolated);
+          isolated ||= row.extractionTimedOut === true;
+          setAutomaticPackages(row,!row.error && rules.drawingPackages?.length ? await groupDrawing(row,entry,packageOcr) : []);
+          results.push(row);
+          done.add(number);
+          unpublished++;
+          if (!row.error) progressiveIntake.extracted++;
+          if (!row.error && !firstSuccess) { firstSuccess = true; publish(); }
+          else if (unpublished >= 25) publish();
+          // Publish the last few completed rows even if all remaining reads stall.
+          else publishTimer ??= setTimeout(publish,700);
+        }
+      } finally {
+        extracting = '';
+        if (!signal.aborted) intakeStop('Stop loading PDFs');
+        showProgress();
+      }
+    }) : undefined;
+    const loadBatch = async (chunk, offset) => {
+      const unchecked = await runPdfIntake(chunk,{signal,load,consume,update({checked,current}) {
+        ui.progress.value = checkedTotal = offset + checked;
+        currentReaders = current;
+        showProgress();
+      }});
+      publish();
+      return unchecked;
+    };
+    const unfinished = candidates ? await runDrawingBatches(files,{signal,loadBatch}) : await loadBatch(files,0);
     remaining = unfinished.length;
     if (!sharedActive()) for (const file of unfinished) {
       const label = sourceLabel(file);
@@ -777,6 +814,7 @@ async function addFiles(files, scanNote = '') {
       }
     }
   } finally {
+    clearTimeout(publishTimer);
     activePdfIntake = undefined;
     const finishedBatches = progressiveIntake;
     progressiveIntake = undefined;
@@ -812,7 +850,7 @@ ui['open-drawing-manager'].addEventListener('click', () => {
         const packages = combinePackageNames(rules.drawingPackages?.map(rule => rule.name),
           [...new Set(rows.flatMap(row => row.manual.concat(row.auto)))])
           .sort((a,b) => a.localeCompare(b));
-        return {rows,packages,shared:sharedActive(),canReset:canResetFailedIntake(),singlePage:requiresSinglePage(rules)};
+        return {rows,packages,configuredPackages:rules.drawingPackages?.map(rule => rule.name) ?? [],shared:sharedActive(),canReset:canResetFailedIntake(),singlePage:requiresSinglePage(rules)};
       },
     },
     preview:input => { const entry = documents.get(input.key); if (entry) void showPage(entry,1); },
@@ -1165,7 +1203,7 @@ function openStandardFolderPicker() {
     includeSubfolders:ui['include-subfolders'].checked,
     timer:setInterval(() => {
       const elapsed = Math.floor((Date.now()-started)/1000);
-      showFolderScan(`Waiting for the browser to hand over the folder · ${elapsed}s. No PDFs are being read by DC Wizard yet.${elapsed >= 8 ? ' If the folder confirmation has closed and this does not move, use Stop waiting for folder, then try Choose PDFs or Scan folder in app.' : ''}`);
+      showFolderScan(`Waiting for the browser to hand over the folder · ${elapsed}s. No PDFs are being read by DC Wizard yet.${elapsed >= 8 ? ' If the folder confirmation has closed and this does not move, use Stop waiting for folder, then use Choose PDFs in a smaller selection' + (supportsFolderScan ? ' or Scan folder in app.' : '.') : ''}`);
     },1000),
   };
   showFolderScan('Waiting for the browser to hand over the folder. Confirm the selection in the file picker.');
@@ -1382,33 +1420,30 @@ const drawingCheckBuilder = makeDrawingCheckBuilder({
     ui['presence-controls'].querySelector(`[data-presence="${field}"]`)?.focus();
   },
 });
-function mapPackageArea(pkg, updated) {
+function mapPackageArea(pkg, updated, isCurrent = () => packageDraft.includes(pkg)) {
   if (busy || sharedActive()) return;
-  if (!setupDocument) { message('Set up a representative PDF and select its layout in Project setup before drawing a package area.'); return; }
-  try {
-    const layout = currentTemplate(true).name;
-    const key = packageLayoutKey(layout);
-    const sample = setupDocument;
-    const number = setupPage;
-    const initial = pkg.regions?.find(region => packageLayoutKey(region.layout) === key)?.box;
-    openPackageAreaDialog({
-      packageName: pkg.name, layout, initial,
-      async loadPreview(canvas, signal) {
-        const page = await sample.pdf.getPage(number);
-        signal.throwIfAborted();
-        return renderRegionPreview(page, canvas, wholeSheet, 2000);
-      },
-      save(box) {
-        if (busy || sharedActive() || setupDocument !== sample || !packageDraft.includes(pkg)) return false;
-        const regions = (pkg.regions ?? []).filter(region => packageLayoutKey(region.layout) !== key);
-        if (regions.length >= 50) throw new Error('Use up to 50 layouts per package.');
-        pkg.regions = [...regions, { layout, box }];
-        pkg.area = 'custom';
-        updated();
-        message(`Package area mapped for “${layout}”. Apply project rules to use it.`);
-      },
-    });
-  } catch (error) { message(error.message); }
+  if (!setupDocument) throw new Error('Set up a representative PDF and select its layout in Project setup before drawing a package area.');
+  const layout = currentTemplate(true).name;
+  const key = packageLayoutKey(layout);
+  const sample = setupDocument;
+  const number = setupPage;
+  const initial = pkg.regions?.find(region => packageLayoutKey(region.layout) === key)?.box;
+  openPackageAreaDialog({
+    packageName: pkg.name, layout, initial,
+    async loadPreview(canvas, signal) {
+      const page = await sample.pdf.getPage(number);
+      signal.throwIfAborted();
+      return renderRegionPreview(page, canvas, wholeSheet, 2000);
+    },
+    save(box) {
+      if (busy || sharedActive() || setupDocument !== sample || !isCurrent()) return false;
+      const regions = (pkg.regions ?? []).filter(region => packageLayoutKey(region.layout) !== key);
+      if (regions.length >= 50) throw new Error('Use up to 50 layouts per package.');
+      pkg.regions = [...regions, { layout, box }];
+      pkg.area = 'custom';
+      updated();
+    },
+  });
 }
 
 const packageControls = makePackageControls({
@@ -1448,9 +1483,51 @@ function verifySinglePageInputs(next) {
   }
 }
 
+function hasRuleChanges(next) {
+  return JSON.stringify(next.drawingChecks) !== JSON.stringify(rules.drawingChecks) ||
+    JSON.stringify(next.drawingPackages) !== JSON.stringify(rules.drawingPackages);
+}
+
+function ruleDraftStatus() {
+  try { return hasRuleChanges(readRuleForm()) ? 'pending' : 'applied'; }
+  catch { return 'invalid'; }
+}
+
+function drawProjectRulesButton(state = ruleDraftStatus()) {
+  const control = ui['apply-project-rules'];
+  control.disabled = busy || sharedActive() || !profileName || state === 'applied';
+  control.textContent = state === 'applied' ? 'Rules applied' : 'Apply project rules';
+  ui['project-rule-status'].textContent = state === 'applied' ? 'No unapplied changes. Use Save profile to update the reusable profile.' :
+    state === 'invalid' ? 'One or more rule settings need attention.' : 'Apply these changes before adding or extracting PDFs.';
+}
+
+function showWorkflowBlocker(reason, { focus, alternate } = {}) {
+  message(reason);
+  if (document.querySelector('#workflow-blocker[open]')) return;
+  const { dialog, body, footer, close, show } = createManagementDialog(
+    'Resolve before continuing', 'No drawing or review decision has been changed.', 'workflow-blocker');
+  dialog.classList.add('workflow-blocker-dialog');
+  body.append(el('p', reason, 'review'));
+  const done = action('OK', () => dialog.close(), 'primary');
+  footer.append(...(alternate ? [action(alternate.label, () => { dialog.close('alternate'); alternate.run(); })] : []), done);
+  close.addEventListener('click', () => dialog.close());
+  if (focus) dialog.addEventListener('close', () => {
+    if (dialog.returnValue !== 'alternate') {
+      focus.scrollIntoView({block:'nearest'});
+      focus.focus();
+    }
+  }, {once:true});
+  show();
+  done.focus();
+}
+
+function showRuleBlocker(error, options) {
+  if (packageControls.showValidation?.()) return;
+  showWorkflowBlocker(error.message, options);
+}
+
 function ensureDrawingChecksApplied(next) {
-  if (JSON.stringify(next.drawingChecks) !== JSON.stringify(rules.drawingChecks) ||
-      JSON.stringify(next.drawingPackages) !== JSON.stringify(rules.drawingPackages)) {
+  if (hasRuleChanges(next)) {
     throw new Error('Apply project rules in Step 2 to use the draft checks and packages.');
   }
 }
@@ -1458,20 +1535,26 @@ function ensureDrawingChecksApplied(next) {
 ui['project-form'].addEventListener('submit', event => {
   event.preventDefault();
   try {
-    if (sharedActive()) throw new Error('Shared review uses the published rules. Leave shared review before changing your local profile.');
+    if (busy || sharedActive()) return;
     const next = readRuleForm();
+    if (!hasRuleChanges(next)) { drawProjectRulesButton('applied'); return; }
     verifySinglePageInputs(next);
-    if (results.length && JSON.stringify(next.drawingPackages) !== JSON.stringify(rules.drawingPackages)) {
+    const automaticRules = value => (value.drawingPackages ?? []).filter(pkg => !pkg.manualOnly);
+    if (results.length && JSON.stringify(automaticRules(next)) !== JSON.stringify(automaticRules(rules))) {
       packageRunNeeded = true;
       for (const row of results) setAutomaticPackages(row,[]);
     }
     rules = next;
-    if (!rules.drawingPackages?.length) { for (const row of results) setAutomaticPackages(row,[]); packageRunNeeded = false; }
+    if (!automaticRules(rules).length) { for (const row of results) setAutomaticPackages(row,[]); packageRunNeeded = false; }
     const persistent = storeSettings();
     refresh();
     message(packageRunNeeded ? 'Project rules applied. Use Refresh package groups to update the drawings already extracted.' :
       persistent ? 'Project rules applied. Use Save profile in Project setup to update the saved profile.' : 'Project rules applied. Save the profile in Project setup or save a review backup to keep them.');
-  } catch (error) { message(error.message); }
+  } catch (error) {
+    showRuleBlocker(error, inputs.some(input => input.pages !== 1) && /single-sheet/u.test(error.message) ? {
+      alternate: {label:'Manage connected PDFs', run() { setStep('files'); ui['open-drawing-manager'].click(); }},
+    } : {focus: ui['apply-project-rules']});
+  }
 });
 
 function setProfileTab(next) {
@@ -1528,7 +1611,7 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal) {
     page = await lease.pdf.getPage(number);
     signal?.throwIfAborted();
     const evidence = await readPageEvidence(page);
-    if (rules.drawingPackages?.length) packageEvidence.set(row, evidence);
+    if (rules.drawingPackages?.some(pkg => !pkg.manualOnly)) packageEvidence.set(row, evidence);
     signal?.throwIfAborted();
     const sizes = new Map();
     const crops = new Map();
@@ -1622,7 +1705,7 @@ async function readTimedSheet(entry, target, candidates, chosen, batch, isolated
 }
 
 async function groupDrawing(row, entry, batch) {
-  if (row.error || !entry || !rules.drawingPackages?.length) return [];
+  if (row.error || !entry || !rules.drawingPackages?.some(pkg => !pkg.manualOnly)) return [];
   try {
     return await withDrawingDeadline(async signal => {
       const lease = await acquirePdf(entry,signal);
@@ -1644,7 +1727,7 @@ async function groupDrawing(row, entry, batch) {
 ui['reclassify-drawing-packages'].addEventListener('click', async () => {
   if (sharedActive() || busy) return;
   try { ensureDrawingChecksApplied(readRuleForm()); }
-  catch (error) { message(error.message); return; }
+  catch (error) { showRuleBlocker(error, {focus:ui['apply-project-rules']}); return; }
   const connected = results.filter(row => documents.has(row.input.key) && !row.error);
   if (!connected.length && rules.drawingPackages?.length) { message('Reconnect PDFs to refresh package groups.'); return; }
   const batch = createBatchOcr(createOcr);
@@ -1710,16 +1793,31 @@ async function runExtraction(queue, candidates, chosen) {
   }
 }
 
+function showExtractionBlocker(error) {
+  const layout = /layout|template|title block/iu.test(error.message) && !/rule changes|apply project rules|package/iu.test(error.message);
+  showWorkflowBlocker(error.message, { alternate: {
+    label: layout ? 'Go to Project setup' : 'Go to Drawing checks',
+    run() {
+      if (drawingManager?.dialog.open) drawingManager.dialog.close();
+      setStep(layout ? 'template' : 'verification');
+      if (!layout && !packageControls.showValidation?.()) ui['apply-project-rules'].focus();
+    },
+  } });
+}
+
 ui.scan.addEventListener('click', () => {
-  try { void runExtraction(rowsPending(), availableTemplates()); }
-  catch (error) { message(error.message); }
+  try {
+    ensureDrawingChecksApplied(readRuleForm());
+    void runExtraction(rowsPending(), availableTemplates());
+  } catch (error) { showExtractionBlocker(error); }
 });
 ui.rescan.addEventListener('click', () => {
   try {
+    ensureDrawingChecksApplied(readRuleForm());
     const candidates = availableTemplates();
     if (!window.confirm('Re-extract loaded sheets? Manual field edits are kept. Review decisions for those sheets are reset.')) return;
     void runExtraction([...results.filter(row => documents.has(row.input.key)), ...rowsPending()], candidates);
-  } catch (error) { message(error.message); }
+  } catch (error) { showExtractionBlocker(error); }
 });
 ui['test-template'].addEventListener('click', async () => {
   const batch = createBatchOcr(createOcr);
@@ -1830,13 +1928,22 @@ function goToFiles() {
     if (step === 'template') {
       const next = readRuleForm();
       ensureDrawingChecksApplied(next);
-      rules = next;
+      if (referenceDraftPending && !applyReferenceDraft()) {
+        setStep('verification');
+        ui['reference-section'].open = true;
+        showWorkflowBlocker(referenceDraftError, { focus:ui['reference-sheet'], alternate: {
+          label:'Discard register edits and continue',
+          run() { closeReferenceEditor(); drawReferenceStatus(); setStep('files'); },
+        } });
+        return;
+      }
+      rules = { ...next, referenceMapping: rules.referenceMapping };
       storeSettings();
     }
     setStep('files');
   } catch (error) {
     setStep('verification');
-    message(error.message);
+    showRuleBlocker(error, {focus:ui['apply-project-rules']});
   }
 }
 ui['step-files'].addEventListener('click', goToFiles);
@@ -2255,13 +2362,13 @@ function drawInspector() {
 function drawStageStatus() {
   const hasLayout = [...templates, template].some(layout => Object.keys(layout.boxes ?? {}).some(key => key !== 'titleBlock'));
   let verification = ['Set up a profile', 'todo'];
+  const ruleStatus = profileName ? ruleDraftStatus() : 'applied';
+  drawProjectRulesButton(ruleStatus);
   if (profileName) {
-    try {
-      const pending = !busy && JSON.stringify(readRuleForm()) !== JSON.stringify(rules);
-      verification = pending ? ['Apply rule changes', 'todo'] : referenceDraftPending ? ['Confirm register mapping', 'todo'] : rules.drawingChecks.length ? ['Rules ready', 'ready'] : ['No checks configured', 'todo'];
-    } catch {
-      verification = ['Check rule settings', 'todo'];
-    }
+    verification = ruleStatus === 'invalid' ? ['Check rule settings', 'todo'] :
+      ruleStatus === 'pending' ? ['Apply rule changes', 'todo'] :
+      referenceDraftPending ? ['Confirm register mapping', 'todo'] :
+      rules.drawingChecks.length ? ['Rules ready', 'ready'] : ['No checks configured', 'todo'];
   }
   const pages = inputs.reduce((total, input) => total + input.pages, 0);
   const review = results.filter(isFlagged).length;
@@ -2549,7 +2656,8 @@ function drawReferenceStatus() {
   ui['reference-status'].textContent = referenceDraftPending ?
     `${referenceName} · ${referenceDraftError || 'Check the preview. DC Wizard will use this mapping when you continue.'}` :
     baseline ? `${comparisonSource || 'Saved reference register'} · ${referenceCount()} · Ready for Step 5` :
-    mapping ? 'Choose a workbook to use the saved mapping.' :
+    mapping?.sourceFile ? `Mapped file: ${mapping.sourceFile} · Choose or reconnect a workbook to use the mapping.` :
+    mapping ? 'Choose a workbook to use the saved mapping. The original file name was not recorded.' :
     'Choose a register to map the worksheet, headers and rows used for comparison.';
   drawSavedReferenceMapping(ui['reference-status'], mapping, checkableFields());
 }
@@ -2566,7 +2674,7 @@ function referenceSelection() {
   const scope = scopeColumn.value ? { index: Number(scopeColumn.value), heading: scopeColumn.selectedOptions[0].dataset.heading,
     values: ui['reference-scope-values'].value.split(',') } : null;
   return parseReferenceMapping({ sheet: ui['reference-sheet'].value, header: ui['reference-header'].valueAsNumber,
-    first: ui['reference-first'].valueAsNumber, last: Number.isNaN(end) ? null : end, columns, scope });
+    first: ui['reference-first'].valueAsNumber, last: Number.isNaN(end) ? null : end, columns, scope, sourceFile:referenceName });
 }
 
 function drawReferencePreview() {
@@ -3993,7 +4101,7 @@ async function recordDecision(row, issue, outcome, reason) {
 const reviewControls = createReviewControls({
   ui, cell, button, evidence: checkEvidence,
   getResults: () => results, getCoverage: currentCoverage, getDocuments: () => documents, getBusy: reviewBusy, getExportBusy: () => busy,
-  isRowInScope: sharedScope, includePackItems: () => !sharedActive() || sharedReview.isLead, getExportInfo: sharedExportInfo,
+  isRowInScope: sharedScope, canDecide: sharedWriteAllowed, includePackItems: () => !sharedActive() || sharedReview.isLead, getExportInfo: sharedExportInfo,
   getCurrentKey: currentReviewKey, keyFor: queueKey, open: openCheck,
   getDrawingStatus: () => filter, resetDrawingStatus: () => { filter = 'all'; },
   retry(entry) {
@@ -4107,6 +4215,10 @@ function drawCheckReview(keepDraft = false) {
   const reject = button('Reject', () => decide('reject'), {
     'data-help': 'Record rejection and keep the check open until it is resolved.',
   });
+  const similar = button('Review all similar…', () => reviewControls.previewSimilar(queueKey(row, issue)), {
+    'data-help': 'Preview equivalent issues with the same decision state across your review scope. Filters do not narrow this action.',
+  });
+  similar.disabled = !actionable || reviewBusy() || resolved;
   const close = button('Close check', () => { currentCheck = undefined; quick = false; drawCheckReview(); });
   const reopen = button('Clear decision', async () => {
     if (await recordDecision(row, issue, '', '')) refresh();
@@ -4173,7 +4285,7 @@ function drawCheckReview(keepDraft = false) {
       setStep('sheet');
     }));
   }
-  actions.append(...(row.error ? [retrySheet] : [approve, reject, ...(sharedActive() && !sharedReview.isLead ? [returnToLead] : [])]), ...(decision && !row.error ? [reopen] : []), ...(quick && reviewControls.mode === 'quick' ? [next] : []), close);
+  actions.append(...(row.error ? [retrySheet] : [approve, reject, similar, ...(sharedActive() && !sharedReview.isLead ? [returnToLead] : [])]), ...(decision && !row.error ? [reopen] : []), ...(quick && reviewControls.mode === 'quick' ? [next] : []), close);
   panel.replaceChildren(header, location, cell('p', issue.group || 'Check', 'hint'), description,
     ...(details.textContent ? [details] : []),
     ...(decision ? [cell('p', `Decision · ${decisionLabels[decision.outcome]}${decision.actor ? ` · ${decision.actor} (self-declared)` : ''}`, 'hint')] : []),

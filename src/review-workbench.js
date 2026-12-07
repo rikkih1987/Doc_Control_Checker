@@ -94,15 +94,38 @@ export function reviewGroups(entries, by, selectedPackage = '') {
   return [...groups.values()].sort(([a, aa], [b, bb]) => bb.length - aa.length || compareReviewText(a, b));
 }
 
+const isBatchCandidate = entry => entry.actionable && ['open', 'reject', 'return'].includes(entry.state);
+const bulkEvidenceKey = ({ issue, group, evidence, severity }) => JSON.stringify([
+  group, issue.field, issue.text, severity, evidence.value, evidence.expected, evidence.source,
+]);
+export const batchReviewSnapshot = entry => JSON.stringify([bulkEvidenceKey(entry), entry.state,
+  entry.decision?.reason, entry.decision?.at, entry.decision?.actor]);
+
+// A review pass may leave open warnings for later, but a rejected/returned
+// warning is an explicit human decision and must stay in the available queue.
+export const isQuickReviewCandidate = (entry, deferWarnings = false) => Boolean(entry.row) &&
+  ['open', 'reject', 'return'].includes(entry.state) && entry.severity !== 'skipped' &&
+  !(deferWarnings && entry.severity === 'warning' && entry.state === 'open');
+
+export function equivalentReviewIssues(entries, anchor) {
+  if (!anchor || !isBatchCandidate(anchor)) return [];
+  const key = bulkEvidenceKey(anchor);
+  return entries.filter(entry => isBatchCandidate(entry) && entry.state === anchor.state && bulkEvidenceKey(entry) === key);
+}
+
+export function qaFailureType(entry) {
+  if (entry.state === 'reject') return entry.severity === 'blocking' ?
+    'Blocking check failed and QA rejected' : 'QA rejected';
+  if (entry.severity === 'blocking' && ['open', 'return'].includes(entry.state)) return 'Blocking check failed';
+  return '';
+}
+
 export function bulkReviewProblem(entries) {
   if (!entries.length) return 'Select issues first.';
-  if (entries.some(entry => !entry.actionable || !['open', 'reject', 'return'].includes(entry.state))) {
+  if (entries.some(entry => !isBatchCandidate(entry))) {
     return 'Only unresolved, connected issues can be batched. Retry skipped sheets separately.';
   }
-  const key = ({ issue, group, evidence, severity }) => JSON.stringify([
-    group, issue.field, issue.text, severity, evidence.value, evidence.expected, evidence.source,
-  ]);
-  const first = key(entries[0]);
-  return entries.every(entry => key(entry) === first) ? '' :
+  const first = bulkEvidenceKey(entries[0]);
+  return entries.every(entry => bulkEvidenceKey(entry) === first) ? '' :
     'Batch decisions require the same check, severity, observed value and expected value.';
 }

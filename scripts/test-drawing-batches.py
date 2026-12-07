@@ -19,7 +19,7 @@ def pdf(name, number):
 profile=dict(type='hdr-doc-control-profile',version=1,name='Batch Review',templates=[
  dict(version=4,name='Batch title block',boxes=dict(number=dict(x=.6,y=.72,width=.37,height=.13)))
 ],rules=dict(drawingChecks=[dict(field='number',kind='required'),dict(field='number',kind='unique')]))
-def test(browser,stop=False):
+def test(browser,stop=False,hold_first=False):
  page=browser.new_page(viewport=dict(width=1400,height=1000))
  page.set_default_timeout(15000)
  page.on('dialog',lambda d:d.accept())
@@ -32,6 +32,7 @@ def test(browser,stop=False):
  FileReader.prototype.readAsArrayBuffer = function(file) {
    if (/hold-last/.test(file.name || '')) {
      window.releaseLast = () => native.call(this,file);
+     document.documentElement.dataset.heldPdf = "yes";
      return;
    }
    return native.call(this,file);
@@ -44,9 +45,11 @@ def test(browser,stop=False):
  page.get_by_role('button',name='Manage drawings',exact=True).click()
  manager=page.locator('#drawing-manager')
  manager.locator('#extract-in-batches').check()
- page.locator('#files').set_input_files([pdf('sheet-'+str(i),'A-100'+str(i)) for i in range(1,6)]+[pdf('hold-last','A-1001')])
+ normal=[pdf('sheet-'+str(i),'A-100'+str(i)) for i in range(1,6)]
+ stalled=[pdf('hold-last','A-1001')]
+ page.locator('#files').set_input_files(stalled+normal if hold_first else normal+stalled)
+ expect(page.locator('html')).to_have_attribute('data-held-pdf','yes')
  expect(manager.get_by_role('button',name='Review loaded drawings',exact=True)).to_be_visible()
- page.wait_for_function('window.releaseLast !== null')
  manager.get_by_role('button',name='Review loaded drawings',exact=True).click()
  expect(page.locator('#review-in-progress')).to_be_visible()
  if not stop and os.environ.get('DCW_BATCH_SCREENSHOT_DIR'):
@@ -79,4 +82,6 @@ with sync_playwright() as p:
  browser=p.chromium.launch(executable_path=os.environ.get('DCW_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
  test(browser)
  test(browser,True)
+ test(browser,hold_first=True)
+ test(browser,True,hold_first=True)
  print('Progressive review while the next PDF is stalled, continuation, duplicate checks, retained decisions and cancellation passed.')

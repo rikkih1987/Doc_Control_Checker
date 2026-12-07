@@ -1,19 +1,27 @@
-// First review appears quickly. Later bounded chunks avoid rebuilding the UI for every file.
-export const firstDrawingBatchSize = 5;
-export const laterDrawingBatchSize = 20;
+// Bound scheduling windows, not when reviewers see a completed sheet.
+export const drawingBatchWindowSize = 100;
 
-export async function runDrawingBatches(files, { signal, loadBatch, extractBatch,
-  first = firstDrawingBatchSize, later = laterDrawingBatchSize }) {
+export async function runDrawingBatches(files, { signal, loadBatch, size = drawingBatchWindowSize }) {
   let offset = 0;
   const unchecked = [];
   while (!signal.aborted && offset < files.length) {
-    const batch = files.slice(offset, offset + (offset === 0 ? first : later));
-    const skipped = await loadBatch(batch, offset);
-    unchecked.push(...skipped);
+    const batch = files.slice(offset, offset + size);
+    unchecked.push(...await loadBatch(batch, offset));
     offset += batch.length;
-    if (!signal.aborted) await extractBatch();
   }
   return [...unchecked, ...files.slice(offset)];
+}
+
+// PDF opens may overlap, but avoid competing OCR jobs and retain backpressure:
+// a reader waits for its own PDF to finish extracting before opening another.
+export function queueDrawingExtraction(signal, extract) {
+  let tail = Promise.resolve();
+  return key => {
+    const work = tail.then(() => signal.aborted ? undefined : extract(key));
+    // Every caller still receives its own rejection, without poisoning the queue.
+    tail = work.catch(() => {});
+    return work;
+  };
 }
 
 export function loadingCoverage(coverage, active) {

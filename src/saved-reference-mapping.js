@@ -21,6 +21,7 @@ export function savedReferenceMappingDetails(mapping, fieldLabels) {
   }
   return {
     setup: [
+      ['Mapped file', mapping.sourceFile || 'Not recorded for this mapping'],
       ['Worksheet', mapping.sheet || 'Default worksheet'],
       ['Header row', String(mapping.header)],
       ['First data row', String(mapping.first)],

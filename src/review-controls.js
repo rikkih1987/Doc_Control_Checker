@@ -1,6 +1,6 @@
 import { drawingColumnLayout, moveDrawingColumn } from './drawing-grid-columns.js';
 import './review-filters.css';
-import { bulkReviewProblem, compareReviewText, filterReviewIssues, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
+import { batchReviewSnapshot, bulkReviewProblem, compareReviewText, equivalentReviewIssues, filterReviewIssues, isQuickReviewCandidate, qaFailureType, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
 import { valueOf } from './checks.js';
 import { addCoverageColumns } from './register-files.js';
 import { download, toCsv } from './templates.js';
@@ -13,13 +13,14 @@ const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', o
 
 export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy, getExportBusy = getBusy,
   getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, startQueue, moveQueue, repaint, message,
-  isRowInScope = () => true, includePackItems = () => true, getExportInfo = () => null,
+  isRowInScope = () => true, canDecide = () => true, includePackItems = () => true, getExportInfo = () => null,
   getDrawingStatus = () => 'all', resetDrawingStatus = () => {} }) {
   const filters = { ...defaults };
-  let mode = 'issues', group = null, issuePage = 0, drawingPage = 0, drawingSort = 'number', drawingGroup = '', batchPage = 0, draft = [];
+  let mode = 'issues', group = null, issuePage = 0, drawingPage = 0, drawingSort = 'number', drawingGroup = '', batchPage = 0, draft = [], draftSnapshots = new Map();
   let hiddenColumns = new Set(), hiddenColumnKeys = new Set(), columnOrder = [];
   let lastEntries = [], shown = [], pageEntries = [], lastMeta = new Map(), dirty = true, groupPage = 0;
   const selection = new Set();
+  let applyingBatch = false, deferredWarningCount = 0;
   const byId = id => ui[`review-${id}`];
   const filterBar = cell('div', '', 'review-active-filters');
   const filterTitle = cell('strong', 'Filters active');
@@ -67,7 +68,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     for (const row of rows) {
       if (!isRowInScope(row)) continue;
       const info = sheetReviewMeta(row);
-      const converted = (row.issues ?? []).map(issue => reviewIssue(row, issue, evidence(row, issue), docs.has(row.input.key), info));
+      const converted = (row.issues ?? []).map(issue => reviewIssue(row, issue, evidence(row, issue), docs.has(row.input.key) && canDecide(row), info));
       info.search += ' ' + converted.map(entry => entry.search.slice(info.search.length)).join(' ');
       info.openCount = converted.filter(unresolved).length;
       info.severities = new Set(converted.filter(unresolved).map(item => item.severity));
@@ -208,6 +209,9 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     byId('issues-empty').hidden = shown.length > 0;
     byId('export').textContent = getExportInfo() ? 'Export filtered draft CSV' : 'Export filtered CSV';
     byId('export').disabled = getExportBusy() || !shown.length;
+    const failureCount = lastEntries.filter(qaFailureType).length;
+    byId('export-failures').disabled = getExportBusy() || !failureCount;
+    byId('export-failures').textContent = `${getExportInfo() ? 'Export draft' : 'Export'} failed or rejected CSV${failureCount ? ` (${failureCount})` : ''}`;
     byId('issue-rows').replaceChildren(...pageEntries.map(entry => {
       const key = entryKey(entry);
       const tr = cell('tr');
@@ -257,8 +261,10 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     if (mode === 'issues') renderInbox();
     else if (mode === 'quick') {
       updateFilterBar(0, 0, '');
-      byId('quick-note').textContent = getCurrentKey() ? 'Review the selected check in the PDF evidence panel.' :
+      const queueNote = getCurrentKey() ? 'Review the selected check in the PDF evidence panel.' :
         'No outstanding sheet issues match this queue. Change filters in Issues to start another pass.';
+      byId('quick-note').textContent = queueNote + (deferredWarningCount ?
+        ` ${deferredWarningCount} open warning${deferredWarningCount === 1 ? '' : 's'} left in Issues for later.` : '');
       byId('quick-next').disabled = byId('quick-prev').disabled = getBusy() || !getCurrentKey();
     }
   }
@@ -351,7 +357,10 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   ui['quick-review'].addEventListener('click', () => {
     const queue = mode === 'issues' ? shown : filterReviewIssues(lastEntries, filters);
     mode = 'quick';
-    startQueue(queue.filter(item => item.row && unresolved(item) && item.severity !== 'skipped').map(entryKey));
+    const deferWarnings = byId('defer-warnings').checked;
+    const candidates = queue.filter(item => isQuickReviewCandidate(item, deferWarnings));
+    deferredWarningCount = deferWarnings ? queue.filter(item => isQuickReviewCandidate(item)).length - candidates.length : 0;
+    startQueue(candidates.map(entryKey));
     repaint();
   });
   byId('quick-back').addEventListener('click', () => setMode('issues'));
@@ -372,14 +381,32 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     renderInbox();
   });
   byId('clear-selection').addEventListener('click', () => { selection.clear(); renderInbox(); });
-  byId('preview-bulk').addEventListener('click', () => {
-    draft = selected();
-    if (bulkReviewProblem(draft)) return;
-    byId('bulk-summary').textContent = `${draft.length} issues on ${new Set(draft.map(entry => entry.row)).size} sheets selected. Approving an issue does not mark the drawing reviewed or make the drawing set ready.`;
+  function previewBatch(entries, scope) {
+    if (getBusy() || applyingBatch || bulkReviewProblem(entries)) return;
+    draft = entries;
+    draftSnapshots = new Map(entries.map(entry => [entryKey(entry), batchReviewSnapshot(entry)]));
+    if (draftSnapshots.size !== entries.length) {
+      message('The selected checks do not have unique review identities. Review them individually.');
+      return;
+    }
+    byId('bulk-summary').textContent = `${draft.length} issues on ${new Set(draft.map(entry => entry.row)).size} sheets · ${scope}. Approving an issue does not mark the drawing reviewed or make the drawing set ready.`;
     batchPage = 0; drawBatchPage();
     byId('bulk-reason').value = '';
+    byId('bulk-outcome').value = '';
     byId('bulk-dialog').showModal();
-  });
+  }
+  byId('preview-bulk').addEventListener('click', () => previewBatch(selected(), 'Selected issues'));
+  function previewSimilar(key) {
+    if (getBusy()) return;
+    buildIndex();
+    const anchor = lastEntries.find(entry => entry.row && entryKey(entry) === key);
+    const matches = equivalentReviewIssues(lastEntries, anchor);
+    if (matches.length < 2) {
+      message('No other equivalent issues in your review scope.');
+      return;
+    }
+    previewBatch(matches, 'Equivalent, same-decision issues across your review scope (not limited by filters)');
+  }
   function drawBatchPage() {
     batchPage = normalPage(batchPage, draft.length, 'bulk');
     byId('bulk-items').replaceChildren(...draft.slice(batchPage * reviewPageSize, (batchPage + 1) * reviewPageSize)
@@ -387,41 +414,57 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   }
   byId('bulk-prev').addEventListener('click', () => { batchPage--; drawBatchPage(); });
   byId('bulk-next').addEventListener('click', () => { batchPage++; drawBatchPage(); });
-  byId('bulk-cancel').addEventListener('click', () => byId('bulk-dialog').close());
+  byId('bulk-dialog').addEventListener('cancel', event => { if (applyingBatch) event.preventDefault(); });
+  byId('bulk-cancel').addEventListener('click', () => { if (!applyingBatch) byId('bulk-dialog').close(); });
   byId('bulk-form').addEventListener('submit', async event => {
     event.preventDefault();
+    if (applyingBatch) return;
     buildIndex();
     const keys = new Set(draft.map(entryKey));
     const current = lastEntries.filter(entry => keys.has(entryKey(entry)));
     const reason = byId('bulk-reason').value.trim();
     if (!reason) { byId('bulk-reason').focus(); return; }
-    if (getBusy() || current.length !== draft.length || bulkReviewProblem(current)) {
+    if (getBusy() || current.length !== draft.length || bulkReviewProblem(current) ||
+        current.some(entry => draftSnapshots.get(entryKey(entry)) !== batchReviewSnapshot(entry))) {
       byId('bulk-dialog').close(); message('The selected issues changed. Please review the selection again.'); return;
     }
     const outcome = byId('bulk-outcome').value;
-    if (saveBatch) { if (!(await saveBatch(current, outcome, reason))) return; }
-    else for (const { row, issue } of current) save(row, issue, outcome, reason);
+    if (!['approve', 'reject'].includes(outcome)) { byId('bulk-outcome').focus(); return; }
+    applyingBatch = byId('bulk-apply').disabled = byId('bulk-cancel').disabled = true;
+    try {
+      if (saveBatch) { if (!(await saveBatch(current, outcome, reason))) return; }
+      else for (const { row, issue } of current) save(row, issue, outcome, reason);
+    } catch (error) { message(error.message); return; }
+    finally { applyingBatch = byId('bulk-apply').disabled = byId('bulk-cancel').disabled = false; }
     byId('bulk-dialog').close();
     selection.clear(); repaint(true);
     message(`${current.length} ${outcome === 'approve' ? 'exceptions approved' : 'issues rejected'}. Reasons are saved in review and exports.`);
   });
-  byId('export').addEventListener('click', () => {
-    if (getExportBusy()) return;
-    const rows = shown.map(entry => [drawingName(entry), entry.row?.input.path || entry.row?.input.name || entry.file,
+  function exportIssues(entries, failureReport = false) {
+    if (getExportBusy() || !entries.length) return;
+    const rows = entries.map(entry => [drawingName(entry), entry.row?.input.path || entry.row?.input.name || entry.file,
       entry.row?.number ?? '', entry.meta.packages?.join(' | ') || 'Unpackaged', entry.group, labels[entry.severity], entry.issue.text, entry.evidence.value,
-      entry.evidence.expected, labels[entry.state], entry.decision?.reason, entry.decision?.at, entry.decision?.actor]);
-    const table = [['Drawing', 'PDF or folder', 'Page', 'Packages', 'Check', 'Severity', 'Issue', 'Observed', 'Expected', 'Decision', 'Reason', 'Decision time', 'Reviewer'], ...rows];
+      entry.evidence.expected, labels[entry.state], entry.decision?.reason, entry.decision?.at, entry.decision?.actor,
+      ...(failureReport ? [qaFailureType(entry)] : [])]);
+    const table = [['Drawing', 'PDF or folder', 'Page', 'Packages', 'Check', 'Severity', 'Issue', 'Observed', 'Expected', 'Decision', 'Reason', 'Decision time', 'Reviewer',
+      ...(failureReport ? ['QA report basis'] : [])], ...rows];
     const coverage = getCoverage();
     // Retain pack-level counts/status but don't list other reviewers' file paths.
-    const visible = new Set(shown.filter(entry => entry.row).map(({ row }) => JSON.stringify([row.input.path || row.input.name, row.number])));
+    const visible = new Set(entries.filter(entry => entry.row).map(({ row }) => JSON.stringify([row.input.path || row.input.name, row.number])));
     const scopedCoverage = includePackItems() ? coverage : { ...coverage, items: coverage.items.filter(item =>
       item.stage === 'Extraction' && visible.has(JSON.stringify([item.file, item.page]))) };
     const sharedExport = getExportInfo();
-    download(sharedExport ? 'draft-filtered-drawing-issues.csv' : 'filtered-drawing-issues.csv',
+    download(`${sharedExport ? 'draft-' : ''}${failureReport ? 'failed-or-qa-rejected' : 'filtered-drawing-issues'}.csv`,
       toCsv(addCoverageColumns(table, { ...scopedCoverage, sharedExport })), 'text/csv;charset=utf-8');
+  }
+  byId('export').addEventListener('click', () => exportIssues(shown));
+  byId('export-failures').addEventListener('click', () => {
+    if (getExportBusy()) return;
+    buildIndex();
+    exportIssues(lastEntries.filter(qaFailureType), true);
   });
   function showsIssue(key) {
     return mode === 'issues' && shown.some(entry => entry.row && entryKey(entry) === key);
   }
-  return { render, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnLayout, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; resetPages(); } };
+  return { render, previewSimilar, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnLayout, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; resetPages(); } };
 }

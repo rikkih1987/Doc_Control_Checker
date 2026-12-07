@@ -110,3 +110,20 @@ test('independent custom crops read independently, shared crop OCR is cached and
   }), ['In title','Same region','Elsewhere']);
   assert.equal(ocr,1);
 });
+
+
+test('manual-only project packages are reusable labels and never request extract evidence', async () => {
+  const packages = parseDrawingPackages([
+    {name:' Zone A ',manualOnly:true},
+    {name:'Structures',phrases:['Structural plan'],area:'page'},
+  ]);
+  assert.deepEqual(packages[0], {name:'Zone A',phrases:[],match:'any',source:'auto',area:'page',manualOnly:true});
+  assert.deepEqual(parseDrawingPackages(packages), packages);
+  assert.deepEqual(resolvePackageAreas(packages,null).resolved.map(rule => rule.name), ['Structures']);
+  let reads = 0;
+  assert.deepEqual(await matchDrawingPackages([packages[0]], {
+    readText: () => { reads++; return 'Zone A'; }, readOcr: () => { reads++; return 'Zone A'; },
+  }), []);
+  assert.equal(reads,0);
+  assert.throws(() => parseDrawingPackages([packages[0],{name:'zone a',phrases:['zone a']}]), /already exists/);
+});

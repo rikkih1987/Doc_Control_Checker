@@ -36,6 +36,10 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
   names.placeholder = 'Pick or enter a package name';
   names.maxLength = 80;
   names.setAttribute('list','manage-drawing-package-names');
+  const pickConfigured = labelled(el('select'), 'Configured package');
+  pickConfigured.addEventListener('change', () => {
+    if (pickConfigured.value) { names.value = pickConfigured.value; names.dispatchEvent(new Event('input')); }
+  });
   const choices = el('datalist'); choices.id = 'manage-drawing-package-names';
   const addPackage = action('Assign package', () => changePackage(false));
   const removePackage = action('Remove manual package', () => changePackage(true));
@@ -48,7 +52,8 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
   const resetIntake = action('Reset failed intake', reset);
   const batch = el('section','','drawing-manager-batch');
   batch.setAttribute('aria-label','Bulk drawing actions');
-  batch.append(group(selectMatching,clear,removeSelected),group(field('Manual package',names),choices,addPackage,removePackage));
+  batch.append(group(selectMatching,clear,removeSelected),group(field('From project rules',pickConfigured),field('Manual package',names),choices,addPackage,removePackage),
+    el('p','Choose a configured package or enter a drawing-set label. Manual assignments stay separate from matches found during extraction.','hint'));
   const summary = el('span','','hint');
   summary.setAttribute('aria-live','polite');
   const pageLabel = el('span','','hint');
@@ -117,7 +122,7 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
   }
   function draw() {
     if (!dialog.open) return;
-    const { rows, packages, shared, canReset, singlePage } = read.snapshot();
+    const { rows, packages, configuredPackages = [], shared, canReset, singlePage } = read.snapshot();
     const busy = read.busy();
     updateProgress();
     notice.textContent = shared ? 'This shared drawing set is locked. Select the original PDFs to reconnect them without changing the published list.' :
@@ -127,6 +132,8 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
     for (const control of pickers.querySelectorAll('button,input')) control.disabled = busy;
     for (const control of [search,state,packageFilter,names]) control.disabled = busy;
     option(packageFilter,[['','All packages'],[':none','Unpackaged'],...packages.map(name => [':'+packageKey(name),name])]);
+    option(pickConfigured,[['',configuredPackages.length ? 'Choose configured package…' : 'No packages applied'], ...configuredPackages.map(name => [name,name])]);
+    pickConfigured.disabled = busy || !configuredPackages.length;
     choices.replaceChildren(...packages.map(name => new Option(name,name)));
     matching = filterDrawingManagerRows(rows,search.value,state.value,packageFilter.value);
     const available = new Set(matching.filter(row => row.input).map(row => row.id));
