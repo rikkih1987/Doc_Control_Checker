@@ -4003,11 +4003,20 @@ function drawCheckReview(keepDraft = false) {
   const panel = ui['check-review'];
   const row = currentCheck?.row;
   const issue = results.includes(row) ? row.issues.find(item => issueKey(row, item) === currentCheck.key) : null;
-  panel.hidden = step !== 'review' || !issue || !sharedScope(row);
-  if (panel.hidden) return;
+  const decision = issue ? decisionFor(row, issue) : null;
+  const resolved = decision?.outcome === 'approve' || decision?.outcome === 'ignore';
+  const hiddenResolved = resolved && !reviewControls.showsIssue(queueKey(row, issue));
+  panel.hidden = step !== 'review' || !issue || !sharedScope(row) || hiddenResolved;
+  if (panel.hidden) {
+    if (hiddenResolved || !issue) {
+      currentCheck = undefined;
+      delete panel.dataset.draftKey;
+      panel.replaceChildren();
+    }
+    return;
+  }
   if (keepDraft && panel.dataset.draftKey === queueKey(row, issue) && !row.error) return;
   panel.dataset.draftKey = queueKey(row, issue);
-  const decision = decisionFor(row, issue);
   const name = row.input.path || row.input.name;
   const connected = documents.has(row.input.key);
   const actionable = connected && !row.error && sharedWriteAllowed(row);

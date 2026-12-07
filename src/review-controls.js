@@ -319,5 +319,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     download(sharedExport ? 'draft-filtered-drawing-issues.csv' : 'filtered-drawing-issues.csv',
       toCsv(addCoverageColumns(table, { ...scopedCoverage, sharedExport })), 'text/csv;charset=utf-8');
   });
-  return { render, drawingSlice, drawingFilterState, columnVisibility, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; resetPages(); } };
+  function showsIssue(key) {
+    return mode === 'issues' && shown.some(entry => entry.row && entryKey(entry) === key);
+  }
+  return { render, drawingSlice, drawingFilterState, columnVisibility, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; resetPages(); } };
 }
