@@ -1,3 +1,4 @@
+import { drawingColumnLayout, moveDrawingColumn } from './drawing-grid-columns.js';
 import './review-filters.css';
 import { bulkReviewProblem, compareReviewText, filterReviewIssues, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
 import { valueOf } from './checks.js';
@@ -16,7 +17,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   getDrawingStatus = () => 'all', resetDrawingStatus = () => {} }) {
   const filters = { ...defaults };
   let mode = 'issues', group = null, issuePage = 0, drawingPage = 0, drawingSort = 'number', drawingGroup = '', batchPage = 0, draft = [];
-  let hiddenColumns = new Set();
+  let hiddenColumns = new Set(), hiddenColumnKeys = new Set(), columnOrder = [];
   let lastEntries = [], shown = [], pageEntries = [], lastMeta = new Map(), dirty = true, groupPage = 0;
   const selection = new Set();
   const byId = id => ui[`review-${id}`];
@@ -40,7 +41,10 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     }
     if (['number', 'title', 'revision', 'issues'].includes(saved?.sort)) drawingSort = saved.sort;
     if (['template', 'revision', 'discipline', 'package'].includes(saved?.drawingGroup)) drawingGroup = saved.drawingGroup;
-    if (Array.isArray(saved?.hiddenColumns)) hiddenColumns = new Set(saved.hiddenColumns.filter(value => typeof value === 'string'));
+    const preferenceKeys = list => Array.isArray(list) ? list.filter(key => typeof key === 'string' && key.length <= 140).slice(0, 512) : [];
+    hiddenColumns = new Set(preferenceKeys(saved?.hiddenColumns));
+    hiddenColumnKeys = new Set(preferenceKeys(saved?.hiddenColumnKeys));
+    columnOrder = preferenceKeys(saved?.columnOrder);
     for (const key of ['revision', 'template', 'discipline', 'package', 'query']) if (typeof saved?.[key] === 'string') filters[key] = saved[key];
   } catch { /* Preferences are optional. */ }
   for (const id of ['severity', 'state', 'group']) byId(id).value = filters[id];
@@ -48,7 +52,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   byId('drawing-group').value = drawingGroup;
   byId('search').value = filters.query;
   function persist() {
-    try { localStorage.setItem(storageKey, JSON.stringify({ ...filters, sort: drawingSort, drawingGroup, hiddenColumns: [...hiddenColumns] })); }
+    try { localStorage.setItem(storageKey, JSON.stringify({ ...filters, sort: drawingSort, drawingGroup, hiddenColumns: [...hiddenColumns], hiddenColumnKeys: [...hiddenColumnKeys], columnOrder })); }
     catch { /* Preferences are optional. */ }
   }
 
@@ -270,25 +274,57 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   }
   function setMode(next) { mode = next; repaint(); }
   function drawingFilterState() { return { ...filters, sort: drawingSort, drawingGroup, meta: lastMeta }; }
-  function columnVisibility(headers, displayName = name => name) {
+  function columnLayout(columns) {
     const panel = byId('column-options');
-    const optional = headers.filter(name => !['Select', 'Drawing number', 'Checks'].includes(name));
-    if (JSON.stringify(optional) !== panel.dataset.columns) {
-      panel.dataset.columns = JSON.stringify(optional);
-      panel.replaceChildren(...optional.map(name => {
-        const label = cell('label');
+    const layout = drawingColumnLayout(columns, columnOrder, hiddenColumnKeys, hiddenColumns);
+    const adjustable = layout.filter(column => !column.fixed);
+    const signature = JSON.stringify(adjustable.map(({ key, label, visible }) => [key, label, visible]));
+    if (signature !== panel.dataset.columns) {
+      panel.dataset.columns = signature;
+      const help = cell('p', 'On-screen only. Selection and drawing number stay in view.', 'hint');
+      const list = cell('div', '', 'review-column-rows');
+      function change(key, action, mutate) {
+        mutate();
+        persist();
+        repaint();
+        // Repainting may rebuild the rows, so resolve the new controls, not the old list.
+        const target = [...panel.querySelectorAll('[data-column-key]')].filter(control =>
+          control.dataset.columnKey === key && !control.disabled);
+        (target.find(control => control.dataset.columnAction === action) ?? target[0] ?? panel.querySelector('button'))?.focus();
+      }
+      for (const [index, column] of adjustable.entries()) {
+        const { key, label, visible, legacy } = column;
+        const row = cell('div', '', 'review-column-setting');
+        const option = cell('label');
         const check = document.createElement('input');
-        check.type = 'checkbox';
-        check.checked = !hiddenColumns.has(name);
-        check.addEventListener('change', () => {
-          if (check.checked) hiddenColumns.delete(name); else hiddenColumns.add(name);
-          persist(); repaint();
-        });
-        label.append(check, cell('span', displayName(name)));
-        return label;
-      }));
+        check.type = 'checkbox'; check.checked = visible; check.dataset.columnKey = key; check.dataset.columnAction = 'visible';
+        check.addEventListener('change', () => change(key, 'visible', () => {
+          if (check.checked) {
+            hiddenColumnKeys.delete(key);
+            if (legacy) hiddenColumns.delete(legacy);
+          } else hiddenColumnKeys.add(key);
+        }));
+        option.append(check, cell('span', label));
+        const move = (symbol, direction, name, unavailable) => {
+          const control = button(symbol, () => change(key, name, () => {
+            columnOrder = moveDrawingColumn(columns, columnOrder, key, direction);
+          }), { 'aria-label': `Move ${label} ${name}`, 'data-column-key': key, 'data-column-action': name });
+          control.disabled = unavailable;
+          return control;
+        };
+        const up = move('↑', -1, 'up', index === 0);
+        const down = move('↓', 1, 'down', index === adjustable.length - 1);
+        row.append(option, up, down);
+        list.append(row);
+      }
+      const reset = button('Reset columns', () => {
+        hiddenColumns.clear(); hiddenColumnKeys.clear(); columnOrder = [];
+        persist(); repaint();
+        panel.querySelector('button:last-child')?.focus();
+      }, { class: 'review-column-reset' });
+      panel.replaceChildren(help, list, reset);
     }
-    return headers.map(name => !['Select', 'Drawing number', 'Checks'].includes(name) && hiddenColumns.has(name));
+    return layout.filter(column => column.visible);
   }
   function drawingSlice(rows) {
     drawingPage = normalPage(drawingPage, rows.length, 'drawing');
@@ -387,5 +423,5 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   function showsIssue(key) {
     return mode === 'issues' && shown.some(entry => entry.row && entryKey(entry) === key);
   }
-  return { render, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnVisibility, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; resetPages(); } };
+  return { render, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnLayout, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; resetPages(); } };
 }

@@ -152,7 +152,7 @@ With a mapped layout and applied rules, open **Add PDFs → Manage drawings**, t
 
 ### Manage exports
 
-In **Review → Manage exports**, choose the drawing fields and heading labels carried into the register export. **Save columns** applies the choices without changing drawing checks or review decisions. **Save profile** keeps them for future drawing sets. The **Columns** menu in the Drawings grid still controls what is shown on screen, independently of the register export.
+In **Review → Manage exports**, choose the drawing fields and heading labels carried into the register export. **Save columns** applies the choices without changing drawing checks or review decisions. **Save profile** keeps them for future drawing sets. In **Review → Drawings → Columns**, tick fields to show or hide them and use the arrows to reorder them. **Reset columns** restores the default. Choices are remembered in this browser and do not change register exports.
 
 ### Drawing packages
 

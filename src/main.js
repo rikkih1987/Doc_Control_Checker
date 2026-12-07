@@ -1951,9 +1951,15 @@ function drawRegister() {
     ...extraFields, ...(hasHistory ? ['Revision history'] : []), ...(hasMatching ? ['Matching text'] : []), 'Checks',
     ...presenceColumns.map(({ label }) => label), ...(previousPack ? ['Change'] : [])];
   const displayHeading = name => name === 'Template' ? 'Title block layout' : name === 'Packages' ? 'Drawing packages' : name;
-  const hidden = reviewControls.columnVisibility(headers, displayHeading);
-  ui['result-headers'].replaceChildren(...headers.map((label, index) => {
-    const header = cell('th', displayHeading(label)); header.hidden = hidden[index]; header.scope = 'col'; return header;
+  const extraStart = 9 + (hasPackages ? 1 : 0);
+  const columns = headers.map((label, index) => {
+    const custom = index >= extraStart && index < extraStart + extraFields.length;
+    return { key: custom ? `custom:${canonical(label)}` : `standard:${label}`,
+      label: displayHeading(label), legacy: label, fixed: index < 2 };
+  });
+  const visibleColumns = reviewControls.columnLayout(columns);
+  ui['result-headers'].replaceChildren(...visibleColumns.map(({ label, key }) => {
+    const header = cell('th', label); header.scope = 'col'; header.dataset.column = key; return header;
   }));
   const prefs = reviewControls.drawingFilterState();
   let lastGroup;
@@ -2024,14 +2030,15 @@ function drawRegister() {
     for (const { id } of presenceColumns) tr.append(registerValue(row, id, row.template?.boxes?.[id] ?
       presenceLabel(row.presence?.[id] ?? { status: 'untested' }) : ''));
     if (previousPack) tr.append(registerValue(row, 'titleBlock', row.comparison));
-    [...tr.cells].forEach((item, index) => { item.hidden = hidden[index]; });
-    const rendering = expanded ? [tr, drawingDetailRow(row, hidden.filter(value => !value).length, detailId)] : [tr];
+    const cells = [...tr.cells];
+    tr.replaceChildren(...visibleColumns.map(column => cells[column.index]));
+    const rendering = expanded ? [tr, drawingDetailRow(row, visibleColumns.length, detailId)] : [tr];
     const group = prefs.drawingGroup ? reviewDrawingGroup(prefs.meta.get(row), prefs.drawingGroup, prefs.package) || 'Not specified' : null;
     if (group && group !== lastGroup) {
       lastGroup = group;
       const groupRow = cell('tr', '', 'review-drawing-group');
       const heading = cell('th', group);
-      heading.colSpan = hidden.filter(value => !value).length;
+      heading.colSpan = visibleColumns.length;
       groupRow.append(heading);
       return [groupRow, ...rendering];
     }

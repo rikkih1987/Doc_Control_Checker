@@ -507,3 +507,11 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .drawing-detail-fields .field-evidence { margin: .15rem 0 0; }
 .drawing-detail-checks ul { padding-inline-start: 1.4rem; margin: .3rem 0; }
 .drawing-detail-checks li + li { margin-top: .3rem; }
+
+/* On-screen register preferences, independent from Manage exports. */
+#review-column-options { max-height: 16rem; min-width: min(15rem, 76vw); }
+#review-column-options .hint { margin: .2rem 0; }
+.review-column-rows { display: grid; gap: .22rem; }
+.review-column-setting { display: grid; grid-template-columns: minmax(0, 1fr) 1.65rem 1.65rem; gap: .2rem; align-items: center; }
+.review-column-setting button { padding: .15rem; }
+#review-column-options .review-column-reset { justify-self: start; margin-top: .25rem; }
