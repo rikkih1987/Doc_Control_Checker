@@ -1,0 +1,55 @@
+.review-tools label.review-filter-active {
+  color: #123f50;
+  font-weight: 700;
+}
+.review-tools .review-filter-active :is(input, select) {
+  border-color: #215f78;
+  box-shadow: inset 0 0 0 1px #215f78;
+}
+.review-counts button[aria-pressed="true"][data-kind] {
+  color: #fff;
+  background: #204f65;
+  border-color: #123f50;
+}
+.review-counts button[aria-pressed="true"][data-kind]::before { content: '✓ '; }
+.review-active-filters:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .6rem;
+  margin: .35rem .7rem .7rem;
+  padding: .45rem .55rem;
+  border: 1px solid #7d9fae;
+  border-inline-start: .25rem solid #215f78;
+  border-radius: .4rem;
+  background: #ecf5f8;
+  color: #123f50;
+  font-size: .85rem;
+}
+.review-filter-summary { margin: 0; }
+.review-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem;
+  min-width: 0;
+}
+.review-active-filters .review-filter-chip {
+  max-width: 100%;
+  min-width: 0;
+  padding: .23rem .5rem;
+  border-color: #567d8c;
+  border-radius: 1rem;
+  color: #123f50;
+  font-size: inherit;
+  font-weight: 650;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.review-active-filters .review-filter-clear {
+  padding: .23rem .4rem;
+  border-color: transparent;
+  background: transparent;
+  color: #123f50;
+  font-size: inherit;
+  text-decoration: underline;
+}

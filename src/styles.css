@@ -477,3 +477,33 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .package-area-coordinates { display: flex; gap: .6rem; flex-wrap: wrap; margin: .75rem 0; }
 .package-area-coordinates label { display: grid; flex: 1 0 85px; }
 .package-area-coordinates input { min-width: 0; width: 100%; }
+
+/* Dense drawing register: expand a row for source path, full values and evidence. */
+#review-drawings-pane .table-wrap { container-type: inline-size; }
+#results-table { font-size: .78rem; }
+#results-table th, #results-table td { padding: .3rem .46rem; vertical-align: middle; }
+#results-table th { white-space: nowrap; }
+#results-table .drawing-summary button { font: inherit; }
+#results-table .drawing-summary .sheet-link { font-weight: 680; border: 0; background: transparent; color: var(--accent); text-align: left; }
+#results-table .drawing-summary .drawing-expand { flex: 0 0 1.35rem; padding: 0; min-height: 1.5rem; }
+#results-table .drawing-summary .drawing-expand[aria-expanded="true"] { background: #d8eee8; }
+#results-table .drawing-number-line { display: flex; align-items: center; gap: .35rem; }
+#results-table .drawing-number-line .sheet-link { min-width: 0; max-width: 13rem; padding: .12rem 0; }
+#results-table .drawing-summary td { max-width: 13rem; min-width: 0; }
+#results-table .drawing-summary .drawing-number-cell { min-width: 10rem; }
+#results-table .drawing-summary td:not(.drawing-number-cell) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#results-table .drawing-summary .value-link, #results-table .drawing-summary .sheet-link {
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#results-table .drawing-summary .value-link { max-width: 12.5rem; }
+#results-table .drawing-summary .checks-cell { min-width: 4.8rem; }
+#results-table .has-open-checks { color: #8a4810; font-weight: 650; }
+#results-table .drawing-detail-cell { padding: .7rem 1rem; background: #f1f8f6; white-space: normal; }
+.drawing-detail-cell h3, .drawing-detail-cell h4 { margin: 0 0 .4rem; font-size: .9rem; }
+.drawing-detail-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: .65rem 1rem; margin: .4rem 0 .65rem; }
+.drawing-detail-fields, .drawing-detail-checks { max-width: min(58rem, calc(100cqw - 2rem)); }
+.drawing-detail-fields dt { font-weight: 680; }
+.drawing-detail-fields dd { margin: .1rem 0 0; white-space: normal; overflow-wrap: anywhere; }
+.drawing-detail-fields .field-evidence { margin: .15rem 0 0; }
+.drawing-detail-checks ul { padding-inline-start: 1.4rem; margin: .3rem 0; }
+.drawing-detail-checks li + li { margin-top: .3rem; }

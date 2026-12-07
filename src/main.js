@@ -1861,6 +1861,57 @@ function filteredDrawings() {
     compareReviewText(valueOf(a, 'number'), valueOf(b, 'number')) || compareReviewText(a.input.name, b.input.name) || a.number - b.number);
 }
 
+// Keep expanded details independent of PDF selection and bulk review checks.
+let expandedDrawing;
+function drawingDetailRow(row, span, detailId) {
+  const mark = cell('tr', '', 'drawing-detail-row');
+  mark.id = detailId;
+  const detail = cell('td', '', 'drawing-detail-cell');
+  detail.colSpan = span;
+  const heading = cell('h3', `Details · ${valueOf(row, 'number') || 'Unidentified sheet'}`);
+  const fields = cell('dl', '', 'drawing-detail-fields');
+  const add = (label, value, field) => {
+    const item = cell('div');
+    const valueCell = cell('dd', value || '—');
+    if (field) appendFieldEvidence(valueCell, row, field);
+    item.append(cell('dt', label), valueCell);
+    fields.append(item);
+  };
+  add('Source PDF', row.input.path || row.input.name);
+  add('Page', String(row.number));
+  add('Title block layout', row.template?.name ?? 'Unassigned');
+  if (row.packages?.length) add('Drawing packages', row.packages.join(', '));
+  for (const field of reviewFields(row.template)) add(field.label,
+    field.id === 'history' && row.history ? [row.history.revision, row.history.date, row.history.description].filter(Boolean).join(' · ') :
+      valueOf(row, field.id), field.id);
+  add('Printed size', row.sheetSize?.printed?.code, 'sheetSize');
+  add('PDF size', pdfSizeLabel(row.sheetSize?.pdf));
+  const checks = cell('section', '', 'drawing-detail-checks');
+  checks.append(cell('h4', 'Checks'));
+  if (!row.issues.length) checks.append(cell('p', row.confirmed ? 'Drawing reviewed' : 'No flagged checks.', 'hint'));
+  else {
+    const list = cell('ul');
+    for (const issue of row.issues) {
+      const item = cell('li');
+      const decision = decisionFor(row, issue);
+      const evidence = checkEvidence(row, issue);
+      const caption = (decision ? `${decisionLabels[decision.outcome]} · ` : '') +
+        issue.text + (evidence.confidence ? ` · ${evidence.confidence}` : '');
+      if (decision?.outcome === 'approve' || decision?.outcome === 'ignore')
+        item.append(cell('span', caption));
+      else {
+        const check = button(caption, () => openCheck(row, issue), { class: 'value-link' });
+        check.disabled = reviewBusy(); item.append(check);
+      }
+      list.append(item);
+    }
+    checks.append(list);
+  }
+  detail.append(heading, fields, checks);
+  mark.append(detail);
+  return mark;
+}
+
 function drawRegister() {
   if (step !== 'review') return;
   reviewControls.render();
@@ -1876,6 +1927,7 @@ function drawRegister() {
   drawReadiness();
   if (reviewControls.mode !== 'drawings') return;
   const allMatching = filteredDrawings();
+  reviewControls.showDrawingFilterResults?.(allMatching.length, visibleRows.length);
   const activeRows = reviewControls.drawingSlice(allMatching);
   ui['review-drawing-export'].disabled = busy || !allMatching.length || (sharedActive() && !sharedReview.actor);
   const flagged = visibleRows.filter(isFlagged).length;
@@ -1888,7 +1940,7 @@ function drawRegister() {
   }
   ui['results-table'].hidden = !activeRows.length;
   ui['register-empty'].hidden = !!activeRows.length;
-  ui['register-empty'].textContent = results.length ? 'No sheets match this filter.' : 'Add PDFs and extract drawing data to start the register.';
+  ui['register-empty'].textContent = reviewControls.drawingEmptyMessage?.(visibleRows.length) ?? (visibleRows.length ? 'No drawings match the selected filters.' : 'Add PDFs and extract drawing data to start the register.');
   const presenceColumns = presenceFields.filter(({ id }) => results.some(row => row.template?.boxes?.[id]));
   const extraFields = [...new Map(results.flatMap(row => reviewFields(row.template)
     .filter(field => isCustomField(field.id)).map(field => [canonical(field.label), field.label]))).values()];
@@ -1905,16 +1957,27 @@ function drawRegister() {
   }));
   const prefs = reviewControls.drawingFilterState();
   let lastGroup;
-  ui['result-rows'].replaceChildren(...activeRows.flatMap(row => {
+  ui['result-rows'].replaceChildren(...activeRows.flatMap((row, index) => {
     const tr = document.createElement('tr');
-    if (row === selectedRow) tr.className = 'result-selected';
+    tr.className = row === selectedRow ? 'drawing-summary result-selected' : 'drawing-summary';
+    const expanded = row === expandedDrawing;
+    const detailId = `drawing-details-${index}`;
     const link = button(valueOf(row, 'number') || 'Unidentified sheet', () => pickRow(row, 'number'),
       { 'aria-pressed': String(row === selectedRow), class: 'sheet-link' });
     link.disabled = reviewBusy();
-    const reference = cell('td');
-    reference.append(link);
-    appendFieldEvidence(reference, row, 'number');
-    reference.append(cell('p', `Page ${row.number} · ${row.input.path || row.input.name}`, 'hint'));
+    link.title = valueOf(row, 'number') || 'Unidentified sheet';
+    const reference = cell('td', '', 'drawing-number-cell');
+    const disclosure = button(expanded ? '▾' : '▸', () => {
+      expandedDrawing = expanded ? undefined : row;
+      drawRegister();
+      ui['result-rows'].querySelector(`[data-drawing-expand="${index}"]`)?.focus({ preventScroll: true });
+    }, { class:'drawing-expand', 'data-drawing-expand':String(index), 'aria-expanded':String(expanded),
+      'aria-label':`${expanded ? 'Hide' : 'Show'} details for ${link.textContent}, page ${row.number}`,
+      ...(expanded ? { 'aria-controls':detailId } : {}) });
+    disclosure.disabled = reviewBusy();
+    const numberLine = cell('div', '', 'drawing-number-line');
+    numberLine.append(disclosure, link);
+    reference.append(numberLine);
     const selection = document.createElement('input');
     selection.type = 'checkbox';
     selection.setAttribute('aria-label', `Select ${valueOf(row, 'number') || row.input.name} page ${row.number}`);
@@ -1953,21 +2016,16 @@ function drawRegister() {
       }
       tr.append(entry);
     }
-    const reviewCell = cell('td', '', 'checks-cell');
-    for (const issue of row.issues) {
-      const decision = decisionFor(row, issue);
-      const prefix = decision ? `${decisionLabels[decision.outcome]} · ` : '';
-      const evidence = checkEvidence(row, issue);
-      const check = button(prefix + issue.text + (evidence.confidence ? ` · ${evidence.confidence}` : ''), () => openCheck(row, issue), { class: 'check-link' });
-      check.disabled = reviewBusy();
-      reviewCell.append(check);
-    }
-    if (!row.issues.length) reviewCell.textContent = row.confirmed ? 'Reviewed' : 'No flags';
+    const pending = openIssues(row);
+    const reviewCell = cell('td', pending.length ? `${pending.length} open` :
+      row.confirmed ? 'Reviewed' : row.issues.length ? 'Resolved' : 'No flags',
+      `checks-cell${pending.length ? ' has-open-checks' : ''}`);
     tr.append(reviewCell);
     for (const { id } of presenceColumns) tr.append(registerValue(row, id, row.template?.boxes?.[id] ?
       presenceLabel(row.presence?.[id] ?? { status: 'untested' }) : ''));
     if (previousPack) tr.append(registerValue(row, 'titleBlock', row.comparison));
     [...tr.cells].forEach((item, index) => { item.hidden = hidden[index]; });
+    const rendering = expanded ? [tr, drawingDetailRow(row, hidden.filter(value => !value).length, detailId)] : [tr];
     const group = prefs.drawingGroup ? reviewDrawingGroup(prefs.meta.get(row), prefs.drawingGroup, prefs.package) || 'Not specified' : null;
     if (group && group !== lastGroup) {
       lastGroup = group;
@@ -1975,9 +2033,9 @@ function drawRegister() {
       const heading = cell('th', group);
       heading.colSpan = hidden.filter(value => !value).length;
       groupRow.append(heading);
-      return [groupRow, tr];
+      return [groupRow, ...rendering];
     }
-    return [tr];
+    return rendering;
   }));
   drawBulkControls(activeRows);
   ui['clear-previous-pdfs'].hidden = !previousPack && !previousInputs.length;
@@ -3809,9 +3867,9 @@ function registerValue(row, id, value = valueOf(row, id)) {
     drawCheckReview();
   }, { class: 'value-link',
     'data-help': id === 'filename' ? 'Open this sheet and show the original filename.' : 'Open this sheet and zoom to the mapped evidence when available.' });
-  control.disabled = busy;
+  control.disabled = reviewBusy();
+  control.title = String(value || 'Mapped field');
   td.append(control);
-  appendFieldEvidence(td, row, id);
   return td;
 }
 
@@ -3930,6 +3988,7 @@ const reviewControls = createReviewControls({
   getResults: () => results, getCoverage: currentCoverage, getDocuments: () => documents, getBusy: reviewBusy, getExportBusy: () => busy,
   isRowInScope: sharedScope, includePackItems: () => !sharedActive() || sharedReview.isLead, getExportInfo: sharedExportInfo,
   getCurrentKey: currentReviewKey, keyFor: queueKey, open: openCheck,
+  getDrawingStatus: () => filter, resetDrawingStatus: () => { filter = 'all'; },
   retry(entry) {
     ui['skipped-drawings'].open = true;
     setStep('files');

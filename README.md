@@ -136,7 +136,7 @@ Run the drawing set regression tests with `npm test`.
 
 **Review → Issues** opens on **Needs attention**. Search drawing numbers, titles, filenames and issue text, then combine severity, revision and title block layout filters. Discipline is available when it is mapped as a field. Select an issue to see its expected and observed values alongside the PDF crop. The **Drawings** view shows the full register; it supports sorting, grouping, column visibility and exporting the filtered results. Both lists show 50 rows per page. Filter and column preferences are remembered in this browser.
 
-Use **Quick review** from a filtered group to check issues one at a time. Correcting an extracted value recalculates the drawing checks. Approving an exception records a decision without changing the extracted data. To batch equivalent issues, select the current page or all matching issues, review the exact selection and enter a reason. Skipped files and failed extractions cannot be batch-approved; retry them or record a file exclusion where appropriate.
+Active Review filters are shown above the list and can be cleared individually. The Drawings grid shows a compact summary; expand the arrow beside a drawing number for its full filename, field sources and checks. Use **Quick review** from a filtered group to check issues one at a time. Correcting an extracted value recalculates the drawing checks. Approving an exception records a decision without changing the extracted data. To batch equivalent issues, select the current page or all matching issues, review the exact selection and enter a reason. Skipped files and failed extractions cannot be batch-approved; retry them or record a file exclusion where appropriate.
 
 ### Build and test drawing checks
 

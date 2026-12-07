@@ -115,7 +115,7 @@ today=datetime.now(UTC)
 date=f'{today.day} {today.strftime("%B %Y")}'
 word(L,61,f'Screens captured from {commit} · {date} · Fictional sample data',8.2,'Body',muted)
 chrome(1,total);c.showPage()
-caps={'setup':275,'check':282,'phrases':270,'package-area':255,'expected':275,'intake':192,'review':140,'exports':115,'compare':140,'saved-reference':125,'directory':165,'team':183,'assign':195,'publish':95,'queue':165}
+caps={'setup':275,'check':282,'phrases':270,'package-area':255,'expected':275,'intake':192,'review':140,'drawing-grid':140,'exports':115,'compare':140,'saved-reference':125,'directory':165,'team':183,'assign':195,'publish':95,'queue':165}
 for i,(heading,body) in enumerate(pages,1):
  c.bookmarkPage(f'p{i}');c.addOutlineEntry(heading,f'p{i}')
  word(L,H-44,('CORE WORKFLOW  /  STEP ' if i<=6 else 'SHARED REVIEW  /  ')+workflow_tags[i-1],9,'Bold',accent)

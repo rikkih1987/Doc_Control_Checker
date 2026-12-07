@@ -50,12 +50,12 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 # Review
 Use the evidence shown alongside each issue. A clear Issues view is not, by itself, sign-off for the drawing set.
 
-1. **Find the right work.** **Issues** opens on **Needs attention**. Search by drawing number, title, filename or issue. Filter and group by check, package, layout, severity or revision. **Drawings** gives the wider register; **Quick review** moves through the issue queue in order.
+1. **Find the right work.** **Issues** opens on **Needs attention**. Search by drawing number, title, filename or issue. Active filters appear above the grid and can be removed one at a time. In **Drawings**, expand the arrow beside a number for full values, sources and checks. **Quick review** moves through the issue queue in order.
 2. **Inspect and decide.** Compare the observed and expected values with the PDF evidence. Correct the extracted value, reject an issue, or use **Approve exception** for a justified departure. Blocking exceptions need a reason. Resolved items close in Needs attention; use the Approved filter to inspect them again. Batch actions only apply to equivalent issues.
 3. **Confirm drawings separately.** Use **Mark drawing reviewed** for one sheet or **Mark selected drawings reviewed** for connected, clean drawings. Resolve skipped PDFs or record explicit exclusions. Check **Drawing set readiness** before export.
 4. **Save the right thing.** Open **Manage exports** to add fields or change column headings, then choose **Save columns**. This does not change what appears in the Drawings grid or recalculate checks. Use **Export Excel** or **Export CSV** for the register, or **Save review backup** to reopen your work.
 
-{img review|Inspect issues beside the drawing evidence.}
+{img drawing-grid|The Drawings grid stays compact. Expand one row to inspect its full details.}
 {img exports|Manage register export columns in Review without changing your checks or decisions.}
 
 # Compare

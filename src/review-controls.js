@@ -1,21 +1,38 @@
+import './review-filters.css';
 import { bulkReviewProblem, compareReviewText, filterReviewIssues, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
 import { valueOf } from './checks.js';
 import { addCoverageColumns } from './register-files.js';
 import { download, toCsv } from './templates.js';
 
 const defaults = Object.freeze({ query: '', state: 'attention', severity: '', revision: '', template: '', discipline: '', package: '', group: 'check' });
+const reviewFilterLabels = { query: 'Search', state: 'Decision', severity: 'Severity', revision: 'Revision',
+  template: 'Title block layout', discipline: 'Discipline', package: 'Drawing package', drawingStatus: 'Drawing status' };
 const storageKey = 'dcw.review.preferences.v1';
 const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', open: 'Open', reject: 'Rejected', approve: 'Approved', ignore: 'Ignored', return: 'Returned to lead' };
 
 export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy, getExportBusy = getBusy,
   getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, startQueue, moveQueue, repaint, message,
-  isRowInScope = () => true, includePackItems = () => true, getExportInfo = () => null }) {
+  isRowInScope = () => true, includePackItems = () => true, getExportInfo = () => null,
+  getDrawingStatus = () => 'all', resetDrawingStatus = () => {} }) {
   const filters = { ...defaults };
   let mode = 'issues', group = null, issuePage = 0, drawingPage = 0, drawingSort = 'number', drawingGroup = '', batchPage = 0, draft = [];
   let hiddenColumns = new Set();
   let lastEntries = [], shown = [], pageEntries = [], lastMeta = new Map(), dirty = true, groupPage = 0;
   const selection = new Set();
   const byId = id => ui[`review-${id}`];
+  const filterBar = cell('div', '', 'review-active-filters');
+  const filterTitle = cell('strong', 'Filters active');
+  const filterSummary = cell('p', '', 'review-filter-summary');
+  filterSummary.setAttribute('role', 'status');
+  const filterChips = cell('div', '', 'review-filter-chips');
+  const clearFilterBar = button('Clear all filters', () => {
+    clearFilters();
+    byId('search').focus();
+  }, { class: 'review-filter-clear' });
+  filterBar.id = 'review-active-filters';
+  filterBar.hidden = true;
+  filterBar.append(filterTitle, filterSummary, filterChips, clearFilterBar);
+  byId('search').closest('.review-tools').after(filterBar);
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
     for (const id of ['severity', 'state', 'group']) {
@@ -113,6 +130,49 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     byId(`${prefix}-page`).textContent = total ? `${page * reviewPageSize + 1}–${Math.min((page + 1) * reviewPageSize, total)} of ${total}` : '0 results';
     return page;
   }
+  function activeFilters() {
+    const entries = Object.keys(reviewFilterLabels).flatMap(id => {
+      if (id === 'drawingStatus') {
+        if (mode !== 'drawings') return [];
+        const value = { flagged: 'Needs review', reviewed: 'Reviewed' }[getDrawingStatus()];
+        return value ? [[id, value]] : [];
+      }
+      if (id === 'state' && (mode !== 'issues' || ['attention', ''].includes(filters.state))) return [];
+      const control = byId(id === 'query' ? 'search' : id);
+      const value = filters[id].trim();
+      return value ? [[id, control?.selectedOptions?.[0]?.textContent || value]] : [];
+    });
+    return entries;
+  }
+  function updateFilterBar(matching, total, unit, groupName) {
+    const entries = mode === 'quick' ? [] : activeFilters();
+    if (groupName) entries.push(['issueGroup', groupName]);
+    const active = new Set(entries.map(([id]) => id));
+    for (const id of Object.keys(reviewFilterLabels)) {
+      byId(id === 'query' ? 'search' : id)?.closest('label')?.classList.toggle('review-filter-active', active.has(id));
+    }
+    filterBar.hidden = !entries.length;
+    if (!entries.length) return;
+    const signature = JSON.stringify(entries);
+    if (filterChips.dataset.filters !== signature) {
+      filterChips.dataset.filters = signature;
+      filterChips.replaceChildren(...entries.map(([id, value]) => button(`${reviewFilterLabels[id] || 'Group'}: ${value} ×`, () => {
+        if (id === 'drawingStatus') resetDrawingStatus();
+        else if (id !== 'issueGroup') byId(id === 'query' ? 'search' : id).value = filters[id] = defaults[id];
+        resetPages(); persist(); repaint();
+        (filterBar.hidden ? byId('search') : filterChips.querySelector('button')).focus();
+      }, { class: 'review-filter-chip', 'aria-label': `Remove filter: ${reviewFilterLabels[id] || 'Group'}: ${value}` })));
+    }
+    const text = `Showing ${matching} of ${total} ${unit}.`;
+    if (filterSummary.textContent !== text) filterSummary.textContent = text;
+  }
+  function showDrawingFilterResults(matching, total) { updateFilterBar(matching, total, total === 1 ? 'drawing' : 'drawings'); }
+  function drawingEmptyMessage(total) {
+    if (!total) return 'No drawings in this view yet.';
+    return activeFilters().length
+      ? `None of the ${total} ${total === 1 ? 'drawing matches' : 'drawings match'} the active filters. Clear filters above to see all drawings in this view.`
+      : 'No drawings match this view.';
+  }
   function renderInbox() {
     const filtered = filterReviewIssues(lastEntries, filters);
     const groups = reviewGroups(filtered, filters.group, filters.package);
@@ -134,6 +194,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     if (activeGroup && !options.includes(activeGroup)) options.unshift(activeGroup);
     byId('groups').replaceChildren(groupButton('All matching', filtered.length, null),
       ...options.map(([name, values, key]) => groupButton(name, values.length, key)), nav);
+    updateFilterBar(shown.length, lastEntries.length, lastEntries.length === 1 ? 'issue' : 'issues', activeGroup?.[0]);
     issuePage = normalPage(issuePage, shown.length, 'issue');
     pageEntries = shown.slice(issuePage * reviewPageSize, (issuePage + 1) * reviewPageSize);
     const drawingCount = new Set(shown.filter(entry => entry.row).map(({ row }) => JSON.stringify([row.input.key, row.number]))).size;
@@ -181,7 +242,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       const control = button(`${attention.filter(e => e.severity === kind).length} ${text}`, () => {
         filters.severity = byId('severity').value = filters.severity === kind ? '' : kind;
         filters.state = byId('state').value = 'attention';
-        resetPages(); setMode('issues');
+        resetPages(); persist(); setMode('issues');
+        byId('counts').querySelector(`[data-kind="${kind}"]`)?.focus();
       }, { 'aria-pressed': String(filters.severity === kind) });
       control.dataset.kind = kind;
       return control;
@@ -190,6 +252,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     updateVisibility();
     if (mode === 'issues') renderInbox();
     else if (mode === 'quick') {
+      updateFilterBar(0, 0, '');
       byId('quick-note').textContent = getCurrentKey() ? 'Review the selected check in the PDF evidence panel.' :
         'No outstanding sheet issues match this queue. Change filters in Issues to start another pass.';
       byId('quick-next').disabled = byId('quick-prev').disabled = getBusy() || !getCurrentKey();
@@ -237,14 +300,16 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       resetPages(); persist(); repaint();
     });
   }
-  byId('clear').addEventListener('click', () => {
+  function clearFilters() {
+    if (mode === 'drawings') resetDrawingStatus();
     Object.assign(filters, defaults);
     for (const [id, value] of Object.entries(defaults)) {
       const control = byId(id === 'query' ? 'search' : id);
       if (control) control.value = value;
     }
     resetPages(); persist(); repaint();
-  });
+  }
+  byId('clear').addEventListener('click', clearFilters);
   byId('issues-tab').addEventListener('click', () => setMode('issues'));
   byId('drawings-tab').addEventListener('click', () => setMode('drawings'));
   ui['quick-review'].addEventListener('click', () => {
@@ -322,5 +387,5 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   function showsIssue(key) {
     return mode === 'issues' && shown.some(entry => entry.row && entryKey(entry) === key);
   }
-  return { render, drawingSlice, drawingFilterState, columnVisibility, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; resetPages(); } };
+  return { render, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnVisibility, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; resetPages(); } };
 }
