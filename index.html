@@ -37,6 +37,7 @@
       <div class="feedback">
         <p id="status" class="status" role="status" aria-live="polite">Choose or create a project profile.</p>
         <progress id="progress" aria-label="Extraction progress" hidden></progress>
+        <button id="review-loaded-batches" type="button" hidden>Review loaded drawings</button>
         <button id="stop-pdf-intake" type="button" hidden>Stop loading PDFs</button>
         <button id="stop-folder-scan" type="button" hidden>Stop scan and load PDFs found</button>
       </div>
@@ -74,6 +75,8 @@
               <input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder with the browser file picker" hidden>
             </div>
             <label class="hint folder-scope"><input type="checkbox" id="include-subfolders" checked> Include subfolders</label>
+            <label class="hint folder-scope"><input type="checkbox" id="extract-in-batches"> Extract in batches so I can review early</label>
+            <p class="hint">With this selected, PDF loading and extraction continue when you open Review. A mapped title block layout is needed first.</p>
             <p class="hint folder-picker-note">On network drives, pick the folder containing the single-sheet PDFs. If the standard picker stalls, try Choose PDFs or Scan folder in app.</p>
             </div></div>
             <section class="section-card">
@@ -220,6 +223,7 @@
             <div class="actions"><button id="manage-exports" type="button">Manage exports</button><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button><button id="export-final-register" type="button" class="primary" hidden>Verify &amp; export final register</button></div>
           </div>
           <div id="shared-review-tools"></div>
+          <p id="review-in-progress" class="register-note hint" role="status" hidden>Drawing batches are still loading. Review available sheets now. Later PDFs can add checks such as duplicate drawing numbers; export and final readiness wait until processing ends.</p>
           <p id="package-grouping-status" class="register-note hint" role="status" hidden>Package rules changed. In Step 2, choose Refresh package groups to regroup connected drawings without clearing reviews.</p>
           <div id="review-counts" class="review-counts" aria-label="Issue summary"></div>
           <nav class="review-modes" aria-label="Review views">

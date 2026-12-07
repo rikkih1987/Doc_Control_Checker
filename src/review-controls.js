@@ -7,7 +7,7 @@ const defaults = Object.freeze({ query: '', state: 'attention', severity: '', re
 const storageKey = 'dcw.review.preferences.v1';
 const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', open: 'Open', reject: 'Rejected', approve: 'Approved', ignore: 'Ignored', return: 'Returned to lead' };
 
-export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy,
+export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy, getExportBusy = getBusy,
   getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, startQueue, moveQueue, repaint, message,
   isRowInScope = () => true, includePackItems = () => true, getExportInfo = () => null }) {
   const filters = { ...defaults };
@@ -142,7 +142,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     byId('coverage').textContent = `${shown.length} issues · ${drawingCount} affected sheets${scope ? ` · ${scope} file or folder skips` : ''}`;
     byId('issues-empty').hidden = shown.length > 0;
     byId('export').textContent = getExportInfo() ? 'Export filtered draft CSV' : 'Export filtered CSV';
-    byId('export').disabled = getBusy() || !shown.length;
+    byId('export').disabled = getExportBusy() || !shown.length;
     byId('issue-rows').replaceChildren(...pageEntries.map(entry => {
       const key = entryKey(entry);
       const tr = cell('tr');
@@ -305,6 +305,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     message(`${current.length} ${outcome === 'approve' ? 'exceptions approved' : 'issues rejected'}. Reasons are saved in review and exports.`);
   });
   byId('export').addEventListener('click', () => {
+    if (getExportBusy()) return;
     const rows = shown.map(entry => [drawingName(entry), entry.row?.input.path || entry.row?.input.name || entry.file,
       entry.row?.number ?? '', entry.meta.packages?.join(' | ') || 'Unpackaged', entry.group, labels[entry.severity], entry.issue.text, entry.evidence.value,
       entry.evidence.expected, labels[entry.state], entry.decision?.reason, entry.decision?.at, entry.decision?.actor]);

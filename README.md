@@ -146,6 +146,10 @@ For a drawing number such as `S-2000-A100.5.0`, give the segments their own sepa
 
 Use **Run sample test** for a typed example. **Test on extracted drawings** does not change results or decisions. It separates passed, failed and not-evaluated sheets, and lists drawing numbers, PDF pages and reasons for the last two. Re-run the test when the source drawings change. Presence checks show whether you still need to map the region and capture a reference in Step 1. **Save check** changes only the draft. Select **Apply project rules** in Step 2 to use those changes, then select **Save profile** in **Project setup** to make them reusable.
 
+### Review while loading PDFs
+
+With a mapped layout and applied rules, open **Add PDFs → Manage drawings**, tick **Extract in batches so I can review early**, and choose your PDFs. DC Wizard opens and extracts the first small batch, then offers **Review loaded drawings** while it continues in the background. You can inspect completed sheets and record decisions. Export, shared publication and final readiness wait for processing to finish. New sheets can introduce cross-drawing issues, such as duplicate numbers. If you stop early, completed drawing reviews are retained; retry the unchecked files and extract any connected sheets still pending.
+
 ### Manage exports
 
 In **Review → Manage exports**, choose the drawing fields and heading labels carried into the register export. **Save columns** applies the choices without changing drawing checks or review decisions. **Save profile** keeps them for future drawing sets. The **Columns** menu in the Drawings grid still controls what is shown on screen, independently of the register export.

@@ -10,7 +10,7 @@ const option = (select, values) => {
 };
 const labelled = (node, text) => { node.setAttribute('aria-label',text); return node; };
 
-export function openDrawingManager({ pickers, feedback, read, preview, edit, remove, reset }) {
+export function openDrawingManager({ pickers, feedback, read, preview, edit, remove, reset, reviewReady }) {
   const {dialog, body, footer, status, show} = createManagementDialog('Manage drawings',
     'Add PDFs, check intake progress and organise the current drawing set.', 'drawing-manager');
   const original = pickers.parentElement;
@@ -55,7 +55,9 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
   const prev = action('Previous', () => { page--; draw(); });
   const next = action('Next', () => { page++; draw(); });
   const pager = group(prev,pageLabel,next);
-  footer.append(summary,group(pager,action('Done',() => dialog.close(),'primary')));
+  const review = action('Review loaded drawings',reviewReady,'primary');
+  review.hidden = true;
+  footer.append(summary,group(pager,review,action('Done',() => dialog.close(),'primary')));
 
   const progress = el('progress'); progress.hidden = true;
   const activity = el('p','','hint'); activity.setAttribute('role','status');
@@ -66,6 +68,7 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
   const list = el('div','','drawing-manager-list');
   body.append(pickers, progressRow, notice, tools, batch, resetIntake, list);
   function updateProgress() {
+    review.hidden = !read.canReview();
     activity.textContent = /^(Choose or create a project profile|Choose a profile)/.test(feedback.status.textContent) ? '' : feedback.status.textContent;
     for (const attr of ['aria-label','max','value']) {
       const value = feedback.progress.getAttribute(attr);

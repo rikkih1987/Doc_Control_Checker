@@ -34,12 +34,14 @@ Packages group drawings for filtering and assignment. They do not change which c
 > **Keep the terms distinct:** A drawing set is the PDFs for this review. Packages are groups inside that set. An expected list checks that specific PDF files are present.
 
 # Add PDFs
-Use one drawing per PDF for filename-to-title-block checks. Keep source PDFs accessible so you can reconnect them later.
+Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them later.
 
 1. **Open Manage drawings.** Use **Choose PDFs**, drop files in or select **Pick folder**. Go straight to the folder of single sheets. Clear **Include subfolders** for a flat folder. Reopen the dialogue to add more without replacing your drawings.
 2. **Find and organise PDFs.** Search by filename, drawing number or package. Filter by status or package. Tick individual rows, use the page checkbox, or **Select all filtered**. Enter a new or existing package name and choose **Assign package**. Manual and automatic packages can coexist; neither is required. **Remove manual package** leaves automatic matches intact. **Remove selected PDFs** removes them from the set, not from disk.
 3. **Set the expected list if needed.** Choose **Done**, then open **Expected drawings**. Add filenames, **Paste list** or **Import CSV**, review the preview and choose **Save expected list**.
 4. **Extract the new sheets.** Choose **Extract drawing data** after the PDFs connect. Only **Re-extract loaded sheets** reruns existing results. A single-sheet rule skips multi-page files.
+
+**Review while loading:** In **Manage drawings**, tick **Extract in batches so I can review early** before choosing PDFs. After the first batch, choose **Review loaded drawings**. Loading and extraction continue while you review completed sheets. Export and final readiness wait; later PDFs can introduce cross-drawing issues such as duplicate numbers.
 
 {img intake|Manage drawings: use the status and package filters to narrow the list. Manual assignments are shown separately from automatic matches.}
 

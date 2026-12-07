@@ -1,3 +1,4 @@
+import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { runPdfIntake } from './pdf-intake.js';
 import { openDrawingManager } from './drawing-manager.js';
 import { combinePackageNames, drawingManagerRows, manualPackageLimit, packageKey, setAutomaticPackages } from './drawing-manager-model.js';
@@ -79,7 +80,7 @@ let missing = [];
 let inputs = [];
 let skippedLoads = new Map();
 let excludedLoads = new Map();
-const currentCoverage = () => packCoverage(inputs, results, skippedLoads, excludedLoads);
+const currentCoverage = () => loadingCoverage(packCoverage(inputs, results, skippedLoads, excludedLoads), progressiveIntake);
 const supportsFolderScan = typeof window.showDirectoryPicker === 'function';
 let activeFolderScan, activePdfIntake, pendingFolderPicker;
 const documents = new Map();
@@ -105,6 +106,8 @@ let previewPage;
 let previewTimer;
 let results = [];
 let busy = false;
+let progressiveIntake;
+const reviewBusy = () => busy && !progressiveIntake;
 let step = 'template';
 let filter = 'all';
 let selectedRow;
@@ -267,6 +270,8 @@ function finalRegisterBlocker(status = currentReadiness()) {
 function updateExportControls() {
   const shared = sharedActive(), actor = sharedReview?.actor;
   ui['manage-exports'].disabled = busy;
+  ui['review-loaded-batches'].hidden = !progressiveIntake;
+  ui['review-loaded-batches'].disabled = !results.some(row => !row.error);
   ui['export-csv'].textContent = shared ? 'Export draft CSV' : 'Export CSV';
   ui['export-excel'].textContent = shared ? 'Export draft Excel' : 'Export Excel';
   ui['export-csv'].disabled = ui['export-excel'].disabled = busy || (shared && !actor) ||
@@ -300,6 +305,12 @@ function updateControls() {
   ui['set-title-block'].disabled = busy || !setupReady;
   ui['set-title-block'].textContent = template.boxes.titleBlock ? 'Redraw title block area' : 'Set title block area';
   ui['set-title-block'].setAttribute('aria-pressed', String(activeField === titleBlockField.id));
+  if (progressiveIntake) {
+    ui['step-review'].disabled = !results.length;
+    ui['step-compare'].disabled = true;
+  }
+  ui['review-in-progress'].hidden = !progressiveIntake;
+  ui['extract-in-batches'].disabled = busy || sharedActive();
   ui['clear-title-block'].disabled = busy || !template.boxes.titleBlock;
   ui['save-profile'].disabled = busy || !profileName || isActiveProfileArchived();
   ui['open-expected-pdfs'].disabled = busy;
@@ -320,10 +331,10 @@ function updateControls() {
   ui.rescan.disabled = busy || sharedActive() || !(mapped || templates.length) || !results.some(row => documents.has(row.input.key));
   const reviewing = ['review', 'sheet', 'compare'].includes(step);
   const adjacent = offset => results.some(row => row.input === selectedRow?.input && row.number === pageNumber + offset);
-  ui.prev.disabled = busy || (reviewing ? !adjacent(-1) : pageNumber <= 1 || !activeDocument);
-  ui.next.disabled = busy || (reviewing ? !adjacent(1) : !activeDocument || pageNumber >= pageCount(activeDocument));
-  ui['zoom-out'].disabled = busy || !activeDocument || zoom <= minZoom;
-  ui['zoom-in'].disabled = busy || !activeDocument || zoom >= maxZoom;
+  ui.prev.disabled = reviewBusy() || (reviewing ? !adjacent(-1) : pageNumber <= 1 || !activeDocument);
+  ui.next.disabled = reviewBusy() || (reviewing ? !adjacent(1) : !activeDocument || pageNumber >= pageCount(activeDocument));
+  ui['zoom-out'].disabled = reviewBusy() || !activeDocument || zoom <= minZoom;
+  ui['zoom-in'].disabled = reviewBusy() || !activeDocument || zoom >= maxZoom;
   ui['save-session'].disabled = busy || (!sharedActive() && !hasLocalWorkspace());
   updateExportControls();
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = ui['clear-previous-pdfs'].disabled = busy || sharedActive();
@@ -336,10 +347,10 @@ function updateControls() {
   updateRuleControls();
   const hasPage = !!previewPage && !ui.sheet.hidden;
   const canPan = panMode || step !== 'template';
-  ui['fit-sheet'].disabled = busy || !hasPage;
+  ui['fit-sheet'].disabled = reviewBusy() || !hasPage;
   ui['fit-sheet'].setAttribute('aria-pressed', String(hasPage && fittedArea === wholeSheet));
-  ui['fit-title-block'].disabled = busy || !hasPage || !titleBlockBounds(currentBoxes());
-  ui['pan-mode'].disabled = busy || !hasPage;
+  ui['fit-title-block'].disabled = reviewBusy() || !hasPage || !titleBlockBounds(currentBoxes());
+  ui['pan-mode'].disabled = reviewBusy() || !hasPage;
   ui['pan-mode'].setAttribute('aria-pressed', String(panMode));
   ui.preview.classList.toggle('pannable', hasPage && canPan);
   ui.regions.classList.toggle('editing', Boolean(step === 'template' && setupReady && activeField && !busy && !panMode));
@@ -623,10 +634,30 @@ ui['stop-pdf-intake'].addEventListener('click',() => {
   }
 });
 
+ui['review-loaded-batches'].addEventListener('click', () => {
+  if (!progressiveIntake || !results.some(row => !row.error)) return;
+  drawingManager?.dialog.close();
+  if (step !== 'review' && step !== 'sheet') setStep('review');
+});
+
 async function addFiles(files, scanNote = '') {
   if (busy || !files.length) return;
   if (pendingFolderPicker) finishFolderPicker(true);
+  let candidates;
+  if (!sharedActive() && ui['extract-in-batches'].checked) {
+    try {
+      candidates = availableTemplates();
+      if (!candidates.length) throw new Error('Map a title block layout before starting drawing batches.');
+      ensureDrawingChecksApplied(readRuleForm());
+    } catch (error) { message(error.message); return; }
+  }
   busy = true;
+  progressiveIntake = candidates ? { pending: new Set(files), extracted: 0 } : undefined;
+  const batchOcr = candidates ? createBatchOcr(createOcr) : undefined;
+  const packageOcr = candidates ? createBatchOcr(createOcr) : undefined;
+  let isolated = false;
+  const intakeStarted = Date.now();
+  let batchKeys = candidates ? new Set() : undefined;
   const {signal} = activePdfIntake = new AbortController();
   intakeStop('Stop loading PDFs');
   beginDrawingProgress('PDF loading progress', files.length);
@@ -684,6 +715,7 @@ async function addFiles(files, scanNote = '') {
       opened = undefined; // Ownership moved to the cache.
       await pdfCache.trim();
       connected++;
+      batchKeys?.add(reference.key);
       return true;
     } catch (error) {
       if (signal.aborted) return false;
@@ -697,16 +729,38 @@ async function addFiles(files, scanNote = '') {
       return true;
     } finally {
       if (opened) void opened.close().catch(() => {});
+      if (!signal.aborted) progressiveIntake?.pending.delete(file);
     }
   };
   try {
     // Let the browser paint the “received” message before opening any files.
     await new Promise(resolve => setTimeout(resolve,0));
-    const unfinished = await runPdfIntake(files,{signal,load,update({checked,total,elapsed,current}) {
-      ui.progress.value = checked;
+    const loadBatch = (chunk, offset) => runPdfIntake(chunk,{signal,load,update({checked,current}) {
+      ui.progress.value = offset + checked;
       const first = current[0];
-      message(`Loading PDFs · ${checked} of ${total} checked · ${connected} connected · ${failures} skipped · ${elapsed}s${first ? ` · Reading ${sourceLabel(first)}${current.length > 1 ? ` and ${current.length-1} more` : ''}` : ''}`);
+      const elapsed = Math.floor((Date.now() - intakeStarted) / 1000);
+      const review = progressiveIntake && results.length ? ` · ${results.length} sheets available in Review` : '';
+      message(`Loading PDFs · ${offset + checked} of ${files.length} checked · ${connected} connected · ${failures} skipped · ${elapsed}s${first ? ` · Reading ${sourceLabel(first)}${current.length > 1 ? ` and ${current.length-1} more` : ''}` : ''}${review}`);
     }});
+    const extractBatch = async () => {
+      const targets = rowsPending(batchKeys);
+      batchKeys = new Set();
+      if (!targets.length) return;
+      intakeStop('Stop after current sheet');
+      for (const [index,target] of targets.entries()) {
+        if (signal.aborted) break;
+        const entry = documents.get(target.input.key);
+        message(`Extracting batch · sheet ${index + 1} of ${targets.length} · ${target.input.name}${results.length ? ` · ${results.length} sheets available in Review` : ''}`);
+        const row = await readTimedSheet(entry,target,candidates,undefined,batchOcr,isolated);
+        isolated ||= row.extractionTimedOut === true;
+        setAutomaticPackages(row,!row.error && rules.drawingPackages?.length ? await groupDrawing(row,entry,packageOcr) : []);
+        results.push(row);
+        if (!row.error) progressiveIntake.extracted++;
+      }
+      refresh(false,true);
+      if (!signal.aborted) intakeStop('Stop loading PDFs');
+    };
+    const unfinished = candidates ? await runDrawingBatches(files,{signal,loadBatch,extractBatch}) : await loadBatch(files,0);
     remaining = unfinished.length;
     if (!sharedActive()) for (const file of unfinished) {
       const label = sourceLabel(file);
@@ -714,18 +768,31 @@ async function addFiles(files, scanNote = '') {
     }
   } catch (error) {
     unexpected = error;
+    if (progressiveIntake) {
+      remaining = progressiveIntake.pending.size;
+      for (const file of progressiveIntake.pending) {
+        const label = sourceLabel(file);
+        if (!skippedLoads.has(label) && !excludedLoads.has(label))
+          skippedLoads.set(label,'Loading was interrupted before this PDF was checked. Select it again to retry.');
+      }
+    }
   } finally {
     activePdfIntake = undefined;
+    const finishedBatches = progressiveIntake;
+    progressiveIntake = undefined;
+    batchOcr?.reset();
+    packageOcr?.reset();
     busy = false;
     intakeStop();
     ui.progress.hidden = true;
     if (step === 'files' && !activeDocument && documents.size) void showPage(documents.values().next().value, 1);
-    refresh();
+    refresh(!finishedBatches,Boolean(finishedBatches));
     if (skippedLoads.size) ui['skipped-drawings'].open = true;
     const outcome = sharedActive() ? `${connected} published PDFs reconnected.${failures ? ` ${failures} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` :
       `${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.`;
     message(outcome + (duplicates ? ` ${duplicates} already connected.` : '') +
       (remaining ? ` Loading stopped: ${remaining} not checked. Previously connected PDFs were kept.` : '') +
+      (finishedBatches ? ` ${finishedBatches.extracted} sheets extracted for review.${pendingSheets() ? ' Use Extract drawing data for connected sheets not yet extracted.' : ''}` : '') +
       (unexpected ? ` Loading interrupted: ${unexpected.message}` : '') + scanNote);
   }
 }
@@ -738,6 +805,7 @@ ui['open-drawing-manager'].addEventListener('click', () => {
     read:{
       busy:() => busy,
       pickerPending:() => Boolean(pendingFolderPicker),
+      canReview:() => Boolean(progressiveIntake && results.some(row => !row.error)),
       snapshot() {
         const coverage = currentCoverage();
         const rows = drawingManagerRows(inputs,documents,results,coverage.items,name => filenameCheck(name,rules));
@@ -749,6 +817,7 @@ ui['open-drawing-manager'].addEventListener('click', () => {
     },
     preview:input => { const entry = documents.get(input.key); if (entry) void showPage(entry,1); },
     remove:removeDocuments, edit:editManualPackages, reset:resetFailedIntake,
+    reviewReady:() => ui['review-loaded-batches'].click(),
   });
   drawingManager.dialog.addEventListener('close', () => { drawingManager = undefined; }, {once:true});
 });
@@ -1217,7 +1286,7 @@ ui['zoom-in'].addEventListener('click', () => { fittedArea = null; zoom = Math.m
 ui['fit-sheet'].addEventListener('click', () => fitPreview());
 ui['fit-title-block'].addEventListener('click', () => fitPreview(titleBlockBounds(currentBoxes())));
 ui.preview.addEventListener('wheel', event => {
-  if (busy || !previewPage || ui.sheet.hidden || event.deltaY === 0) return;
+  if (reviewBusy() || !previewPage || ui.sheet.hidden || event.deltaY === 0) return;
   event.preventDefault();
   if (drawing || dragPan) return;
   const before = ui.sheet.getBoundingClientRect();
@@ -1239,7 +1308,7 @@ ui['pan-mode'].addEventListener('click', () => {
 
 ui.preview.addEventListener('pointerdown', event => {
   const middle = event.button === 1;
-  if (busy || !event.isPrimary || !event.target.closest('#sheet') ||
+  if (reviewBusy() || !event.isPrimary || !event.target.closest('#sheet') ||
       (!middle && (event.button !== 0 || (step === 'template' && !panMode)))) return;
   event.preventDefault();
   ui.preview.setPointerCapture(event.pointerId);
@@ -1432,13 +1501,13 @@ function setProfileTab(next) {
   updateControls();
 }
 
-function rowsPending() {
+function rowsPending(only) {
   const existing = new Map();
   for (const row of results) {
     if (!existing.has(row.input.key)) existing.set(row.input.key, new Set());
     existing.get(row.input.key).add(row.number);
   }
-  return [...documents.values()].flatMap(entry => Array.from({ length: entry.input.pages }, (_, index) => ({
+  return [...documents.values()].filter(entry => !only || only.has(entry.input.key)).flatMap(entry => Array.from({ length: entry.input.pages }, (_, index) => ({
     input: entry.input, number: index + 1,
   })).filter(row => !existing.get(row.input.key)?.has(row.number)));
 }
@@ -1705,6 +1774,7 @@ const cell = (tag, label, className) => {
 };
 
 function setStep(next) {
+  if (progressiveIntake && !['files', 'review', 'sheet'].includes(next)) return;
   if (!busy && (next === 'compare' || (step === 'template' && profileTab === 'verification' && next !== 'verification'))) {
     applyReferenceDraft();
   }
@@ -1814,7 +1884,7 @@ function drawRegister() {
     const control = ui[`filter-${id}`];
     control.textContent = text;
     control.setAttribute('aria-pressed', String(filter === id));
-    control.disabled = busy;
+    control.disabled = reviewBusy();
   }
   ui['results-table'].hidden = !activeRows.length;
   ui['register-empty'].hidden = !!activeRows.length;
@@ -1840,7 +1910,7 @@ function drawRegister() {
     if (row === selectedRow) tr.className = 'result-selected';
     const link = button(valueOf(row, 'number') || 'Unidentified sheet', () => pickRow(row, 'number'),
       { 'aria-pressed': String(row === selectedRow), class: 'sheet-link' });
-    link.disabled = busy;
+    link.disabled = reviewBusy();
     const reference = cell('td');
     reference.append(link);
     appendFieldEvidence(reference, row, 'number');
@@ -1848,7 +1918,7 @@ function drawRegister() {
     const selection = document.createElement('input');
     selection.type = 'checkbox';
     selection.setAttribute('aria-label', `Select ${valueOf(row, 'number') || row.input.name} page ${row.number}`);
-    selection.disabled = busy;
+    selection.disabled = reviewBusy();
     selection.checked = bulkSelection.has(row);
     selection.addEventListener('change', () => {
       if (selection.checked) bulkSelection.add(row);
@@ -1878,7 +1948,7 @@ function drawRegister() {
           setStep('sheet');
           if (target.field) pickRow(row, target.field);
         }, { class: 'value-link' });
-        details.disabled = busy;
+        details.disabled = reviewBusy();
         entry.append(details);
       }
       tr.append(entry);
@@ -1889,7 +1959,7 @@ function drawRegister() {
       const prefix = decision ? `${decisionLabels[decision.outcome]} · ` : '';
       const evidence = checkEvidence(row, issue);
       const check = button(prefix + issue.text + (evidence.confidence ? ` · ${evidence.confidence}` : ''), () => openCheck(row, issue), { class: 'check-link' });
-      check.disabled = busy;
+      check.disabled = reviewBusy();
       reviewCell.append(check);
     }
     if (!row.issues.length) reviewCell.textContent = row.confirmed ? 'Reviewed' : 'No flags';
@@ -1926,7 +1996,7 @@ function drawRegister() {
   if (selectedRow) {
     const row = selectedRow;
     const open = button('Open sheet review', () => setStep('sheet'));
-    open.disabled = busy;
+    open.disabled = reviewBusy();
     const actions = cell('div', '', 'actions');
     actions.append(open);
     const compare = comparisonButton(row);
@@ -1935,7 +2005,7 @@ function drawRegister() {
       if (!row.template.boxes[id]) continue;
       const source = button(label, () => pickRow(row, id));
       source.prepend(swatch(colour));
-      source.disabled = busy || !documents.has(row.input.key);
+      source.disabled = reviewBusy() || !documents.has(row.input.key);
       actions.append(source);
     }
     checks.replaceChildren(actions);
@@ -2003,12 +2073,12 @@ function drawInspector() {
     const flagged = [...results.slice(index + 1), ...results.slice(0, index)] .find(candidate => sharedScope(candidate) && isFlagged(candidate));
     if (flagged) pickRow(flagged);
   });
-  confirm.disabled = busy || !sharedWriteAllowed(row) || (sharedActive() &&
+  confirm.disabled = reviewBusy() || !sharedWriteAllowed(row) || (sharedActive() &&
     (!documents.has(row.input.key) || (!row.confirmed && !!openIssues(row).length)));
   actions.append(confirm, next);
   function updateInspectorChecks() {
     fillInspectionChecks(checks, row);
-    next.disabled = busy || !results.some(candidate => candidate !== row && isFlagged(candidate));
+    next.disabled = reviewBusy() || !results.some(candidate => candidate !== row && isFlagged(candidate));
     confirm.textContent = row.confirmed ? 'Reopen review' : 'Mark drawing reviewed';
   }
   updateInspectorChecks();
@@ -2045,16 +2115,16 @@ function drawInspector() {
     const input = document.createElement('input');
     input.value = valueOf(row, id);
     input.maxLength = 4000;
-    input.disabled = busy || sharedActive();
+    input.disabled = reviewBusy() || sharedActive();
     const caption = cell('label');
     const fieldLabel = cell('span', label);
     if (colour) fieldLabel.prepend(swatch(colour));
     caption.append(fieldLabel, input);
     const source = button('', () => showEvidence(row, id), { class: 'source' });
-    source.disabled = busy || !connected || !row.template?.boxes?.[id];
+    source.disabled = reviewBusy() || !connected || !row.template?.boxes?.[id];
     const original = cell('p', '', 'hint');
     const suggestion = button('', () => applyEdit(suggested));
-    suggestion.disabled = busy || sharedActive();
+    suggestion.disabled = reviewBusy() || sharedActive();
     let suggested;
     function updateEvidence() {
       const value = row.values[id];
@@ -2089,7 +2159,7 @@ function drawInspector() {
     section.append(cell('h2', 'Latest revision history row'),
       cell('p', [history.revision, history.date, history.description].filter(Boolean).join(' · ') || 'No row read', 'hint'));
     const source = button(describeReadSource(history), () => showEvidence(row, 'history'), { class: 'source' });
-    source.disabled = busy || !connected;
+    source.disabled = reviewBusy() || !connected;
     section.append(source);
     elements.push(section);
   }
@@ -2097,7 +2167,7 @@ function drawInspector() {
     if (!row.template?.boxes?.[id]) continue;
     const review = button(`${label} · ${presenceLabel(row.presence?.[id] ?? { status: 'untested' })}`,
       () => pickRow(row, id), { class: 'value-link' });
-    review.disabled = busy || !connected;
+    review.disabled = reviewBusy() || !connected;
     elements.push(review);
   }
   if (row.matchingText?.length) {
@@ -2108,7 +2178,7 @@ function drawInspector() {
       const label = { found: 'Found', missing: 'Missing', unread: 'Could not read' }[result.status];
       const link = button([`${label} · ${phrase}`, result.source].filter(Boolean).join(' · '),
         () => pickRow(row, result.field || undefined), { class: 'value-link' });
-      link.disabled = busy || !connected;
+      link.disabled = reviewBusy() || !connected;
       section.append(link);
     }
     elements.push(section);
@@ -2135,9 +2205,9 @@ function drawStageStatus() {
   const stages = {
     template: !profileName ? ['Choose a profile', 'todo'] : hasLayout ? ['Layout ready', 'ready'] : ['Map a layout', 'todo'],
     verification,
-    files: skipped ? [`${results.length - failed}/${pages} extracted · ${skipped} skipped`, 'todo'] :
+    files: progressiveIntake ? ['Loading drawing batches', 'todo'] : skipped ? [`${results.length - failed}/${pages} extracted · ${skipped} skipped`, 'todo'] :
       !pages ? ['Choose PDFs', 'todo'] : results.length < pages ? [`${results.length}/${pages} extracted`, 'todo'] : [`${pages} extracted`, 'ready'],
-    review: sharedActive() ? [!sharedReview.actor ? 'Choose your review name' : sharedReview.isLead ? 'Shared review' : 'My queue', 'todo'] : !results.length ? ['Awaiting extraction', 'todo'] : skipped ? [`${skipped} unresolved skips`, 'todo'] : review ? [`${review} sheets with open checks`, 'todo'] : ['No open drawing checks', 'ready'],
+    review: progressiveIntake ? [results.length ? `${results.length} sheets available · more loading` : 'Awaiting first batch', 'todo'] : sharedActive() ? [!sharedReview.actor ? 'Choose your review name' : sharedReview.isLead ? 'Shared review' : 'My queue', 'todo'] : !results.length ? ['Awaiting extraction', 'todo'] : skipped ? [`${skipped} unresolved skips`, 'todo'] : review ? [`${review} sheets with open checks`, 'todo'] : ['No open drawing checks', 'ready'],
     compare: referenceDraftPending ? ['Confirm register mapping', 'todo'] :
       !baseline ? ['Choose a reference', 'todo'] : !results.length ? ['Reference ready', 'todo'] :
       skipped || results.length < pages ? ['Comparison provisional', 'todo'] : ['Comparison available', 'ready'],
@@ -2153,14 +2223,14 @@ ui['project-form'].addEventListener('input', drawStageStatus);
 ui['project-form'].addEventListener('change', drawStageStatus);
 ui['project-form'].addEventListener('click', () => queueMicrotask(drawStageStatus));
 
-function refresh(inspect = true) {
+function refresh(inspect = true, background = false) {
   reviewControls.invalidate();
   missing = checkRegister(results, rules, previousPack?.baseline, previousPack);
   drawSkippedDrawings();
   drawSetup();
   drawRegister();
   if (inspect && step === 'sheet') drawInspector();
-  drawCheckReview();
+  drawCheckReview(background);
   if (step === 'compare') drawComparisonResults();
   scheduleCheckpoint();
 }
@@ -2328,7 +2398,7 @@ function comparisonExceptions() {
 function drawComparisonReview(advance = false) {
   const queue = comparisonExceptions();
   const next = ui['compare-next-difference'];
-  next.disabled = busy || !queue.length;
+  next.disabled = reviewBusy() || !queue.length;
   if (advance && queue.length) comparisonReviewIndex = (comparisonReviewIndex + 1) % queue.length;
   const exception = queue[comparisonReviewIndex];
   const panel = ui['compare-difference'];
@@ -2763,7 +2833,13 @@ function snapshot({ local = false } = {}) {
   session.reviewRoster = sharedActive() ? {members:sharedReview.state.team.filter(member => member.active)} : reviewRoster();
   session.packageGroupingStale = packageRunNeeded;
   session.comparisonSource = comparisonSource;
-  session.skippedLoads = [...skippedLoads];
+  const checkpointsSkipped = new Map(skippedLoads);
+  for (const file of progressiveIntake?.pending ?? []) {
+    const label = sourceLabel(file);
+    if (!checkpointsSkipped.has(label) && !excludedLoads.has(label))
+      checkpointsSkipped.set(label,'Loading was interrupted before this PDF was checked. Select it again to retry.');
+  }
+  session.skippedLoads = [...checkpointsSkipped];
   session.excludedLoads = [...excludedLoads];
   session.comparisonMapping = comparisonMapping;
   session.referenceStats = referenceStats;
@@ -2906,7 +2982,8 @@ onFile('open-session', async file => {
 });
 
 function currentReadiness() {
-  return issueReadiness(inputs, results, documents, expected, skippedLoads, excludedLoads);
+  const status = issueReadiness(inputs, results, documents, expected, skippedLoads, excludedLoads);
+  return progressiveIntake ? { ...status, ready:false, coverage:loadingCoverage(status.coverage,true) } : status;
 }
 
 function drawReadiness() {
@@ -2933,6 +3010,7 @@ function drawReadiness() {
   box.classList.toggle('ready', !shared && status.ready);
   const checks = [];
   if (blocker) checks.push(blocker);
+  if (progressiveIntake) checks.push('Drawing batches in progress. Completeness will be checked once they finish.');
   if (status.missingPdfs.length) checks.push(`Missing expected PDFs · ${status.missingPdfs.join(', ')}`);
   if (status.disconnected) checks.push(`PDFs to reconnect · ${status.disconnected}`);
   if (status.coverage.failed) checks.push(`Unresolved skips · ${status.coverage.failed} (see Skipped drawings)`);
@@ -2989,8 +3067,8 @@ function drawBulkControls(activeRows) {
     ...layouts.map(layout => new Option(layout.name, layout.name)));
   ui['bulk-template'].value = layouts.some(layout => layout.name === selected) ? selected : '';
   ui['bulk-count'].textContent = `${bulkSelection.size} selected`;
-  ui['select-visible'].disabled = busy || !activeRows.length || activeRows.every(row => bulkSelection.has(row));
-  ui['clear-selection'].disabled = busy || !bulkSelection.size;
+  ui['select-visible'].disabled = reviewBusy() || !activeRows.length || activeRows.every(row => bulkSelection.has(row));
+  ui['clear-selection'].disabled = reviewBusy() || !bulkSelection.size;
   ui['bulk-template'].disabled = busy || !bulkSelection.size;
   updateBulkActions();
 }
@@ -2998,7 +3076,7 @@ function drawBulkControls(activeRows) {
 function updateBulkActions() {
   ui['bulk-extract'].disabled = busy || sharedActive() || !bulkSelection.size || !ui['bulk-template'].value ||
     [...bulkSelection].some(row => !documents.has(row.input.key));
-  ui['bulk-confirm'].disabled = busy || ![...bulkSelection].some(row => !openIssues(row).length && !row.confirmed &&
+  ui['bulk-confirm'].disabled = reviewBusy() || ![...bulkSelection].some(row => !openIssues(row).length && !row.confirmed &&
     row.template && documents.has(row.input.key) && sharedWriteAllowed(row));
 }
 
@@ -3069,7 +3147,7 @@ async function persistCheckpoint() {
   lastCheckpointAt = Date.now();
   const version = checkpointVersion;
   try {
-    if (inputs.length || results.length || expected.length || previousInputs.length || skippedLoads.size || excludedLoads.size) await writeCheckpoint(snapshot());
+    if (progressiveIntake || inputs.length || results.length || expected.length || previousInputs.length || skippedLoads.size || excludedLoads.size) await writeCheckpoint(snapshot());
     else await clearCheckpoint();
   } catch {
     if (!checkpointWarning && version === checkpointVersion) {
@@ -3849,7 +3927,7 @@ async function recordDecision(row, issue, outcome, reason) {
 
 const reviewControls = createReviewControls({
   ui, cell, button, evidence: checkEvidence,
-  getResults: () => results, getCoverage: currentCoverage, getDocuments: () => documents, getBusy: () => busy,
+  getResults: () => results, getCoverage: currentCoverage, getDocuments: () => documents, getBusy: reviewBusy, getExportBusy: () => busy,
   isRowInScope: sharedScope, includePackItems: () => !sharedActive() || sharedReview.isLead, getExportInfo: sharedExportInfo,
   getCurrentKey: currentReviewKey, keyFor: queueKey, open: openCheck,
   retry(entry) {
@@ -3921,12 +3999,14 @@ sharedReview = createSharedReviewControls({
 ui['open-shared-review'].addEventListener('click', () => { if (!busy) void sharedReview.open(); });
 sharedReview.render();
 
-function drawCheckReview() {
+function drawCheckReview(keepDraft = false) {
   const panel = ui['check-review'];
   const row = currentCheck?.row;
   const issue = results.includes(row) ? row.issues.find(item => issueKey(row, item) === currentCheck.key) : null;
   panel.hidden = step !== 'review' || !issue || !sharedScope(row);
   if (panel.hidden) return;
+  if (keepDraft && panel.dataset.draftKey === queueKey(row, issue) && !row.error) return;
+  panel.dataset.draftKey = queueKey(row, issue);
   const decision = decisionFor(row, issue);
   const name = row.input.path || row.input.name;
   const connected = documents.has(row.input.key);
@@ -3967,7 +4047,7 @@ function drawCheckReview() {
   corrected.value = field ? valueOf(row, field.id) : '';
   correction.append(corrected);
   const correct = button(quick && reviewControls.mode === 'quick' ? 'Save correction & next' : 'Save correction', async () => {
-    if (!actionable || !field || busy) return;
+    if (!actionable || !field || reviewBusy()) return;
     const text = corrected.value.trim();
     if (text === valueOf(row, field.id)) return;
     if (sharedActive()) {
@@ -3989,7 +4069,7 @@ function drawCheckReview() {
     try { void runExtraction([row], availableTemplates()); }
     catch (error) { message(error.message); }
   });
-  corrected.addEventListener('input', () => { correct.disabled = !actionable || busy || corrected.value.trim() === valueOf(row, field?.id); });
+  corrected.addEventListener('input', () => { correct.disabled = !actionable || reviewBusy() || corrected.value.trim() === valueOf(row, field?.id); });
   correct.disabled = true;
   retrySheet.disabled = busy || !connected || sharedActive();
   const returnToLead = button('Return to lead', () => decide('return'));
@@ -4003,10 +4083,10 @@ function drawCheckReview() {
     if (wasQuick) moveReviewQueue();
   }
   function update() {
-    approve.disabled = busy || !actionable || (issue.blocking !== false && !reason.value.trim());
-    reject.disabled = busy || !actionable;
-    returnToLead.disabled = busy || !actionable || !reason.value.trim();
-    reopen.disabled = busy || !actionable;
+    approve.disabled = reviewBusy() || !actionable || (issue.blocking !== false && !reason.value.trim());
+    reject.disabled = reviewBusy() || !actionable;
+    returnToLead.disabled = reviewBusy() || !actionable || !reason.value.trim();
+    reopen.disabled = reviewBusy() || !actionable;
   }
   reason.addEventListener('input', update);
   update();

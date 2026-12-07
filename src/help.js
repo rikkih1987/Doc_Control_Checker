@@ -156,6 +156,7 @@ const stepHelp = {
   ]],
   files: ['Load and extract', [
     'Open Manage drawings to add or reconnect PDFs, filter the drawing set, and assign optional manual packages. The setup PDF stays outside the register.',
+    'Tick Extract in batches so I can review early before choosing PDFs. Review loaded drawings becomes available when the first batch is extracted.',
     'If the browser does not hand over a folder, use Stop waiting for folder and try Choose PDFs or Scan folder in app. Stop loading PDFs keeps any drawings already connected.',
     'DC Wizard uses the measured PDF dimensions, mapped size text and layout evidence to choose a title block layout. Re-extract loaded sheets after changing your layouts.',
   ]],
