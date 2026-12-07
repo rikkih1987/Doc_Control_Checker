@@ -68,12 +68,12 @@ def fig(y,key,note,cap=300):
  c.drawImage(ImageReader(str(path)),x,y-size[1],width=size[0],height=size[1],mask=None)
  return para(L,y-size[1]-7,note,usable,8.7,12,muted)-14
 def pair(y,left,right,note):
-    spans = [(left, usable*.48),(right, usable*.48)]
+    spans = [(left, usable*.73),(right, usable*.23)] if right == 'magnifier' else [(left, usable*.48),(right, usable*.48)]
     maxh = 0
     for index,(key,span) in enumerate(spans):
         path = root/'img'/f'{key}.jpg'
         with Image.open(path) as im: iw,ih = im.size
-        k = min(span/iw,178/ih)
+        k = min(span/iw,(230 if right == "magnifier" else 178)/ih)
         ww,hh = iw*k,ih*k
         x = L if index == 0 else R-ww
         c.setStrokeColor(color('#C8D9D3'));c.setLineWidth(.7)

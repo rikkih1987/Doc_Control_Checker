@@ -8,3 +8,6 @@ The PDF and application must describe the same workflow. If you change an app st
 4. Render and inspect all pages. Check the cover opens the standalone **workflow** page, not an old artifact, and verify the contents links, the edited workflow, and solo/shared steps against the build. Commit the guide source and PDF together.
 
 The generator uses {img key|caption} and {pair left right|caption} lines for screenshots. Update the capture script along with the guide if an app control it uses changes. Do not commit generated demo PDFs or the temporary screenshot directory.
+
+
+For a standalone OCR regression, run `python scripts/test-package-discovery.py` after the build. It creates fictional PDFs with native and raster labels, verifies that lookalikes are kept separate, and reloads a review backup. Set `DCW_FIXTURE_FONT` if DejaVuSans-Bold.ttf is in a different location.

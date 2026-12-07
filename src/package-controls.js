@@ -19,10 +19,10 @@ export function makePackageControls({ container, addButton, getPackages, getFiel
     if (isBusy() || document.getElementById('drawing-package-dialog')) return false;
     const packages = getPackages(), original = packages[index];
     if (!original && packages.length >= maxDrawingPackages) return false;
-    const draft = structuredClone(original ?? blankDrawingPackage());
+    const draft = structuredClone(original ?? { ...blankDrawingPackage(), discover:true, area:'' });
     const {dialog,body,footer,status,show} = createManagementDialog(
       original ? 'Edit drawing package' : 'Add drawing package',
-      'Choose a package name shared by Add PDFs and Review. Manual assignment and automatic matching can be used independently.',
+      'Read a label from drawings, create a manual package, or match known phrases. Grouping never changes a drawing check.',
       'drawing-package-dialog');
     const name = el('input');
     name.type = 'text';
@@ -36,15 +36,20 @@ export function makePackageControls({ container, addButton, getPackages, getFiel
       focus?.focus();
     };
     name.addEventListener('input', () => { draft.name = name.value; setError(); });
-    const mode = choices([['automatic','Automatic matching and optional manual assignment'],
-      ['manual','Manual assignment only']], draft.manualOnly ? 'manual' : 'automatic', value => {
-        draft.manualOnly = value === 'manual';
-        automatic.hidden = draft.manualOnly;
-        setError();
-      });
+    const mode = choices([
+      ['discover', 'Discover packages from drawings'],
+      ['manual','Manual assignment only'],
+      ['automatic','Match known phrases'],
+    ], draft.manualOnly ? 'manual' : draft.discover ? 'discover' : 'automatic', value => {
+      draft.manualOnly = value === 'manual';
+      draft.discover = value === 'discover';
+      if (draft.discover && ['page', 'titleBlock'].includes(draft.area)) draft.area = '';
+      if (value === 'automatic' && !draft.area) draft.area = 'page';
+      redrawMode();
+      setError();
+    });
     mode.setAttribute('aria-label','Assignment');
     const automatic = el('div');
-    automatic.hidden = Boolean(draft.manualOnly);
     const phraseCount = el('span', draft.phrases.length + ' matching phrases', 'hint');
     const phrases = action('Matching phrases…', () => {
       openListDialog({
@@ -67,18 +72,24 @@ export function makePackageControls({ container, addButton, getPackages, getFiel
     const areaHint = el('p','','hint');
     const editArea = action('Map or redraw package area…', map);
     const fieldAreas = getFieldAreas?.() ?? [];
-    const scopes = [['page', 'Whole page'], ['titleBlock', 'Mapped title block area'],
-      ...fieldAreas.map(([id,label]) => [id,'Field: ' + label])];
-    if (draft.area?.startsWith('field:') && !scopes.some(([id]) => id === draft.area))
-      scopes.push([draft.area, 'Selected field (not mapped in available layouts)']);
-    scopes.push(['custom','Draw a package area…']);
-    const scope = choices(scopes, draft.area, value => {
+    const scope = choices([], '', value => {
       if (value === 'custom' && !draft.regions?.length) {
         scope.value = draft.area;
         map();
       } else { draft.area = value; redrawArea(); setError(); }
     });
     scope.setAttribute('aria-label','Look in');
+    function redrawScope() {
+      const scopes = draft.discover
+        ? [['', 'Choose a mapped field or draw an area']]
+        : [['page', 'Whole page'], ['titleBlock', 'Mapped title block area']];
+      scopes.push(...fieldAreas.map(([id,label]) => [id,'Field: '+label]));
+      if (draft.area?.startsWith('field:') && !scopes.some(([id]) => id === draft.area))
+        scopes.push([draft.area, 'Selected field (not mapped in available layouts)']);
+      scopes.push(['custom','Draw a package area…']);
+      scope.replaceChildren(...scopes.map(([id,label]) => new Option(label,id)));
+      redrawArea();
+    }
     function redrawArea() {
       scope.value = draft.area;
       const mapped = draft.regions?.map(region => region.layout).join(', ');
@@ -92,35 +103,57 @@ export function makePackageControls({ container, addButton, getPackages, getFiel
       try { onMapArea(draft, () => { redrawArea(); setError(); }, () => dialog.open && getPackages() === packages); }
       catch (error) { setError(error.message,scope); }
     }
+    const knownPhraseMode = field('Match', choices([['any','Any of the phrases'],['all','All of the phrases']], draft.match, value => { draft.match = value; }));
+    const discoveryHelp = el('p','Select a field or draw tightly around the package label. DC Wizard creates a package for each distinct value. Blank or unreadable values stay unpackaged.','hint');
     settings.append(
-      field('Match', choices([['any','Any of the phrases'],['all','All of the phrases']], draft.match, value => { draft.match = value; })),
-      field('Read from', choices([['auto','Auto: PDF text, then OCR'],['text','PDF text only'],['ocr','OCR only']], draft.source, value => { draft.source = value; })),
+      knownPhraseMode, discoveryHelp,
+      field('Read from', choices([['auto','Auto: PDF / SHX text, then OCR'],['text','PDF / SHX text only'],['ocr','OCR only']], draft.source, value => { draft.source = value; })),
       field('Look in',scope),areaHint,editArea,
     );
-    redrawArea();
     automatic.append(phrasePanel,settings);
-    body.append(field('Package name (required)',name),field('Assignment',mode),automatic);
+    const nameField = field('Package name (required)',name);
+    body.append(field('Assignment',mode),nameField,automatic);
+    function redrawMode() {
+      automatic.hidden = Boolean(draft.manualOnly);
+      phrasePanel.hidden = knownPhraseMode.hidden = Boolean(draft.discover);
+      discoveryHelp.hidden = !draft.discover;
+      nameField.firstChild.textContent = draft.discover ? 'Source name (optional)' : 'Package name (required)';
+      name.placeholder = draft.discover ? 'e.g. Zone from title block' : 'e.g. Structural steel or Level 02';
+      redrawScope();
+    }
+    redrawMode();
     function close() { dialog.close(); }
     dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
     function save() {
       if (isBusy() || getPackages() !== packages) return setError('The active project changed. Close this dialog and reopen it.');
       try {
-        const [validated] = parseDrawingPackages([draft]);
-        if (packages.some((pkg,i) => i !== index && packageKey(String(pkg.name ?? '')) === packageKey(validated.name)))
+        function alreadyUsed(label) {
+          return packages.some((pkg,i) => i !== index && packageKey(String(pkg.name ?? '')) === packageKey(label));
+        }
+        let label = draft.name;
+        if (draft.discover && !label.trim()) {
+          const fieldLabel = fieldAreas.find(([id]) => id === draft.area)?.[1];
+          const base = fieldLabel ? ('From '+fieldLabel).slice(0,72) : 'From drawn package area';
+          label = base;
+          let suffix = 1;
+          while (alreadyUsed(label)) label = base+' '+(++suffix);
+        }
+        const [validated] = parseDrawingPackages([{ ...draft, name:label }]);
+        if (alreadyUsed(validated.name))
           throw new Error('This package name already exists. Give each package a different name.');
         if (original) packages[index] = validated; else packages.push(validated);
         close();
         commit();
         container.children[original ? index : packages.length - 1]?.querySelector('button')?.focus();
       } catch (error) {
-        setError(error.message, !draft.name.trim() || /already exists/.test(error.message) ? name :
+        setError(error.message, (!draft.discover && !draft.name.trim()) || /already exists/.test(error.message) ? name :
           /phrase/.test(error.message) ? phrases : /area/.test(error.message) ? scope : undefined);
       }
     }
     name.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); save(); } });
     footer.append(action('Cancel',close),action('Save package',save,'primary'));
     show();
-    setError(initialError,name);
+    setError(initialError,draft.discover ? scope : name);
     return true;
   }
   function showValidation() {
@@ -146,14 +179,16 @@ export function makePackageControls({ container, addButton, getPackages, getFiel
     const rows = packages.map((pkg,index) => {
       const card = el('div','','management-summary drawing-package');
       const name = pkg.name || 'Package ' + (index+1) + ' (name required)';
+      const area = pkg.area === 'custom' ? 'Drawn area' : pkg.area === 'titleBlock' ? 'Title block' :
+        getFieldAreas?.().find(([id]) => id === pkg.area)?.[1] ?? (pkg.area?.startsWith('field:') ? 'Mapped field' : 'Whole page');
       const summary = el('span', pkg.manualOnly ? 'Manual assignment only' :
-        pkg.phrases.length + ' matching phrase(s) · ' + (pkg.area === 'custom' ? 'Drawn area' : pkg.area === 'titleBlock' ? 'Title block' : pkg.area?.startsWith('field:') ? 'Mapped field' : 'Whole page'), 'hint');
+        (pkg.discover ? 'Discover from labels' : pkg.phrases.length + ' matching phrase(s)') + ' · ' + area, 'hint');
       const change = action('Edit package…', () => editor(index));
       change.setAttribute('aria-label','Edit drawing package ' + name);
       const remove = action('Remove package', () => { if (!isBusy()) { packages.splice(index,1); commit(); addButton.focus(); } }, 'destructive-action');
       remove.setAttribute('aria-label','Remove drawing package ' + name);
       change.disabled = remove.disabled = disabled;
-      card.append(el('strong','Package: ' + name),summary,change,remove);
+      card.append(el('strong',(pkg.discover ? 'Discovery source: ' : 'Package: ') + name),summary,change,remove);
       return card;
     });
     container.replaceChildren(...(rows.length ? rows : [el('p','No packages configured. Drawings can still be reviewed normally.','hint')]));

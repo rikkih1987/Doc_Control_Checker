@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 from playwright.sync_api import sync_playwright, expect
 from reportlab.pdfgen.canvas import Canvas
@@ -93,6 +94,27 @@ def run():
   page.locator('#setup-pdf').set_input_files(file1)
   expect(page.locator('#sheet')).to_be_visible(timeout=10000)
   shot('setup')
+  sheet=page.locator('#regions')
+  expect(sheet).to_have_class(re.compile(r'\bediting\b'))
+  bounds=sheet.bounding_box()
+  page.mouse.move(bounds['x']+bounds['width']*.635,bounds['y']+bounds['height']*.754)
+  lens=page.locator('#capture-loupe')
+  expect(lens).to_have_attribute('data-render','detail')
+  # A real PDF crop must have rendered more than just its white background.
+  assert lens.locator('canvas').evaluate('''(canvas) => {
+   const rgba=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+   for(let i=0;i<rgba.length;i+=4) if(rgba[i]<90 && rgba[i+1]<90 && rgba[i+2]<90) return true;
+   return false;
+  }''')
+  shot('magnifier','#capture-loupe')
+  page.mouse.move(12,12)
+  expect(lens).to_be_hidden()
+  expect(lens).not_to_have_attribute('data-render','detail')
+  # A queued update must not resurrect the lens after a fast exit.
+  page.mouse.move(bounds['x']+bounds['width']*.64,bounds['y']+bounds['height']*.754)
+  page.mouse.move(12,12)
+  page.wait_for_timeout(165)
+  expect(lens).to_be_hidden()
   click('Manage project')
   d=page.locator('#manage-project-dialog')
   shot('manage','#manage-project-dialog')
@@ -131,6 +153,11 @@ def run():
   page.locator('#drawing-packages-settings > summary').click()
   click('Add package')
   package=page.locator('#drawing-package-dialog')
+  expect(package.get_by_label('Assignment')).to_have_value('discover')
+  expect(package.get_by_role('button',name='Matching phrases…')).to_be_hidden()
+  click('Save package',package)
+  expect(package.get_by_role('status')).to_contain_text('choose a mapped field')
+  package.get_by_label('Assignment').select_option('manual')
   click('Save package',package)
   expect(package.get_by_role('status')).to_contain_text('enter a name')
   package.get_by_label('Package name (required)').fill('Structures')
@@ -156,8 +183,13 @@ def run():
   click('Save package area',area)
   expect(look).to_have_value('custom')
   look.select_option('field:title')
+  click('Save package',package)
+  click('Add package')
+  expect(package.get_by_label('Assignment')).to_have_value('discover')
+  package.get_by_label('Look in',exact=True).select_option('field:status')
   shot('package','#drawing-package-dialog')
   click('Save package',package)
+  expect(page.get_by_text('Discovery source: From Status / suitability',exact=True)).to_be_visible()
   expect(role('Apply project rules')).to_be_enabled()
   page.locator('#next-files').click()
   blocker=page.get_by_role('dialog',name='Resolve before continuing')
@@ -192,7 +224,8 @@ def run():
   expect(page.locator('#results-title')).to_be_visible(timeout=25000)
   page.locator('#step-files').click()
   click('Manage drawings')
-  expect(manager.get_by_text('Automatic: Structures',exact=True)).to_have_count(2)
+  expect(manager.get_by_text('Automatic: Structures, S2',exact=True)).to_be_visible()
+  expect(manager.get_by_text('Automatic: Structures, S3',exact=True)).to_be_visible()
   click('Done',manager)
   page.locator('#step-verification').click()
   section=page.locator('#drawing-packages-settings')
@@ -206,7 +239,7 @@ def run():
   page.locator('#step-files').click()
   click('Manage drawings')
   manager.get_by_role('combobox',name='Drawing package').select_option(label='Zone A')
-  expect(manager.get_by_text('Automatic: Structures',exact=True)).to_be_visible()
+  expect(manager.get_by_text('Automatic: Structures, S2',exact=True)).to_be_visible()
   expect(manager.get_by_text('Manual: Zone A',exact=True)).to_be_visible()
   manager.get_by_role('combobox',name='Drawing package').select_option('')
   manager.get_by_role('checkbox',name='Select '+file1.name,exact=True).check()
@@ -214,7 +247,8 @@ def run():
   manager.get_by_label('Manual package name').fill('Zone A')
   click('Remove manual package',manager)
   expect(manager.get_by_text('Manual: Zone A',exact=True)).to_have_count(0)
-  expect(manager.get_by_text('Automatic: Structures',exact=True)).to_have_count(2)
+  expect(manager.get_by_text('Automatic: Structures, S2',exact=True)).to_be_visible()
+  expect(manager.get_by_text('Automatic: Structures, S3',exact=True)).to_be_visible()
   click('Assign package',manager)
   expect(manager.get_by_text('Manual: Zone A',exact=True)).to_be_visible()
   click('Done',manager)

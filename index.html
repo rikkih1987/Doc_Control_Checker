@@ -172,7 +172,7 @@
                 </fieldset>
                   <details class="section-card" id="drawing-packages-settings">
                     <summary class="section-heading">Drawing packages</summary>
-                    <p class="hint">Create packages for manual assignment in Add PDFs or automatic matching from PDF text and OCR. A drawing can join several packages; grouping never affects check results.</p>
+                    <p class="hint">Read a mapped label to discover packages automatically, or create labels for manual assignment in Add PDFs. A drawing can join several packages; grouping never affects check results.</p>
                     <div id="drawing-package-list"></div>
                     <div class="actions"><button id="add-drawing-package" type="button">Add package</button><button id="reclassify-drawing-packages" type="button">Refresh package groups</button></div>
                     <p class="hint">Apply project rules to make these names available in Manage drawings. Refresh package groups updates automatic matches without changing manual assignments or review decisions.</p>
@@ -227,6 +227,7 @@
           </div>
           <div id="shared-review-tools"></div>
           <p id="review-in-progress" class="register-note hint" role="status" hidden>Drawing batches are still loading. Review available sheets now. Later PDFs can add checks such as duplicate drawing numbers; export and final readiness wait until processing ends.</p>
+          <div class="actions"><button type="button" id="review-package-lookalikes" hidden>Review possible package lookalikes</button></div>
           <p id="package-grouping-status" class="register-note hint" role="status" hidden>Package rules changed. In Step 2, choose Refresh package groups to regroup connected drawings without clearing reviews.</p>
           <div id="review-counts" class="review-counts" aria-label="Issue summary"></div>
           <nav class="review-modes" aria-label="Review views">

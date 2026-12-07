@@ -1,16 +1,17 @@
+import { packageKey } from './drawing-manager-model.js';
 import { canonical, reviewFields, valueOf } from './checks.js';
 import { decisionFor } from './review-decisions.js';
 
 export const reviewPageSize = 50;
 export const reviewUnpackaged = 'unpackaged';
-export const reviewPackageValue = name => `package:${name}`;
+export const reviewPackageValue = name => `package:${packageKey(name)}`;
 export const reviewPackageLabel = name => canonical(name) === 'UNPACKAGED' ? `${name} (package)` : name;
 
 export function reviewPackageNames(row) {
   const names = new Map();
   for (const raw of Array.isArray(row.packages) ? row.packages : []) {
     const name = typeof raw === 'string' ? raw.trim() : '';
-    const key = canonical(name);
+    const key = packageKey(name);
     if (key && !names.has(key)) names.set(key, name);
   }
   return [...names.values()].sort(compareReviewText);

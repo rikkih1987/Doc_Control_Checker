@@ -1,4 +1,4 @@
-export const packageKey = name => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase();
+export const packageKey = name => name.normalize('NFC').trim().replace(/\s+/g, ' ').toUpperCase();
 export const manualPackageLimit = 50;
 
 export function combinePackageNames(...lists) {
@@ -13,9 +13,10 @@ export function combinePackageNames(...lists) {
   return [...names.values()];
 }
 
-export function setAutomaticPackages(row, automatic) {
-  row.automaticPackages = automatic;
-  row.packages = combinePackageNames(automatic, row.input.manualPackages);
+export function setAutomaticPackages(row, automatic, discoveries = row.packageDiscoveries) {
+  row.packageDiscoveries = discoveries;
+  row.automaticPackages = combinePackageNames(automatic);
+  row.packages = combinePackageNames(row.automaticPackages, row.input.manualPackages);
 }
 
 export function drawingManagerRows(inputs, connected, rows, problems, filenameIssue) {

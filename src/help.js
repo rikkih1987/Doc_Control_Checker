@@ -144,13 +144,13 @@ export function installHelp() {
 
 const stepHelp = {
   template: ['Map your layout', [
-    'Choose a representative setup PDF and map the title-block fields. The magnifier sits below and to the left of the pointer where there is room.',
+    'Choose a representative setup PDF and map the title-block fields. Pause over fine text to sharpen the magnifier. This only changes the preview, not OCR.',
     'Map the printed sheet size on each layout and choose its expected size, or use the saved PDF dimensions. Run Test setup drawing to see what each crop reads.',
     'Use Drawing checks to choose required fields and validation rules. Manage export columns in Review.',
   ]],
   verification: ['Configure drawing checks', [
     'Choose Add check and select an extracted field, PDF filename or measured PDF size. Build the rule and try a test value on the same card.',
-    'In Drawing packages, Look in can use an existing mapped field or a separate box drawn on the setup PDF. Either scope groups drawings without adding checks.',
+    'Discover drawing packages from a mapped field or a separate drawn label area. No phrases are needed. Possible OCR lookalikes are kept separate and flagged in Review.',
     'Use a segmented format for drawing numbers with linked rules, optional suffixes and separators. Add allowed-value checks for codes such as revision or suitability.',
     'Choose the reference workbook, map its worksheet, rows and columns, and check the preview. Step 5 uses that workbook automatically. Save the profile to reuse the mapping on later runs.',
     'Drawing number masks are optional. S-MY#-####@-#.# matches S-MY2-2022A-6.1. Leave it blank if the project has no fixed format.',

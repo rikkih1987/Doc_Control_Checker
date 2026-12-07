@@ -1,4 +1,5 @@
 import { loadingCoverage, queueDrawingExtraction, runDrawingBatches } from './drawing-batches.js';
+import { loupeCrop } from './capture-loupe.js';
 import { runPdfIntake } from './pdf-intake.js';
 import { openDrawingManager } from './drawing-manager.js';
 import { combinePackageNames, drawingManagerRows, manualPackageLimit, packageKey, setAutomaticPackages } from './drawing-manager-model.js';
@@ -18,7 +19,7 @@ import { fetchReferenceFile, referenceAddress } from './reference-link.js';
 import { makeManageExports } from './manage-exports.js';
 import { makePackageControls } from './package-controls.js';
 import { openPackageAreaDialog } from './package-area-dialog.js';
-import { packageAreaOptions, packageLayoutKey } from './drawing-packages.js';
+import { packageAreaOptions, packageLayoutKey, packageLookalikes } from './drawing-packages.js';
 import { makeDrawingCheckBuilder } from './check-builder.js';
 import { compareAgainstReference, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
@@ -100,6 +101,7 @@ let activeField = fields[0].id;
 let selectedResult;
 let drawing;
 let loupeFrame = 0;
+let loupeTimer, loupeDetailTask;
 let previewRevision = 0;
 let previewTask;
 let previewPage;
@@ -354,7 +356,9 @@ function updateControls() {
   ui['pan-mode'].disabled = reviewBusy() || !hasPage;
   ui['pan-mode'].setAttribute('aria-pressed', String(panMode));
   ui.preview.classList.toggle('pannable', hasPage && canPan);
-  ui.regions.classList.toggle('editing', Boolean(step === 'template' && setupReady && activeField && !busy && !panMode));
+  const mapping = Boolean(step === 'template' && setupReady && activeField && !busy && !panMode);
+  ui.regions.classList.toggle('editing', mapping);
+  if (!mapping && !ui['capture-loupe'].hidden) hideLoupe();
   ui['previous-pdfs'].disabled = busy || sharedActive() || (!previousInputs.length && !templates.length && !Object.keys(template.boxes).length);
   ui['restore-checkpoint'].disabled = ui['clear-checkpoint'].disabled = busy || sharedActive();
 }
@@ -465,6 +469,7 @@ function drawRegions() {
 }
 
 function resizeSheet() {
+  hideLoupe();
   ui.sheet.style.setProperty('--sheet-width', `${zoom * 100}%`);
   updateControls();
   schedulePreview();
@@ -847,10 +852,11 @@ ui['open-drawing-manager'].addEventListener('click', () => {
       snapshot() {
         const coverage = currentCoverage();
         const rows = drawingManagerRows(inputs,documents,results,coverage.items,name => filenameCheck(name,rules));
-        const packages = combinePackageNames(rules.drawingPackages?.map(rule => rule.name),
+        const configuredPackages = rules.drawingPackages?.filter(rule => !rule.discover).map(rule => rule.name) ?? [];
+        const packages = combinePackageNames(configuredPackages,
           [...new Set(rows.flatMap(row => row.manual.concat(row.auto)))])
           .sort((a,b) => a.localeCompare(b));
-        return {rows,packages,configuredPackages:rules.drawingPackages?.map(rule => rule.name) ?? [],shared:sharedActive(),canReset:canResetFailedIntake(),singlePage:requiresSinglePage(rules)};
+        return {rows,packages,configuredPackages,shared:sharedActive(),canReset:canResetFailedIntake(),singlePage:requiresSinglePage(rules)};
       },
     },
     preview:input => { const entry = documents.get(input.key); if (entry) void showPage(entry,1); },
@@ -865,7 +871,7 @@ function editManualPackages(selection,rawName,remove) {
   const label = combinePackageNames([rawName])[0];
   if (!label) throw new Error('Enter a package name of up to 80 characters.');
   const key = packageKey(label);
-  const name = rules.drawingPackages?.find(rule => packageKey(rule.name) === key)?.name ??
+  const name = rules.drawingPackages?.find(rule => !rule.discover && packageKey(rule.name) === key)?.name ??
     inputs.flatMap(input => input.manualPackages ?? []).find(name => packageKey(name) === key) ?? label;
   const changed = inputs.filter(input => selection.has(input.key) &&
     Boolean(input.manualPackages?.some(item => packageKey(item) === key)) === remove);
@@ -929,47 +935,92 @@ function moveBox(event) {
   drawRegions();
 }
 
-function hideLoupe() {
+function cancelLoupeWork() {
   cancelAnimationFrame(loupeFrame);
-  ui['capture-loupe'].hidden = true;
+  clearTimeout(loupeTimer);
+  const task = loupeDetailTask;
+  loupeDetailTask = undefined;
+  task?.cancel();
+}
+
+function hideLoupe() {
+  cancelLoupeWork();
+  const lens = ui['capture-loupe'];
+  lens.hidden = true;
+  delete lens.dataset.render;
 }
 
 function updateLoupe(event) {
-  if (!ui.regions.classList.contains('editing') || (event.pointerType === 'touch' && !drawing)) return;
+  if (!ui.regions.classList.contains('editing') || (event.pointerType === 'touch' && !drawing)) {
+    hideLoupe();
+    return;
+  }
   const preview = ui.preview.getBoundingClientRect();
   if (event.clientX < preview.left || event.clientX > preview.right ||
       event.clientY < preview.top || event.clientY > preview.bottom) {
     hideLoupe();
     return;
   }
-  cancelAnimationFrame(loupeFrame);
+  cancelLoupeWork();
   loupeFrame = requestAnimationFrame(() => {
-    const page = ui['page-canvas'];
+    const previewCanvas = ui['page-canvas'];
     const sheet = ui.sheet.getBoundingClientRect();
-    if (!sheet.width || !sheet.height || !page.width) { hideLoupe(); return; }
+    if (!previewCanvas.width || !previewCanvas.height) { hideLoupe(); return; }
     const lens = ui['capture-loupe'];
     const canvas = ui['loupe-canvas'];
     const context = canvas.getContext('2d');
     const diameter = 144;
-    const x = event.clientX - sheet.left, y = event.clientY - sheet.top;
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    const span = (diameter - 2) / 3;
-    const sx = (x - span / 2) * page.width / sheet.width;
-    const sy = (y - span / 2) * page.height / sheet.height;
-    context.drawImage(page, sx, sy, span * page.width / sheet.width, span * page.height / sheet.height,
-      0, 0, canvas.width, canvas.height);
+    const crop = loupeCrop(sheet.width, sheet.height, event.clientX - sheet.left, event.clientY - sheet.top, (diameter - 2) / 3);
+    if (!crop) { hideLoupe(); return; }
+    const { box, target } = crop;
+    const [dx, dy, dw, dh] = [target.x * canvas.width, target.y * canvas.height,
+      target.width * canvas.width, target.height * canvas.height];
+    const clear = () => {
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    };
+    clear();
+    context.drawImage(previewCanvas, box.x * previewCanvas.width, box.y * previewCanvas.height,
+      box.width * previewCanvas.width, box.height * previewCanvas.height, dx, dy, dw, dh);
     const gap = 22;
     lens.style.left = Math.max(4, Math.min(window.innerWidth - diameter - 4,
       event.clientX >= diameter + gap + 4 ? event.clientX - gap - diameter : event.clientX + gap)) + 'px';
     lens.style.top = Math.max(4, Math.min(window.innerHeight - diameter - 4,
       event.clientY + gap + diameter + 4 <= window.innerHeight ? event.clientY + gap : event.clientY - gap - diameter)) + 'px';
+    lens.dataset.render = 'preview';
     lens.hidden = false;
+
+    // Keep the prompt bitmap while moving; after a pause render just the
+    // 2x lens-sized crop from the PDF. This never invokes OCR or reads a new file.
+    const page = previewPage, revision = previewRevision;
+    if (!page) return;
+    loupeTimer = setTimeout(async () => {
+      if (lens.hidden || busy || !ui.regions.classList.contains('editing') ||
+          previewPage !== page || previewRevision !== revision) return;
+      const detail = document.createElement('canvas');
+      let task;
+      try {
+        task = renderRegionPreview(page, detail, box, Math.max(1, Math.ceil(Math.max(dw, dh))));
+        loupeDetailTask = task;
+        await task.promise;
+        if (loupeDetailTask !== task || lens.hidden || busy || !ui.regions.classList.contains('editing') ||
+            previewPage !== page || previewRevision !== revision) return;
+        clear();
+        context.drawImage(detail, dx, dy, dw, dh);
+        lens.dataset.render = 'detail';
+      } catch {
+        // A superseded render or unreadable crop leaves the instant preview in place.
+      } finally {
+        if (loupeDetailTask === task) loupeDetailTask = undefined;
+        detail.width = detail.height = 0;
+      }
+    }, 125);
   });
 }
 
 ui.regions.addEventListener('pointermove', event => { moveBox(event); updateLoupe(event); });
 ui.regions.addEventListener('pointerleave', hideLoupe);
+window.addEventListener('blur', hideLoupe);
 ui.preview.addEventListener('scroll', hideLoupe, { passive: true });
 ui.regions.addEventListener('pointerup', event => {
   if (!drawing || event.pointerId !== drawing.pointerId) return;
@@ -1542,10 +1593,10 @@ ui['project-form'].addEventListener('submit', event => {
     const automaticRules = value => (value.drawingPackages ?? []).filter(pkg => !pkg.manualOnly);
     if (results.length && JSON.stringify(automaticRules(next)) !== JSON.stringify(automaticRules(rules))) {
       packageRunNeeded = true;
-      for (const row of results) setAutomaticPackages(row,[]);
+      for (const row of results) setAutomaticPackages(row,[],[]);
     }
     rules = next;
-    if (!automaticRules(rules).length) { for (const row of results) setAutomaticPackages(row,[]); packageRunNeeded = false; }
+    if (!automaticRules(rules).length) { for (const row of results) setAutomaticPackages(row,[],[]); packageRunNeeded = false; }
     const persistent = storeSettings();
     refresh();
     message(packageRunNeeded ? 'Project rules applied. Use Refresh package groups to update the drawings already extracted.' :
@@ -1705,9 +1756,10 @@ async function readTimedSheet(entry, target, candidates, chosen, batch, isolated
 }
 
 async function groupDrawing(row, entry, batch) {
+  row.packageDiscoveries = [];
   if (row.error || !entry || !rules.drawingPackages?.some(pkg => !pkg.manualOnly)) return [];
   try {
-    return await withDrawingDeadline(async signal => {
+    const classification = await withDrawingDeadline(async signal => {
       const lease = await acquirePdf(entry,signal);
       try {
         const page = await lease.pdf.getPage(row.number);
@@ -1718,6 +1770,8 @@ async function groupDrawing(row, entry, batch) {
           () => batch.get(signal), signal, { resetOcr: () => batch.reset() });
       } finally { lease.release(); }
     }, 12_000);
+    row.packageDiscoveries = classification.discoveries;
+    return classification.names;
   } catch {
     batch.reset();
     return [];
@@ -1736,14 +1790,14 @@ ui['reclassify-drawing-packages'].addEventListener('click', async () => {
   try {
     beginDrawingProgress('Package grouping', connected.length || 1);
     if (!rules.drawingPackages?.length) {
-      for (const row of results) setAutomaticPackages(row,[]);
+      for (const row of results) setAutomaticPackages(row,[],[]);
     } else {
       for (const [index, row] of connected.entries()) {
         message(`Grouping ${index + 1} of ${connected.length} · ${row.input.name}`);
         setAutomaticPackages(row,await groupDrawing(row, documents.get(row.input.key), batch));
         ui.progress.value = index + 1;
       }
-      if (packageRunNeeded) for (const row of results) if (!documents.has(row.input.key)) setAutomaticPackages(row,[]);
+      if (packageRunNeeded) for (const row of results) if (!documents.has(row.input.key)) setAutomaticPackages(row,[],[]);
     }
     const disconnected = rules.drawingPackages?.length ? results.filter(row => !row.error && !documents.has(row.input.key)).length : 0;
     packageRunNeeded = Boolean(disconnected);
@@ -1985,6 +2039,7 @@ function drawingDetailRow(row, span, detailId) {
     fields.append(item);
   };
   add('Source PDF', row.input.path || row.input.name);
+  if (row.packageDiscoveries?.length) add('Discovered packages', row.packageDiscoveries.map(({label, source}) => `${label} · ${source}`).join(' | '));
   add('Page', String(row.number));
   add('Title block layout', row.template?.name ?? 'Unassigned');
   if (row.packages?.length) add('Drawing packages', row.packages.join(', '));
@@ -2019,12 +2074,49 @@ function drawingDetailRow(row, span, detailId) {
   return mark;
 }
 
+ui['review-package-lookalikes'].addEventListener('click', () => {
+  const lookalikes = packageLookalikes(results.filter(sharedScope));
+  if (!lookalikes.length) return;
+  const { dialog, body, footer, close, show } = createManagementDialog(
+    'Possible package lookalikes',
+    'These distinct labels look similar and at least one was read by OCR. They are kept separate and do not affect drawing checks.',
+    'package-lookalikes-dialog');
+  body.append(el('p','Open an example to verify the PDF. If needed, correct the source label and re-extract, or add a manual package in Manage drawings. Manual tags do not replace automatic matches.','hint'));
+  for (const { rule, labels } of lookalikes.slice(0,50)) {
+    const category = el('section', '', 'section-card');
+    category.append(el('h3',rule));
+    for (const { label, count, examples } of labels.slice(0,20)) {
+      const line = el('div', '', 'management-summary');
+      line.append(el('strong',label), el('span',`${count} sheet${count === 1 ? '' : 's'}`,'hint'));
+      for (const { row, source } of examples) {
+        const name = valueOf(row, 'number') || row.input.name;
+        line.append(action(`View ${name} · ${source}`, () => {
+          dialog.close();
+          selectedRow = row;
+          setStep('sheet');
+        }, 'value-link'));
+      }
+      category.append(line);
+    }
+    if (labels.length > 20) category.append(el('p',`${labels.length - 20} further labels; use the package filter in Review to see them.`,'hint'));
+    body.append(category);
+  }
+  if (lookalikes.length > 50) body.append(el('p',`Showing 50 of ${lookalikes.length} similar-label groups.`,'hint'));
+  close.addEventListener('click', () => dialog.close());
+  footer.append(action('Done', () => dialog.close(),'primary'));
+  show();
+});
+
 function drawRegister() {
   if (step !== 'review') return;
   reviewControls.render();
   ui['review-package-label'].hidden = !rules.drawingPackages?.length && !results.some(row => row.packages?.length);
   ui['package-grouping-status'].hidden = !packageRunNeeded;
   const visibleRows = results.filter(sharedScope);
+  const advisory = ui['review-package-lookalikes'];
+  const lookalikes = packageLookalikes(visibleRows);
+  advisory.hidden = !lookalikes.length;
+  if (lookalikes.length) advisory.textContent = `Review possible package lookalikes (${lookalikes.length})`;
   const disconnectedCount = sharedActive() && !sharedReview.isLead
     ? new Set(visibleRows.filter(row => !documents.has(row.input.key)).map(row => row.input.key)).size
     : inputs.filter(input => !documents.has(input.key)).length;

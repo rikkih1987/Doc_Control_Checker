@@ -3,10 +3,10 @@ Start with a reusable profile and a representative PDF. This is where you manage
 
 1. **Create or import a project profile.** In **Manage project → Profiles**, choose **New profile** or **Import profile**. Open an existing saved profile from **Choose profile**. Archiving hides it without changing an open review; deleting an unused archived profile removes only the browser entry, not exported files.
 2. **Open a setup drawing.** Choose **Choose setup PDF** and use a representative sheet. The setup drawing is for mapping; it is not automatically part of the drawing set.
-3. **Map the evidence.** Select **Set title block area** and drag around the block. Select each named field in **Mapped fields & OCR**, then draw a tight box around its value. Map drawing number, title, revision and status first. Add custom fields when needed.
+3. **Map the evidence.** Select **Set title block area** and drag around the block. Select each named field in **Mapped fields & OCR**, then draw a tight box around its value. Map drawing number, title, revision and status first. Pause over small text for a sharper magnifier. This does not change OCR. Add custom fields when needed.
 4. **Test and save.** Use **Test setup drawing** and check the values against the PDF. Correct the box or its reading mode if necessary. Save the layout and **Save profile** to keep it reusable. Repeat for each materially different title block or orientation.
 
-{img setup|An actual setup screen with synthetic Riverside Works data.}
+{pair setup magnifier|Project setup and a PDF detail rendered directly in the magnifier when the pointer pauses.}
 
 > **Vandelay starter:** Import the base profile or just the milestone variant you need from [Vandelay profiles](https://github.com/rikkih1987/Doc_Control_Checker/tree/main/ZZ_Documents/Vandelay). Its capture boxes are intentionally blank. Map the phase/status and revision history as well as number, title and revision.
 
@@ -25,12 +25,12 @@ Checks determine which issues reviewers see. A new profile starts without checks
 # Drawing packages
 Packages group drawings for filtering and assignment. They do not change which checks pass or fail.
 
-1. In **Drawing checks → Drawing packages**, select **Add package** to open the editor. Enter a unique name, such as Structures or Zone A. For a manual-only group, choose **Manual assignment only** and skip the matching settings.
-2. Open **Matching phrases**. Add one phrase or use **Paste list**, preview the recognized entries, then select **Save phrases**.
-3. Under **Look in**, pick **Whole page**, **Mapped title block area** or a named **Field:** already mapped in Project setup. For a separate crop, choose **Draw a package area…**, drag a box on the setup PDF and select **Save package area**. Map it for each layout you use. Layouts without a mapped area or field are skipped.
-4. Match **Any** or **All** phrases. Choose **Auto** for PDF text with OCR fallback, **PDF text only**, or **OCR only** for image text. Choose **Save package**, then **Apply project rules** to share the catalogue with Add PDFs. For already-extracted drawings, **Refresh package groups** updates automatic matches without changing manual assignments or review decisions.
+1. In **Drawing checks → Drawing packages → Add package**, leave **Discover packages from drawings** selected. You don’t enter phrases or list the packages in advance.
+2. Under **Look in**, choose a mapped **Field**, such as Zone or Phase. Or choose **Draw a package area…**, draw tightly around the label, and save the area for each layout you use.
+3. Leave **Auto** to use PDF/SHX text first, then OCR. Choose **Save package**, then **Apply project rules**. Extract the drawings or choose **Refresh package groups** for PDFs already connected. Manual assignments and review decisions are kept.
+4. In **Review**, filter by the discovered labels. Blank or unreadable values stay unpackaged. If **Review possible package lookalikes** appears, inspect the examples. The tool never merges similar labels automatically.
 
-{pair package package-area|The package editor is on the left. A separate PDF area on the right searches only the marked rectangle.}
+{pair package package-area|Choose a mapped field or draw a separate label area. Neither option adds a drawing check.}
 
 > **Keep the terms distinct:** A drawing set is the PDFs for this review. Packages are groups inside that set. An expected list checks that specific PDF files are present.
 

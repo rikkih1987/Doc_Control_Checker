@@ -1,3 +1,4 @@
+import { combinePackageNames, packageKey } from './drawing-manager-model.js';
 import { editLiveTeam } from './review-team.js';
 import { canLead, leadRole, normaliseProfileTeam, roleLabel, validateTeam } from './team-model.js';
 import { openIssues } from './review-decisions.js';
@@ -349,12 +350,12 @@ export function createSharedReviewControls({
     box.append(node('h3', 'Assignments'),
       node('p', 'Reassigning moves the drawing out of the previous reviewer’s queue at the next sync. Saved decisions stay on the drawing. Wait for reviewers to sync before moving work they are actively reviewing.', 'hint'));
     const rows = getRows();
-    const options = [...new Set(rows.flatMap(row => Array.isArray(row.packages) ? row.packages : []))].sort();
-    const scopePackage = chosenPackage && chosenPackage !== '@none' && !options.includes(chosenPackage) ? '' : chosenPackage;
+    const options = combinePackageNames(rows.flatMap(row => Array.isArray(row.packages) ? row.packages : [])).sort();
+    const scopePackage = chosenPackage === '@none' ? '@none' : options.find(name => packageKey(name) === packageKey(chosenPackage)) ?? '';
     const filtered = rows.filter(row => {
       const pack = row.packages ?? [];
       const name = [lens(row), row.input.name, valueOf(row, 'title'), ...(pack ?? []), memberName(state,state.assignments?.[sharedSheetKey(row)])].join(' ');
-      return normal(name).includes(normal(query)) && (!scopePackage || (scopePackage === '@none' ? !pack.length : pack.includes(scopePackage)));
+      return normal(name).includes(normal(query)) && (!scopePackage || (scopePackage === '@none' ? !pack.length : pack.some(label => packageKey(label) === packageKey(scopePackage))));
     });
     const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
     page = Math.min(page, pages - 1);

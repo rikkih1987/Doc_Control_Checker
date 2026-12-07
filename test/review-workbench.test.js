@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { batchReviewSnapshot, bulkReviewProblem, equivalentReviewIssues, filterReviewIssues, isQuickReviewCandidate, qaFailureType, matchesReviewSearch, reviewGroups, reviewIssue, sheetReviewMeta } from '../src/review-workbench.js';
+import { batchReviewSnapshot, bulkReviewProblem, equivalentReviewIssues, filterReviewIssues, isQuickReviewCandidate, qaFailureType, matchesReviewSearch, reviewGroups, reviewIssue, reviewPackageValue, sheetReviewMeta } from '../src/review-workbench.js';
 
 const make = (i = 1, value = 'PO3', expected = 'P03', flags = {}) => {
   const row = { input: { key: String(i), name: `Plan${i}.pdf` }, number: 1,
@@ -57,4 +57,15 @@ test('defer warnings only changes the Quick review queue, not decisions', () => 
   assert.equal(isQuickReviewCandidate({ ...warning, state: 'approve' }, true), false);
   assert.equal(isQuickReviewCandidate({ ...warning, severity: 'skipped' }, true), false);
   assert.equal(warning.state, 'open');
+});
+
+test('manual and discovered labels share case and spacing facets but keep punctuation significant', () => {
+  const rows = [
+    make(1,'P03','P03',{packages:['Zone  A']}),
+    make(2,'P03','P03',{packages:['ZONE A']}),
+    make(3,'P03','P03',{packages:['ZONE-A','ZONE–A']}),
+  ];
+  assert.equal(filterReviewIssues(rows,{package:reviewPackageValue('Zone a')}).length,2);
+  assert.equal(reviewGroups(rows,'package').length,3);
+  assert.equal(reviewGroups(rows,'package')[0][1].length,2);
 });

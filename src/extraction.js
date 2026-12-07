@@ -3,7 +3,7 @@ import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFDataRangeTransport
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker, OEM, PSM } from 'tesseract.js';
 import { parsePaperSize } from './sheet-size.js';
-import { matchDrawingPackages, resolvePackageAreas } from './drawing-packages.js';
+import { classifyPackageReadings, discoveredPackageLabel, resolvePackageAreas } from './drawing-packages.js';
 import { extractionFields, parseRevisionHistory, validFormat } from './checks.js';
 
 const standalone = document.getElementById('standalone-assets');
@@ -240,12 +240,19 @@ export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto'
 // OCR uses one sparse-text read per requested region and cannot itself create a
 // drawing issue. A separate batch OCR worker is recommended for these calls.
 export async function classifyDrawingPackages(page, evidence, template, drawingPackages, getOcr, signal, { resetOcr, timeoutMs = 8_000 } = {}) {
-  if (!drawingPackages?.length) return [];
   const { resolved, boxes } = resolvePackageAreas(drawingPackages, template);
-  if (!resolved.length) return [];
+  if (!resolved.length) return { names: [], discoveries: [] };
   const readText = area => area === 'page' ? evidence.text : evidence.textIn(boxes.get(area));
+  const readDiscoveryText = area => {
+    const box = boxes.get(area);
+    if (!box) return '';
+    const pdf = readRegion(evidence.items, box);
+    if (discoveredPackageLabel(pdf)) return { text:pdf, source:'PDF text' };
+    const shx = readRegion(evidence.shxItems, box);
+    return { text:shx, source:'SHX comment' };
+  };
   if (!getOcr || resolved.every(pkg => pkg.source === 'text')) {
-    return matchDrawingPackages(resolved, { readText });
+    return classifyPackageReadings(resolved, { readText, readDiscoveryText });
   }
 
   const controller = new AbortController();
@@ -277,7 +284,7 @@ export async function classifyDrawingPackages(page, evidence, template, drawingP
     });
   }
   try {
-    return await matchDrawingPackages(resolved, { readText, readOcr });
+    return await classifyPackageReadings(resolved, { readText, readDiscoveryText, readOcr });
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', abort);
@@ -298,7 +305,7 @@ async function readPackageText(page, box, getOcr, signal) {
     signal.throwIfAborted();
     const { data } = await worker.recognize(canvas);
     signal.throwIfAborted();
-    return data.text ?? '';
+    return { text:data.text ?? '', confidence:Number(data.confidence) };
   } finally {
     canvas.width = canvas.height = 0;
   }

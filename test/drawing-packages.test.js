@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchDrawingPackages, packageAreaOptions, packageSearchBox, parseDrawingPackages, resolvePackageAreas } from '../src/drawing-packages.js';
+import { classifyPackageReadings, discoveredPackageLabel, matchDrawingPackages, packageAreaOptions, packageLookalikes, packageSearchBox, parseDrawingPackages, resolvePackageAreas } from '../src/drawing-packages.js';
 import { checkRegister, parseRules } from '../src/checks.js';
+import { parseSession, saveSession } from '../src/register-files.js';
 
 test('normalises labels and deduplicates alternative phrases without losing display text', () => {
   assert.deepEqual(parseDrawingPackages([
@@ -126,4 +127,67 @@ test('manual-only project packages are reusable labels and never request extract
   }), []);
   assert.equal(reads,0);
   assert.throws(() => parseDrawingPackages([packages[0],{name:'zone a',phrases:['zone a']}]), /already exists/);
+});
+
+test('discovery requires one mapped source but no phrase or preset package name', () => {
+  const options = { name:'Zone field', discover:true, area:'field:title' };
+  const [rule] = parseDrawingPackages([options]);
+  assert.deepEqual(rule, { ...options, phrases:[], match:'any', source:'auto' });
+  assert.deepEqual(parseDrawingPackages([rule]), [rule]);
+  assert.throws(() => parseDrawingPackages([{ ...options, area:'page' }]), /mapped field/);
+  assert.throws(() => parseDrawingPackages([{ ...options, area:'custom' }]), /at least one layout/);
+  assert.deepEqual(resolvePackageAreas([rule], { ...layoutA, boxes:{} }).resolved, []);
+  assert.equal(discoveredPackageLabel('  Zone   A  '), 'ZONE A');
+  assert.equal(discoveredPackageLabel('ZONE-A'), 'ZONE-A');
+  assert.notEqual(discoveredPackageLabel('Zone 01'), discoveredPackageLabel('Zone O1'));
+  for (const value of ['', '  ---  ', 'N/A', 'TBC', 'x'.repeat(81), 'ABC�']) {
+    assert.equal(discoveredPackageLabel(value), '');
+  }
+});
+
+test('label discovery reads native evidence first, then a bounded shared OCR read when necessary', async () => {
+  const packages = parseDrawingPackages([
+    {name:'Zone', discover:true, area:'field:title'},
+    {name:'Zone OCR', discover:true, area:'field:title', source:'ocr'},
+    {name:'Legacy matching', phrases:['Zone O1'], area:'field:title', source:'ocr'},
+  ]);
+  const { resolved } = resolvePackageAreas(packages, layoutA);
+  let reads = 0;
+  const mixed = await classifyPackageReadings(resolved, {
+    readDiscoveryText: () => ({text:' Zone 01 ', source:'SHX comment'}),
+    readOcr: () => { reads++; return {text:'Zone O1', confidence:92}; },
+  });
+  assert.deepEqual(mixed.names,['ZONE 01', 'ZONE O1', 'Legacy matching']);
+  assert.deepEqual(mixed.discoveries, [
+    {label:'ZONE 01',rule:'Zone',source:'SHX comment'},
+    {label:'ZONE O1',rule:'Zone OCR',source:'OCR',confidence:92},
+  ]);
+  assert.equal(reads, 1);
+  const missed = await classifyPackageReadings(resolved.slice(0, 2), {
+    readDiscoveryText: () => '---',
+    readOcr: () => ({text:'Zone E', confidence:35}),
+  });
+  assert.deepEqual(missed, {names:[], discoveries:[]});
+});
+
+test('lookalikes are advisory and source-specific, and survive review backup reading', () => {
+  const makeRow = (n, label, source, rule='Zone') => ({
+    input:{key:`sheet${n}`,name:`sheet${n}.pdf`,pages:1,hash:String(n).repeat(64)},
+    number:1, values:{}, packages:[label], automaticPackages:[label],
+    packageDiscoveries:[{label, source, rule, confidence:89}],
+  });
+  const rows = [
+    makeRow(1,'ZONE 01','PDF text'),makeRow(2,'ZONE O1','OCR'),
+    makeRow(3,'ZONE 02','PDF text'),makeRow(4,'ZONE O2','PDF text'),
+    makeRow(5,'ZONE O2','OCR','Another area'),
+  ];
+  const raw = saveSession({inputs:rows.map(row=>row.input),rows,rules:parseRules(),templates:[]});
+  const restored = parseSession(JSON.parse(JSON.stringify(raw))).rows;
+  for (const row of restored) assert.equal(row.packages.length,1);
+  const hints = packageLookalikes(restored);
+  assert.equal(hints.length, 1);
+  assert.equal(hints[0].rule, 'Zone');
+  assert.deepEqual(hints[0].labels.map(label=>[label.label,label.count,label.examples[0].source]),
+    [['ZONE 01',1,'PDF text'],['ZONE O1',1,'OCR']]);
+  assert.deepEqual(packageLookalikes(restored.slice(0, 1)), [], 'cannot expose out-of-scope rows');
 });

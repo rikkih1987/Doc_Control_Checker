@@ -47,6 +47,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     hiddenColumnKeys = new Set(preferenceKeys(saved?.hiddenColumnKeys));
     columnOrder = preferenceKeys(saved?.columnOrder);
     for (const key of ['revision', 'template', 'discipline', 'package', 'query']) if (typeof saved?.[key] === 'string') filters[key] = saved[key];
+    if (filters.package.startsWith('package:')) filters.package = reviewPackageValue(filters.package.slice(8));
   } catch { /* Preferences are optional. */ }
   for (const id of ['severity', 'state', 'group']) byId(id).value = filters[id];
   byId('drawing-sort').value = drawingSort;
@@ -107,7 +108,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     }
   }
   function updatePackageFacet() {
-    const names = [...new Set([...lastMeta.values()].flatMap(item => item.packages))].sort(compareReviewText);
+    const names = [...new Map([...lastMeta.values()].flatMap(item => item.packages.map(name => [reviewPackageValue(name),name]))).values()].sort(compareReviewText);
     const options = [new Option('All packages', ''), ...names.map(name => new Option(reviewPackageLabel(name), reviewPackageValue(name))),
       new Option('Unpackaged', reviewUnpackaged)];
     const control = byId('package');

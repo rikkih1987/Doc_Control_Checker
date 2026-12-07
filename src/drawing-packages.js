@@ -2,6 +2,7 @@
 export const maxDrawingPackages = 50;
 export const maxPackagePhrases = 30;
 const maxNameLength = 80;
+const discoverySources = new Set(['PDF text', 'SHX comment', 'OCR']);
 const maxPhraseLength = 160;
 
 export const blankDrawingPackage = () => ({ name: '', phrases: [], match: 'any', source: 'auto', area: 'page' });
@@ -11,7 +12,7 @@ export function normalisePackagePhrase(value) {
 }
 
 function nameKey(value) {
-  return String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase();
+  return String(value ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toUpperCase();
 }
 
 const fieldArea = /^field:([a-z][a-zA-Z0-9-]{0,63})$/;
@@ -100,6 +101,19 @@ export function parseDrawingPackages(input) {
     if (names.has(key)) throw new Error(`Package “${name}” already exists. Give each package a different name.`);
     names.add(key);
     if (draft?.manualOnly === true) return { ...blankDrawingPackage(), name, manualOnly: true };
+    if (draft?.discover === true) {
+      const area = draft.area;
+      if (area !== 'custom' && !(typeof area === 'string' && fieldArea.test(area))) {
+        throw new Error(`Package source “${name}”: choose a mapped field or draw a package area.`);
+      }
+      const regions = packageRegions(draft?.regions, name);
+      if (area === 'custom' && !regions.length) throw new Error(`Package source “${name}”: draw a package area for at least one layout.`);
+      return {
+        ...blankDrawingPackage(), name, discover: true,
+        source: ['auto', 'text', 'ocr'].includes(draft.source) ? draft.source : 'auto',
+        area, ...(regions.length ? { regions } : {}),
+      };
+    }
     const supplied = Array.isArray(draft?.phrases) ? draft.phrases : String(draft?.phrases ?? '').split(/\r?\n/);
     const unique = new Map();
     for (const phrase of supplied) {
@@ -126,29 +140,97 @@ export function parseDrawingPackages(input) {
   });
 }
 
+// Keep punctuation and numbers significant. Only normalize Unicode composition,
+// case and whitespace. One entire field/crop is treated as one package label.
+export function discoveredPackageLabel(value) {
+  if (typeof value !== 'string' || /[\u0000-\u0008\u000e-\u001f\u007f\ufffd]/u.test(value)) return '';
+  const label = value.normalize('NFC').trim().replace(/\s+/gu, ' ').toUpperCase();
+  return label.length <= maxNameLength && /[\p{L}\p{N}]/u.test(label) && !['N/A', 'N.A.', 'TBC', 'TBD'].includes(label) ? label : '';
+}
+
+export function validatePackageDiscoveries(items) {
+  return (Array.isArray(items) ? items : []).slice(0, maxDrawingPackages).flatMap(item => {
+    const label = discoveredPackageLabel(item?.label);
+    const rule = typeof item?.rule === 'string' ? item.rule.trim() : '';
+    const source = item?.source;
+    if (!label || !rule || rule.length > maxNameLength || !discoverySources.has(source)) return [];
+    const confidence = typeof item.confidence === 'number' && Number.isFinite(item.confidence)
+      ? Math.max(0, Math.min(100, Math.round(item.confidence))) : null;
+    return [{ label, rule, source, ...(source === 'OCR' && confidence !== null ? { confidence } : {}) }];
+  });
+}
+
+const confusable = new Map([['O','0'],['I','1'],['L','1'],['Z','2'],['S','5'],['G','6'],['B','8']]);
+const lookalikeKey = label => label.replace(/[OILZSGB]/g, ch => confusable.get(ch));
+
+// Advisory only. Distinct observed values never collapse into a grouping key.
+// Use per-source buckets and bounded evidence examples instead of pairwise
+// comparison of thousands of unrelated labels.
+export function packageLookalikes(rows) {
+  const byGroup = new Map();
+  for (const row of rows) for (const { label, rule, source } of row.packageDiscoveries ?? []) {
+    const key = JSON.stringify([nameKey(rule), lookalikeKey(label)]);
+    if (!byGroup.has(key)) byGroup.set(key, { rule, labels:new Map(), ocr:false });
+    const group = byGroup.get(key);
+    group.ocr ||= source === 'OCR';
+    if (!group.labels.has(label)) group.labels.set(label, { label, count:0, examples:[] });
+    const entry = group.labels.get(label);
+    entry.count++;
+    if (entry.examples.length < 3) entry.examples.push({ row, source });
+  }
+  return [...byGroup.values()].filter(group => group.ocr && group.labels.size > 1)
+    .map(({ rule, labels }) => ({ rule, labels:[...labels.values()] }));
+}
+
 /**
- * Evaluate package rules for the evidence in their requested area. Auto uses PDF
- * text if present and OCR otherwise. Read OCR at most once for a given area,
- * regardless of how many rules need it. A missing/unreadable area is not a match.
+ * Evaluate phrase rules and discovery sources in their configured areas. Auto
+ * uses native PDF/SHX evidence, then OCR if needed. OCR is read once per area.
  */
-export async function matchDrawingPackages(packages, { readText, readOcr }) {
+export async function classifyPackageReadings(packages, { readText, readDiscoveryText, readOcr }) {
   const knownText = new Map();
+  const knownDiscovery = new Map();
   const knownOcr = new Map();
-  const matches = [];
+  const names = [];
+  const discoveries = [];
   function cached(map, area, read) {
-    if (!map.has(area)) map.set(area, Promise.resolve().then(() => read(area)).then(normalisePackagePhrase).catch(() => ''));
+    if (!map.has(area)) map.set(area, Promise.resolve().then(() => read?.(area)).catch(() => ''));
     return map.get(area);
   }
+  function isReading(value) { return value && typeof value === 'object'; }
+  const textOf = value => isReading(value) ? value.text : value;
   for (const rule of packages ?? []) {
     if (rule.manualOnly) continue;
     const area = rule.area ?? 'page';
-    let text = rule.source === 'ocr' ? '' : await cached(knownText, area, readText);
-    if (!text && rule.source !== 'text' && readOcr) text = await cached(knownOcr, area, readOcr);
+    if (rule.discover) {
+      const native = rule.source === 'ocr' ? '' : await cached(knownDiscovery, area, readDiscoveryText);
+      let label = discoveredPackageLabel(textOf(native));
+      let source = native?.source === 'SHX comment' ? 'SHX comment' : 'PDF text';
+      let confidence;
+      if (!label && rule.source !== 'text' && readOcr) {
+        const ocr = await cached(knownOcr, area, readOcr);
+        confidence = Number.isFinite(ocr?.confidence) ? Math.round(ocr.confidence) : 0;
+        // A weak OCR read should not invent a package from drawing linework.
+        label = confidence >= 60 ? discoveredPackageLabel(textOf(ocr)) : '';
+        source = 'OCR';
+      }
+      if (label) {
+        names.push(label);
+        discoveries.push({ label, rule:rule.name, source, ...(source === 'OCR' ? { confidence } : {}) });
+      }
+      continue;
+    }
+    const native = rule.source === 'ocr' ? '' : await cached(knownText, area, readText);
+    let text = normalisePackagePhrase(textOf(native));
+    if (!text && rule.source !== 'text' && readOcr) text = normalisePackagePhrase(textOf(await cached(knownOcr, area, readOcr)));
     if (!text) continue;
     const searchable = ` ${text} `;
     const phrases = rule.phrases.map(normalisePackagePhrase).filter(Boolean);
     const contains = phrase => searchable.includes(` ${phrase} `);
-    if (phrases.length && (rule.match === 'all' ? phrases.every(contains) : phrases.some(contains))) matches.push(rule.name);
+    if (phrases.length && (rule.match === 'all' ? phrases.every(contains) : phrases.some(contains))) names.push(rule.name);
   }
-  return matches;
+  return { names, discoveries };
+}
+
+export async function matchDrawingPackages(packages, reads) {
+  return (await classifyPackageReadings(packages, reads)).names;
 }
