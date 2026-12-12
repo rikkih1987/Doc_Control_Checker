@@ -2,7 +2,7 @@ import { checkConfiguredDrawings, checkKinds, parseDrawingCheck, reviewFields, r
 import { presenceFields } from './presence-fields.js';
 
 export const newDrawingCheck = () => ({ field: '', kind: 'required', values: [], segments: [] });
-export const sampleCheckKinds = new Set(['required', 'allowed', 'mask', 'segments']);
+export const sampleCheckKinds = new Set(['required', 'allowed', 'mask', 'segments', 'titlePattern']);
 export const drawingCheckKey = check => JSON.stringify(parseDrawingCheck(check));
 
 export function checkFormatPreview(segments = []) {
@@ -18,6 +18,7 @@ export function checkFormatPreview(segments = []) {
 export function checkRuleSummary(check) {
   if (check.kind === 'allowed') return `One of ${check.values.join(', ')}`;
   if (check.kind === 'mask') return `Matches ${check.values.join(' or ')}`;
+  if (check.kind === 'titlePattern') return check.values[0] + ' ' + (check.values.slice(1).join(' or ') || '[description]');
   if (check.kind === 'segments') return checkFormatPreview(check.segments);
   if (check.kind === 'exists') return 'Must be present';
   return checkKinds[check.kind] || 'Choose a rule';

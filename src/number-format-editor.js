@@ -40,7 +40,7 @@ function select(text, options, value, update) {
   return label(text, node);
 }
 
-export function editNumberSegments(root, addButton, segments, changed) {
+export function editNumberSegments(root, addButton, segments, changed, observed = new WeakMap()) {
   root.addEventListener('input', changed);
   root.addEventListener('change', changed);
 
@@ -80,6 +80,16 @@ export function editNumberSegments(root, addButton, segments, changed) {
         value => { segment.separator = value; }, 'e.g. - or .'));
       section.append(element('p', 'Default rule', 'hint'), ruleControls(segment.rule),
         input('Allowed suffixes (optional, comma-separated)', segment.suffixes, value => { segment.suffixes = value; }, 'e.g. A, B, ALT'));
+      const codes = observed.get(segment);
+      if (codes?.length) {
+        section.append(element('p', 'Observed: ' + codes.join(', '), 'hint'));
+        if (segment.rule.kind !== 'allowed' || segment.rule.value !== codes.join(', ')) {
+          section.append(button('Use only observed codes', () => {
+            Object.assign(segment.rule, makeRule(), { value: codes.join(', ') });
+            draw(); changed();
+          }));
+        }
+      }
       if (index === 0) section.append(element('p', 'Suffixes are optional additions to a valid base. The rule checks the base value before the suffix.', 'hint'));
       if (!index) return section;
       if (segment.conditions.length) {

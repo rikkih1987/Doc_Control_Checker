@@ -1464,6 +1464,17 @@ const drawingCheckBuilder = makeDrawingCheckBuilder({
   ui, cell: (...args) => cell(...args), button,
   getChecks: () => checkDraft, getFields: checkableFields, getRows: () => results,
   getLayouts: () => [...templates, template], isBusy: () => busy,
+  canTestSetup: () => Boolean(setupDocument),
+  async readSetup(field) {
+    const entry = setupDocument, number = setupPage, layout = currentTemplate();
+    if (!entry || !layout.boxes[field]) throw new Error('Map this field on the setup PDF in Project setup first.');
+    const batch = createBatchOcr(createOcr);
+    try {
+      const row = await readTimedSheet(entry, { input: { name: entry.file.name, pages: entry.pdf.numPages }, number }, [], layout, batch);
+      if (row.error) throw new Error(row.error);
+      return { text: valueOf(row, field), source: describeReadSource(row.values[field]) || 'Not read' };
+    } finally { batch.reset(); }
+  },
   changed() { drawStageStatus(); updateRuleControls(); },
   openMapping(field) {
     setStep('template');

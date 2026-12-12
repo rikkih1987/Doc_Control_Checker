@@ -530,3 +530,8 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .review-column-setting { display: grid; grid-template-columns: minmax(0, 1fr) 1.65rem 1.65rem; gap: .2rem; align-items: center; }
 .review-column-setting button { padding: .15rem; }
 #review-column-options .review-column-reset { justify-self: start; margin-top: .25rem; }
+
+.check-examples, .check-title-pattern { margin: .65rem 0; padding: .65rem; border: 1px solid #cbd9d6; border-radius: 6px; }
+.check-examples summary { cursor: pointer; font-weight: 650; }
+.check-examples textarea, .check-title-pattern textarea { width: 100%; resize: vertical; }
+.check-title-pattern [hidden] { display: none; }

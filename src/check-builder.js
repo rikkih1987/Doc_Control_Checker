@@ -1,13 +1,15 @@
 import { canonical, checkOptions, metadataFields, parseDrawingCheck, testDrawingCheck, valueOf } from './checks.js';
 import { checkFormatPreview, checkRuleSummary, drawingCheckKey, drawingCheckSetup, evaluateDraftCheck, newDrawingCheck, sampleCheckKinds } from './check-builder-model.js';
+import { draftFromExamples, exampleFields, exampleLines } from './check-examples.js';
 import { editNumberSegments } from './number-format-editor.js';
 
-export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields, getRows, getLayouts, isBusy, changed, openMapping }) {
+export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields, getRows, getLayouts, isBusy, changed, openMapping, canTestSetup, readSetup }) {
   const byId = id => ui[`drawing-check-${id}`];
   const dialog = byId('dialog');
   const list = ui['extra-checks'];
   const testNotes = new Map();
   let draft, original, index, restore, restoreIndex, samples, pack, packType, packPage, sessionTest;
+  let exampleText = '', observed = new WeakMap(), editorVersion = 0;
   const labels = () => new Map([...getFields(), ...metadataFields.map(({ id, label }) => [id, label])]);
   const fieldName = check => labels().get(check.field) ?? (check.field.startsWith('custom:') ? check.field.slice(7) : check.field);
   const key = check => { try { return drawingCheckKey(check); } catch { return ''; } };
@@ -70,11 +72,11 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
   }
 
   function drawSampleResults() {
-    byId('samples').replaceChildren(...samples.slice(0, 8).map(({ text, issue }) => {
+    byId('samples').replaceChildren(...samples.slice(0, 8).map(({ text, issue, source }) => {
       const item = cell('li');
       const result = cell('strong', issue ? 'Fail' : 'Pass');
       result.dataset.result = issue ? 'fail' : 'pass';
-      item.append(result, cell('code', text || '(blank)'), ...(issue ? [cell('p', issue, 'hint')] : []));
+      item.append(result, cell('code', text || '(blank)'), ...(source ? [cell('p', 'Setup PDF · ' + source, 'hint')] : []), ...(issue ? [cell('p', issue, 'hint')] : []));
       return item;
     }));
   }
@@ -112,6 +114,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
   }
 
   function stale() {
+    editorVersion++;
     samples = [];
     pack = null;
     sessionTest = '';
@@ -120,6 +123,81 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     drawSampleResults();
     drawPack();
   }
+  function renderExampleControls() {
+    const panel = cell('details', '', 'check-examples');
+    const title = draft.field === 'title';
+    const caption = cell('label', 'Correct examples (one per line)', 'stack');
+    const input = document.createElement('textarea');
+    const feedback = cell('p', '', 'hint');
+    feedback.setAttribute('role', 'status');
+    input.rows = 3;
+    input.value = exampleText;
+    input.placeholder = title ? 'Level 02 – General Arrangement\nLevel 03 – General Arrangement' : 'S-2000-A100.5.0\nA-1500-B240.2.1';
+    input.maxLength = 6020;
+    input.addEventListener('input', () => { exampleText = input.value; feedback.textContent = ''; });
+    caption.append(input);
+    const build = button('Build draft', () => {
+      try {
+        const examples = exampleLines(input.value);
+        const proposal = draftFromExamples(draft.field, examples);
+        parseDrawingCheck(proposal.check);
+        if (draft.kind !== 'required' && !window.confirm('Replace the current draft rule with the one built from these examples?')) return;
+        draft = proposal.check;
+        observed = new WeakMap(draft.segments.flatMap((segment, i) => proposal.observed?.[i] ? [[segment, proposal.observed[i]]] : []));
+        stale();
+        drawEditor();
+        const parsed = parseDrawingCheck(draft);
+        samples = examples.map(text => ({ text, issue: testDrawingCheck(parsed, text) }));
+        drawSampleResults();
+        byId('feedback').textContent = title && parsed.kind === 'required' ?
+          'No common title pattern was found. Drafted a non-empty title check. Choose Allowed values to require specific titles.' :
+          'Draft built. Verify what is allowed before saving. Use Run sample test with a known bad value, or Test setup PDF.';
+        byId('kind').focus();
+      } catch (err) { feedback.textContent = err.message; }
+    });
+    panel.append(cell('summary', 'Build from examples'),
+      cell('p', title ? 'Paste example titles to suggest a title pattern or a non-empty title check.' :
+        'Paste valid drawing numbers. The draft detects letters, digits and separators; it does not guess ranges, suffixes or conditional rules.', 'hint'),
+      caption, build, feedback);
+    return panel;
+  }
+
+  function renderTitlePattern() {
+    const panel = cell('div', '', 'check-title-pattern');
+    const prefixLabel = cell('label', 'Title prefix mask (# = digit)', 'stack');
+    const prefix = document.createElement('input');
+    prefix.value = draft.values[0] ?? '';
+    prefix.placeholder = 'Level ## –';
+    prefix.maxLength = 120;
+    prefixLabel.append(prefix);
+    const style = cell('label', 'Title description', 'stack');
+    const choice = document.createElement('select');
+    choice.add(new Option('Any non-empty description', 'any'));
+    choice.add(new Option('Only the approved descriptions below', 'list'));
+    choice.value = draft.titleEndingRequired || draft.values.length > 1 ? 'list' : 'any';
+    style.append(choice);
+    const endingsLabel = cell('label', 'Approved descriptions (one per line)', 'stack');
+    const endings = document.createElement('textarea');
+    endings.rows = 3;
+    endings.value = draft.values.slice(1).join('\n');
+    endingsLabel.append(endings);
+    function update() {
+      const useList = choice.value === 'list';
+      endingsLabel.hidden = !useList;
+      endings.disabled = !useList;
+      draft.titleEndingRequired = useList;
+      draft.values = [prefix.value, ...(useList ? exampleLines(endings.value) : [])];
+      stale();
+    }
+    endingsLabel.hidden = choice.value !== 'list';
+    endings.disabled = endingsLabel.hidden;
+    prefix.addEventListener('input', update);
+    choice.addEventListener('change', update);
+    endings.addEventListener('input', update);
+    panel.append(prefixLabel, style, endingsLabel);
+    return panel;
+  }
+
   function drawEditor() {
     const options = checkOptions(draft.field);
     byId('kind').replaceChildren(...options.map(([id, label]) => new Option(label, id)));
@@ -127,6 +205,8 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     byId('kind').disabled = !draft.field;
     byId('subtitle').textContent = (draft.field && `${fieldName(draft)} · ${options.find(([id]) => id === draft.kind)?.[1] || 'Choose a rule'}`) || 'Choose a field and a rule.';
     const parts = [];
+    if (exampleFields.has(draft.field)) parts.push(renderExampleControls());
+    if (draft.kind === 'titlePattern') parts.push(renderTitlePattern());
     const setup = drawingCheckSetup(draft, getLayouts());
     if (setup) {
       const hint = cell('div', '', 'check-mapping-note');
@@ -150,7 +230,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
       const editor = cell('div');
       const add = button('Add segment', () => {});
       function updateFormat() { preview.textContent = checkFormatPreview(draft.segments) || 'Add the first segment to preview the format.'; }
-      editNumberSegments(editor, add, draft.segments, () => { updateFormat(); stale(); });
+      editNumberSegments(editor, add, draft.segments, () => { updateFormat(); stale(); }, observed);
       updateFormat();
       parts.push(cell('p', 'Format preview', 'hint'), preview,
         cell('p', 'Set the separator for each boundary (for example “-” then “.”). A conditional rule uses an earlier segment’s base code; otherwise the default rule applies.', 'hint'),
@@ -177,6 +257,26 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
       });
       testControls.push(caption, button('Run sample test', test));
     } else testControls.push(cell('p', 'This rule uses extracted drawings rather than a typed sample.', 'hint'));
+    if (canTestSetup() && exampleFields.has(draft.field) && sampleCheckKinds.has(draft.kind)) {
+      const runSetup = button('Test setup PDF', async () => {
+        const version = editorVersion;
+        try {
+          const rule = parseDrawingCheck(draft);
+          runSetup.disabled = true;
+          byId('feedback').textContent = 'Reading the setup PDF…';
+          const { text, source } = await readSetup(rule.field);
+          if (!dialog.open || version !== editorVersion) return;
+          const issue = testDrawingCheck(rule, text);
+          samples = [{ text, issue, source }, ...samples.filter(sample => sample.text !== text)];
+          sessionTest ||= 'Setup PDF tested';
+          byId('feedback').textContent = issue ? 'Fail. ' + issue : 'Pass.';
+          drawSampleResults();
+        } catch (err) {
+          if (dialog.open && version === editorVersion) byId('feedback').textContent = err.message;
+        } finally { runSetup.disabled = false; }
+      });
+      testControls.push(runSetup);
+    }
     const runPack = button('Test on extracted drawings', () => {
       try {
         pack = evaluateDraftCheck(draft, getRows(), getChecks().filter((_, i) => i !== index));
@@ -199,6 +299,8 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     index = duplicate ? null : at;
     draft = source ? structuredClone(source) : newDrawingCheck();
     original = JSON.stringify(draft);
+    exampleText = '';
+    observed = new WeakMap();
     restore = trigger;
     restoreIndex = null;
     byId('title').textContent = duplicate ? 'Duplicate drawing check' : at == null ? 'Add drawing check' : 'Edit drawing check';
@@ -217,12 +319,20 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     return true;
   }
   byId('field').addEventListener('change', event => {
+    if (draft.kind === 'titlePattern') { draft.values = []; delete draft.titleEndingRequired; }
     draft.field = event.target.value;
+    exampleText = '';
+    observed = new WeakMap();
     if (['keyPlanPresence', 'northArrow'].includes(draft.field)) draft.kind = 'exists';
     else if (!checkOptions(draft.field).some(([id]) => id === draft.kind)) draft.kind = 'required';
     stale(); drawEditor();
   });
-  byId('kind').addEventListener('change', event => { draft.kind = event.target.value; stale(); drawEditor(); });
+  byId('kind').addEventListener('change', event => {
+    if (draft.kind === 'titlePattern' || event.target.value === 'titlePattern') {
+      draft.values = []; delete draft.titleEndingRequired;
+    }
+    draft.kind = event.target.value; stale(); drawEditor();
+  });
   byId('form').addEventListener('submit', event => {
     event.preventDefault();
     if (isBusy()) return;

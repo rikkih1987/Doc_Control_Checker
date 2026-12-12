@@ -150,6 +150,7 @@ const stepHelp = {
   ]],
   verification: ['Configure drawing checks', [
     'Choose Add check and select an extracted field, PDF filename or measured PDF size. Build the rule and try a test value on the same card.',
+    'For Drawing number or Drawing title, use Build from examples to draft an editable rule. Try a known bad value and, if mapped, Test setup PDF before saving.',
     'Discover drawing packages from a mapped field or a separate drawn label area. No phrases are needed. Possible OCR lookalikes are kept separate and flagged in Review.',
     'Use a segmented format for drawing numbers with linked rules, optional suffixes and separators. Add allowed-value checks for codes such as revision or suitability.',
     'Choose the reference workbook, map its worksheet, rows and columns, and check the preview. Step 5 uses that workbook automatically. Save the profile to reuse the mapping on later runs.',

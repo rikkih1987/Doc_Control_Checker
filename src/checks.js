@@ -37,7 +37,7 @@ export const metadataFields = [
 ];
 export const checkKinds = {
   exists: 'Exists', required: 'Has a value', allowed: 'Equals an allowed value', mask: 'Matches a format mask',
-  segments: 'Matches a segmented format', unique: 'Is unique in the drawing set',
+  segments: 'Matches a segmented format', titlePattern: 'Matches a title pattern', unique: 'Is unique in the drawing set',
   filenameNumber: 'Matches the drawing number in the title block',
   filenameRevision: 'Matches drawing number and revision',
   singlePage: 'Is a single-sheet PDF', printedSize: 'Matches the measured PDF size', historyRevision: 'Matches the title-block revision',
@@ -51,9 +51,9 @@ const fileStem = value => canonical(value).replace(/\.PDF$/, '');
 export function checkOptions(field) {
   if (field === 'pdfPages') return [['singlePage', checkKinds.singlePage]];
   return Object.entries(checkKinds).filter(([kind]) =>
-    !['singlePage','exists', 'unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(kind) ||
+    !['singlePage','exists', 'unique', 'titlePattern', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(kind) ||
     kind === 'exists' && presenceFields.some(item => item.id === field) ||
-    kind === 'unique' && field === 'number' ||
+    kind === 'unique' && field === 'number' || kind === 'titlePattern' && field === 'title' ||
     ['filenameNumber', 'filenameRevision'].includes(kind) && field === 'filename' ||
     kind === 'printedSize' && field === 'sheetSize' || kind === 'historyRevision' && field === 'history');
 }
@@ -62,10 +62,19 @@ export function parseDrawingCheck(check) {
   const { field, kind } = check ?? {};
   if ((!isRuleField(field) && !metadataFields.some(item => item.id === field)) ||
       !checkOptions(field).some(([option]) => option === kind)) throw new Error('Choose a field and rule for each drawing check.');
-  const values = ['allowed', 'mask'].includes(kind) ? list(check.values).map(value => field === 'filename' ? fileStem(value) : value) : [];
+  let values = ['allowed', 'mask'].includes(kind) ? list(check.values).map(value => field === 'filename' ? fileStem(value) : value) : [];
   if (['allowed', 'mask'].includes(kind) && !values.length) throw new Error('Enter at least one allowed value or format mask.');
   if (kind === 'mask' && values.some(value => !maskPattern.test(value))) {
     throw new Error('Use letters, digits, separators, #, @, ? and an optional trailing * in masks.');
+  }
+  if (kind === 'titlePattern') {
+    const [rawPrefix, ...endings] = Array.isArray(check.values) ? check.values : [];
+    const prefix = canonical(rawPrefix);
+    if (!/^[\p{L}\p{N} #_.()/'&–-]{1,119}[-:]$/u.test(prefix) || !/[\p{L}\p{N}#]/u.test(prefix)) {
+      throw new Error('Enter a title prefix ending with a dash or colon, e.g. Level ## –.');
+    }
+    values = [prefix, ...list(endings)];
+    if (check.titleEndingRequired && values.length === 1) throw new Error('Enter at least one approved title description, or choose Any non-empty description.');
   }
   const segments = kind === 'segments' ? parseNumberSegments(check.segments) : [];
   if (kind === 'segments' && !segments.length) throw new Error('Add at least one segment to build the format.');
@@ -119,7 +128,7 @@ function matchesMask(value, mask) {
   return value.length === mask.length;
 }
 
-const formatRules = ['allowed', 'mask', 'segments'];
+const formatRules = ['allowed', 'mask', 'segments', 'titlePattern'];
 
 export const requiresSinglePage = rules => (rules?.drawingChecks ?? []).some(({field,kind}) => field === 'pdfPages' && kind === 'singlePage');
 
@@ -137,6 +146,14 @@ export function testDrawingCheck(check, value) {
   if (!text) return 'A value is required.';
   if (check.kind === 'allowed' && !check.values.includes(text)) return `Must equal one of ${check.values.join(', ')}.`;
   if (check.kind === 'mask' && !check.values.some(mask => matchesMask(text, mask))) return `Must match ${check.values.join(' or ')}.`;
+  if (check.kind === 'titlePattern') {
+    const [prefix, ...endings] = check.values;
+    if (!matchesMask(text.slice(0, prefix.length), prefix)) return 'Title prefix must match “' + prefix + '” (# = digit).';
+    const remainder = text.slice(prefix.length);
+    if (!remainder.startsWith(' ') || !remainder.trim()) return 'Add a space and a description after “' + prefix + '”.';
+    if (endings.length && !endings.includes(remainder.trim())) return 'Title description must equal one of: ' + endings.join(', ') + '.';
+    return '';
+  }
   if (check.kind === 'segments') return numberSegmentIssue(text, check.segments);
   return '';
 }

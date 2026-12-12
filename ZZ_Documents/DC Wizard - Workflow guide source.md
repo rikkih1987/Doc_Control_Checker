@@ -13,14 +13,14 @@ Start with a reusable profile and a representative PDF. This is where you manage
 # Drawing checks
 Checks determine which issues reviewers see. A new profile starts without checks unless you import a profile that already has them.
 
-1. **Add a check.** Choose **Add check**, select the field or PDF property, then the rule. Use required fields, allowed values, masks or segmented numbers as appropriate. **PDF page count → Is a single-sheet PDF** rejects multi-page PDFs at intake for this profile.
-2. **Test it.** Use **Run sample test** for typed examples and **Test on extracted drawings** for the available set. Review failures and untested findings; an unmapped field or unverified reading is not a pass.
+1. **Add a check.** Choose **Add check**, select the field or PDF property, then the rule. For Drawing number or Drawing title, open **Build from examples**, paste correct values one per line and select **Build draft**. Review the editable result before saving. **PDF page count → Is a single-sheet PDF** rejects multi-page PDFs at intake for this profile.
+2. **Test it.** Use **Run sample test** for a known bad value, **Test setup PDF** for the mapped setup sheet or **Test on extracted drawings** for the available set. Review failures and untested findings; an unmapped field or unverified reading is not a pass.
 3. **Save, then apply.** **Save check** updates the draft list. **Apply project rules** activates it. The button greys out as **Rules applied**. If a setting blocks Continue, the dialogue tells you what to fix. Use **Save profile** in Project setup to update the reusable profile.
 
-{img check|The check builder puts the rule and its sample results side by side.}
+{img check-examples|Build from examples drafts the segments and separators. Use the number editor to restrict a segment to observed codes or add ranges, suffixes and conditions.}
 {img rules-applied|The grey button means the workspace is using the current rules.}
 
-> **Worked example:** In `S-2000A-A100.5.0`, set the separators to `-`, `-`, `.` and `.`. The Sequence range is 1000–1999 by default; when Discipline is S, override it to 1000–2000. Allow optional suffixes A and B. The numeric check uses the base 2000, so `A-2000A-A100.5.0` fails the default range.
+> **Worked examples:** Paste `S-2000-A100.5.0` to draft the number format. Manually add the optional A suffix or the S-specific 1000–2000 range if your project requires it. Paste `Level 02 – General Arrangement` to draft a title prefix. Keep the proposed description, edit the list, or choose **Any non-empty description**.
 
 # Drawing packages
 Packages group drawings for filtering and assignment. They do not change which checks pass or fail.
