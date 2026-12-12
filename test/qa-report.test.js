@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkRegister, parseRules } from '../src/checks.js';
+import { saveDecision } from '../src/review-decisions.js';
+import { makeQaReport, serialiseQaReport } from '../src/qa-report-model.js';
+
+const box={x:.63,y:.67,width:.2,height:.1};
+const layout={name:'Demo',boxes:{number:box,revision:box,title:box}};
+const r=(name,number,revision,extra={})=>({
+  input:{key:name,path:'/private/project/'+name,name,pages:1},number:1,template:layout,
+  values:{number:{value:number},revision:{value:revision},title:{value:'Drawing title'}},...extra,
+});
+const rules=parseRules({drawingChecks:[
+  {field:'number',kind:'unique'},{field:'revision',kind:'allowed',values:['P03']},
+]});
+const coverage={pending:0,incomplete:false,label:'Complete',items:[]};
+const model=(rows,opts={})=>makeQaReport({
+  rows,rules,coverage,exportedAt:'2026-12-12T12:00:00Z',profile:'Test QA',
+  getEvidence:(row,issue)=>({value:issue.observed,expected:issue.expected}),...opts,
+});
+
+test('QA snapshot differentiates failed, passed, unmatched, approved and rejected',()=>{
+  const pass=r('a.pdf','A-100','P03');
+  const fail=r('b.pdf','A-200','P02');
+  const approved=r('c.pdf','A-300','P02');
+  const unchecked=r('d.pdf','A-400','P03',{template:{name:'Other',boxes:{number:box}},values:{number:{value:'A-400'}}});
+  const skipped=r('e.pdf','A-500','P03',{error:'Could not read'});
+  const rows=[pass,fail,approved,unchecked,skipped];
+  checkRegister(rows,rules);
+  saveDecision(approved,approved.issues[0],'approve','Accepted by reviewer');
+  const {report,captures}=model(rows);
+  assert.deepEqual(report.stats,{fail:1,pass:1,warning:0,exception:1,unchecked:2});
+  assert.equal(report.failingChecks,1);
+  assert.deepEqual(report.rows.find(x=>x.number==='A-200').cells,{'0':'pass','1':'fail'});
+  const failed=report.rows[1].issues[0];
+  assert.equal(failed.expected,'P03');
+  assert.equal(failed.observed,'P02');
+  assert.equal(captures[0].item,failed);
+  assert.equal(report.rows[2].issues[0].decision.reason,'Accepted by reviewer');
+  saveDecision(approved,approved.issues[0],'reject','Needs correction');
+  assert.equal(model(rows).report.stats.fail,2);
+});
+
+test('a reviewer assigned one duplicate still sees the full-set result',()=>{
+  const first=r('1.pdf','A-001','P03'), second=r('2.pdf','A-001','P03');
+  checkRegister([first,second],rules);
+  const scoped=model([first]).report;
+  assert.equal(scoped.stats.fail,1);
+  assert.equal(scoped.rows[0].cells[0],'fail');
+  assert.doesNotMatch(JSON.stringify(scoped),/2\.pdf/);
+});
+
+test('missing attempt is not a pass, including multi-page filename checks',()=>{
+  const row=r('bundle.pdf','A-001','P03',{input:{key:'x',name:'bundle.pdf',pages:2}});
+  const names=parseRules({drawingChecks:[{field:'filename',kind:'filenameNumber'}]});
+  checkRegister([row],names);
+  const {report,captures}=model([row],{rules:names});
+  assert.equal(report.rows[0].status,'unchecked');
+  assert.match(report.rows[0].issues[0].reason,/single-sheet/);
+  assert.equal(captures.length,0);
+  assert.equal(model([row],{rules:{drawingChecks:[]}}).report.stats.pass,0);
+});
+
+test('QA JSON cannot close the data element and omits directory paths',()=>{
+  const bad='</script><script>throw Error("injected")</script>';
+  const row=r('a.pdf','A-001','P03');
+  checkRegister([row],rules);
+  const {report}=model([row],{
+    profile:bad, expectedMissing:['C:\\private\\other.pdf'],
+    coverage:{...coverage,items:[{file:'//server/private/issue.pdf',stage:'PDF load',reason:'Unreadable'}]},
+    audit:[{sheetKey:'scope',kind:'decision',actor:'Rikki',outcome:'approve',reason:bad}],auditKey:()=> 'scope',
+  });
+  const json=serialiseQaReport(report);
+  assert.doesNotMatch(json, /<\/?script|\bprivate\b|\bserver\b/);
+  assert.equal(JSON.parse(json).profile,bad);
+  assert.equal(JSON.parse(json).rows[0].audit[0].reason,bad);
+  assert.equal(report.coverage.items[0].file,'issue.pdf');
+});
+
+test('metadata evidence clearly compares filename and title block',()=>{
+  const row=r('typo_P03.pdf','A-001','P03');
+  const nameRules=parseRules({drawingChecks:[{field:'filename',kind:'filenameNumber'}]});
+  checkRegister([row],nameRules);
+  const {report}=model([row],{rules:nameRules});
+  const issue=report.rows[0].issues[0];
+  assert.equal(issue.observed,'typo_P03.pdf');
+  assert.equal(issue.expected,'A-001');
+  assert.equal(issue.observedLabel,'Source PDF filename');
+});

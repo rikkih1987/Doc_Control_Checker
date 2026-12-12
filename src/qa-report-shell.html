@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>DC Wizard | Drawing QA report</title>
+<style>%%QA_CSS%%</style>
+</head>
+<body>
+<header class="mast"><div class="wrap">
+ <div class="mast-top"><div class="logo"><i aria-hidden="true">✓</i> DC Wizard <span class="kicker">Drawing control</span></div><span class="mock-label" id="report-state">QA snapshot</span></div>
+ <h1>Drawing QA report</h1><p id="report-meta"></p>
+</div></header>
+<main class="wrap">
+ <section class="summary" aria-label="Drawing results">
+  <div class="metric"><strong id="metric-total">0</strong><div><span>Drawings in report</span><small>One row per PDF sheet</small></div></div>
+  <div class="metric failed"><strong id="metric-failed">0</strong><div><span>Failed QA</span><small id="metric-issues"></small></div></div>
+  <div class="metric passed"><strong id="metric-passed">0</strong><div><span>Passed QA</span><small>All applicable checks passed</small></div></div>
+  <div class="metric"><strong id="metric-other">0</strong><div><span>Other outcomes</span><small>Warnings, exceptions, not checked</small></div></div>
+ </section>
+ <p class="coverage-note" id="coverage-warning" hidden></p>
+ <div class="main-bar"><div><h2 id="mode-title">Action list</h2><p class="subtle" id="mode-description">See what failed, why and where it appears on the drawing.</p></div>
+ <nav class="modes" aria-label="Report layout"><button type="button" id="action-mode" aria-pressed="true">Action list</button><button type="button" id="register-mode" aria-pressed="false">Drawing register</button></nav></div>
+ <div class="controls"><nav class="filters" id="filters" aria-label="Filter by QA result"></nav>
+ <div class="search"><input id="search" type="search" placeholder="Search by drawing, check or result" aria-label="Search drawings">
+ <select id="check-filter" aria-label="Filter by check"><option value="">All checks</option></select><select id="package-filter" aria-label="Filter by package" hidden><option value="">All packages</option></select></div></div>
+ <div class="panels" id="panels">
+  <section class="panel left"><header class="panel-title"><h3 id="list-title">Design team actions</h3><span class="kicker" id="shown" role="status"></span></header>
+  <button type="button" class="evidence-jump" id="jump-list">Jump to evidence ↑</button><div id="listing"></div>
+  <footer class="nav-foot"><span id="pagination"></span><span><button type="button" id="back">Previous</button> <button type="button" id="next">Next</button></span></footer></section>
+  <section class="panel right" id="evidence-panel" aria-label="Selected drawing evidence"><header class="panel-title"><h3>Drawing evidence</h3><span class="kicker">Selected drawing</span></header><div class="evidence" id="details"></div></section>
+ </div>
+ <details class="coverage" id="coverage"><summary>Coverage and exclusions</summary><div id="coverage-content"></div></details>
+ <p id="report-footer" class="meta-footer">Read-only QA snapshot. This report is not formal issue authorisation.</p>
+</main>
+<script type="application/json" id="qa-data">%%QA_DATA%%</script>
+<script>%%QA_SCRIPT%%</script>
+</body>
+</html>

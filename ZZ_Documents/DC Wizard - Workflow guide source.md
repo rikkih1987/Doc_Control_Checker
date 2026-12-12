@@ -56,9 +56,21 @@ Quick review uses your selection or filters, not just the current page.
 2. **Start Quick review.** Tick rows to review the selection in this view, or leave them unticked to review all filtered results. The button shows the count. **Issues** steps through checks; **Drawings** steps through PDFs, including clean sheets. **Skip open warnings** leaves them unchanged. **Back to Issues / Drawings** returns to the list.
 3. **Inspect and decide.** Correct the PDF value, reject, or **Approve exception** with a reason. **Review all similar…** previews equivalent issues before a batch decision.
 4. **Confirm separately.** Use **Mark drawing reviewed** on a clean sheet. Resolve skips and check **Drawing set readiness** before export. Use **Retry package scans** for grouping failures; drawing decisions stay unchanged.
-5. **Save or export.** Use **Export failed or rejected CSV** in Issues for all QA failures in scope, regardless of filters. **Manage exports** changes export columns only. Use **Save review backup** to reopen your work.
+5. **Save or export.** Use **Export QA report** to send findings; use **Export failed or rejected CSV** in Issues when a data import needs them. **Manage exports** changes export columns only. Use **Save review backup** to reopen your work.
 
 {pair quick-review exports|Left: scope and navigation for a drawing pass. Right: export columns are separate from grid columns.}
+
+# Send a QA report
+Send one offline report rather than a spreadsheet and separate screenshots.
+
+1. **Export in Review.** Choose **Export QA report**. Keep the original PDFs connected if you want evidence crops. Open the downloaded HTML in Edge.
+2. **Find the action.** **Action list** opens on **Failed** when there are failures. Click a drawing to see each reason, expected and observed values, and the highlighted title-block crop when available. Metadata-only findings explain the comparison instead.
+3. **See the full picture.** Use **Drawing register**, **Passed** or **All drawings**. Search or filter by check or package. Warnings, exceptions and not-checked rows are separate. Read **Coverage and exclusions** before relying on a report.
+4. **Share the snapshot.** The HTML contains crops, not whole PDFs. Send it through the approved project channel. Use **Export data CSV** only for data import; **Compare** still has its own exports.
+
+{img qa-report|Example from the actual HTML export: the check, the two values and the cropped PDF.}
+
+> An HTML report is read-only. Shared drafts and verified final reports are labelled. Missing crops never hide the check result.
 
 # Compare
 Register comparison is separate from drawing QA and sign-off.
@@ -100,7 +112,7 @@ Reviewers work from their assigned queue. Any active lead can finish and export,
 
 1. **Join.** Select **Open shared review**, open the same folder and choose your name. If you have solo work on screen, use **Save and switch** if you need it later. From **Add PDFs → Manage drawings**, reconnect the original PDFs. The published set cannot be edited here. Reviewers see **My queue**, not the entire set.
 2. **Review and sync.** Record decisions against the PDF evidence. Check **Last synced** and use **Refresh now** after handovers or connection problems. The lead handles **Sync conflicts** and held actions; do not assume the most recent visible action won.
-3. **Issue the output.** Shared working exports are **Draft**. Any active Lead reviewer can choose **Verify & export final register** once expected PDFs, connections, checks, confirmations and sync conflicts are clear. Verification rereads the share before export; the workbook records that snapshot.
+3. **Issue the output.** Shared working exports are **Draft**. Any active Lead reviewer can choose **Verify & export final QA report** once expected PDFs, connections, checks, confirmations and sync conflicts are clear. Verification rereads the share before export; the HTML report records that snapshot.
 
 {img queue|A reviewer has a named My queue view and can refresh the shared folder.}
 

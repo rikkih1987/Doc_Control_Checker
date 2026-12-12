@@ -32,7 +32,7 @@ export function drawingCheckSetup(check, layouts) {
   return [...unique.values()].every(layout => layout.boxes[check.field] && layout.presenceReferences?.[check.field]) ? '' : 'Some layouts unmapped';
 }
 
-function notEvaluated(check, row) {
+export function checkEvaluationBlocker(check, row) {
   if (check.field === 'pdfPages') return Number.isSafeInteger(row.input?.pages) && row.input.pages > 0 ? '' : 'The PDF page count is unavailable.';
   const filenameProperty = check.field === 'filename' && !check.kind.startsWith('filename');
   if (row.error && !filenameProperty) return 'Extraction failed. Retry this sheet in Review.';
@@ -61,7 +61,7 @@ function notEvaluated(check, row) {
 
 export function evaluateDraftCheck(check, rows, otherChecks = []) {
   const rule = parseDrawingCheck(check);
-  const reasons = rows.map(row => notEvaluated(rule, row));
+  const reasons = rows.map(row => checkEvaluationBlocker(rule, row));
   const applicable = rows.filter((_, index) => !reasons[index]);
   // Filename revision recognition also uses the draft's allowed revision codes.
   const related = rule.kind === 'filenameRevision' ? otherChecks.flatMap(candidate => {

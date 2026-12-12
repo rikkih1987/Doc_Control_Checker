@@ -218,7 +218,7 @@ function filenameIssues(row, rules, requireRevision) {
 }
 
 const drawingCheckSources = ['filenameNumber', 'filenameRevision'];
-export function checkConfiguredDrawings(rows, rules, { only } = {}) {
+export function checkConfiguredDrawings(rows, rules, { only, annotate = false } = {}) {
   const checks = only ? [only] : rules.drawingChecks ?? [];
   const counts = new Map();
   if (checks.some(check => check.kind === 'unique')) {
@@ -239,12 +239,13 @@ export function checkConfiguredDrawings(rows, rules, { only } = {}) {
     for (const field of metadataFields) {
       sources.set(field.id, { ...field, value: values[field.id] ?? row.presence?.[field.id]?.status ?? '' });
     }
-    return checks.flatMap(check => {
+    return checks.flatMap((check,qaCheck) => {
+      const stamp = issue => annotate ? {...issue,qaCheck} : issue;
       if (row.error && check.field !== 'pdfPages' && (check.field !== 'filename' || drawingCheckSources.includes(check.kind))) return [];
       const { id, label, value } = sources.get(check.field) ??
         { id: check.field, label: check.field.slice(7), value: '' };
       const group = `${label} · ${checkKinds[check.kind]}`;
-      if (drawingCheckSources.includes(check.kind)) return filenameIssues(row, rules, check.kind === 'filenameRevision');
+      if (drawingCheckSources.includes(check.kind)) return filenameIssues(row, rules, check.kind === 'filenameRevision').map(stamp);
       let failure = '';
       let blocking = true;
       if (check.kind === 'exists') {
@@ -265,15 +266,15 @@ export function checkConfiguredDrawings(rows, rules, { only } = {}) {
       } else {
         failure = testDrawingCheck(check, value);
       }
-      return failure ? [{ field: id, text: `${label}${value && check.kind !== 'exists' ? ` “${value}”` : ''}. ${failure}`, group, blocking, observed: value, expected: check.kind === 'exists' ? 'Present' :
+      return failure ? [stamp({ field: id, text: `${label}${value && check.kind !== 'exists' ? ` “${value}”` : ''}. ${failure}`, group, blocking, observed: value, expected: check.kind === 'exists' ? 'Present' :
         ['allowed', 'mask'].includes(check.kind) ? check.values.join(', ') : check.kind === 'unique' ? 'A unique drawing number' :
-          check.kind === 'historyRevision' ? valueOf(row, 'revision') : check.kind === 'singlePage' ? 'One page per PDF' : check.kind === 'required' ? 'A value' : undefined }] : [];
+          check.kind === 'historyRevision' ? valueOf(row, 'revision') : check.kind === 'singlePage' ? 'One page per PDF' : check.kind === 'required' ? 'A value' : undefined })] : [];
     });
   });
 }
 
 export function checkRegister(rows, rules, baseline, previousPack) {
-  const configured = checkConfiguredDrawings(rows, rules);
+  const configured = checkConfiguredDrawings(rows, rules, {annotate:true});
   const prior = new Map((baseline ?? []).map(row => [canonical(row.number), row]));
   const seen = new Set();
   for (const [index, row] of rows.entries()) {

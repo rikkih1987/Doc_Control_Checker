@@ -1,0 +1,143 @@
+// This script runs only inside the downloaded, offline HTML.
+(() => {
+  'use strict';
+  const $=id=>document.getElementById(id);
+  const report=JSON.parse($('qa-data').textContent);
+  $('qa-data').remove();
+  const e=value=>String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const states={fail:['✕','Failed'],pass:['✓','Passed'],warning:['!','Warning'],exception:['↳','Exception'],unchecked:['–','Not checked']};
+  const labels={approve:'Exception approved',reject:'QA rejected',return:'Returned to lead',ignore:'Warning skipped'};
+  const num=value=>Number(value).toLocaleString('en-GB');
+  const countLabel=(value,singular,plural=singular+'s')=>num(value)+' '+(value===1?singular:plural);
+  const byId=new Map(report.rows.map(row=>[row.id,row]));
+  const date=value=>value ? value.replace('T',' ').slice(0,16)+' UTC' : '';
+  const stats=report.stats;
+  let mode='action',filter=stats.fail?'fail':stats.unchecked?'unchecked':stats.warning?'warning':stats.exception?'exception':'all';
+  let page=0,selected=report.rows[0]?.id,detailKey='';
+  const pageSize=20;
+  const pill=(state,short=false)=>{
+    const [icon,label]=states[state] ?? ['–','Not flagged'];
+    return '<span class="pill '+e(state)+'"><span aria-hidden="true">'+icon+'</span>'+e(short && state==='pass'?'Pass':short && state==='fail'?'Fail':label)+'</span>';
+  };
+  const value=(label,text,state='')=>'<div class="value '+state+'"><span>'+e(label)+'</span><strong>'+e(text || 'Not available')+'</strong></div>';
+  function norm(txt){return String(txt ?? '').normalize('NFKC').replace(/[–—]/g,'-').toLocaleLowerCase('en-GB');}
+  function nodeOptions(target,list) {
+    for(const [key,text] of list) $(target).add(new Option(text,key));
+  }
+  $('report-meta').textContent=[report.profile,date(report.exportedAt)].filter(Boolean).join(' · ');
+  $('report-state').textContent=report.shared?.status || 'QA snapshot';
+  $('metric-total').textContent=num(report.rows.length);
+  $('metric-failed').textContent=num(stats.fail);
+  $('metric-passed').textContent=num(stats.pass);
+  $('metric-other').textContent=num(stats.warning+stats.exception+stats.unchecked);
+  $('metric-issues').textContent=countLabel(report.failingChecks,'failing check');
+  const filterOptions=[['fail','✕ Failed'],['pass','✓ Passed'],['all','All drawings'],['warning','Warnings'],['exception','Exceptions'],['unchecked','Not checked']];
+  $('filters').innerHTML=filterOptions.filter(([key])=>['fail','pass','all'].includes(key)||stats[key]).map(([key,label])=>
+    '<button type="button" class="filter" data-filter="'+key+'" aria-pressed="false">'+label+' <span class="count">'+num(key==='all'?report.rows.length:stats[key])+'</span></button>').join('');
+  nodeOptions('check-filter',report.checks.map(check=>[check.id,check.title+' · '+check.requirement]));
+  const packages=[...new Set(report.rows.flatMap(row=>row.packageNames))].sort((a,b)=>a.localeCompare(b,'en-GB',{numeric:true}));
+  $('package-filter').hidden=!packages.length;
+  nodeOptions('package-filter',packages.map(name=>[name,name]));
+  const coverage=report.coverage;
+  $('coverage-warning').hidden=!coverage.incomplete && !coverage.expectedMissing.length;
+  $('coverage-warning').textContent='Coverage is incomplete. Missing, skipped and unprocessed drawings are not passes. See coverage and exclusions below.';
+  const coverageDetails=[coverage.label,countLabel(coverage.pending,'sheet awaiting extraction','sheets awaiting extraction')].filter(Boolean).map(s=>'<p>'+e(s)+'</p>');
+  if(coverage.expectedMissing.length)coverageDetails.push('<p><strong>Expected PDFs not received</strong></p><ul class="check-list">'+coverage.expectedMissing.map(x=>'<li>'+e(x)+'</li>').join('')+'</ul>');
+  if(coverage.priorMissing.length)coverageDetails.push('<p><strong>Previous register entries not found in this set</strong></p><ul class="check-list">'+coverage.priorMissing.map(x=>'<li>'+e(x.number)+' · '+e(x.title)+'</li>').join('')+'</ul>');
+  if(coverage.items.length)coverageDetails.push('<ul class="check-list">'+coverage.items.map(x=>'<li>'+[x.excluded?'Excluded':x.stage,x.file,x.page?'Page '+x.page:'',x.reason,x.note].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul>');
+  if(report.audit?.length)coverageDetails.push('<details class="audit"><summary>Shared pack history</summary><ul class="check-list">'+
+    report.audit.map(item=>'<li>'+[date(item.at),item.actor,item.kind,item.reason].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>');
+  $('coverage-content').innerHTML=coverageDetails.join('');
+  if(report.shared)$('report-footer').textContent=[report.shared.status,'Shared pack '+report.shared.pack,
+    report.shared.synced?'Snapshot: '+date(report.shared.synced):'Sync not confirmed',report.shared.actor?'Exported by '+report.shared.actor:'','This report is not formal issue authorisation.'].filter(Boolean).join(' · ');
+
+  const tokens=report.rows.map(row=>norm([row.number,row.title,row.filename,...row.packageNames,...row.issues.flatMap(issue=>[issue.title,issue.reason,issue.expected,issue.observed])].join(' ')));
+  const sortOrder=['fail','unchecked','warning','exception','pass'];
+  function primary(row){return [...row.issues].sort((a,b)=>sortOrder.indexOf(a.state)-sortOrder.indexOf(b.state))[0];}
+  function finding(row,issue,open) {
+    const image=Number.isSafeInteger(issue.image) ? report.images[issue.image] : '';
+    const isJpeg=typeof image==='string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image);
+    return '<details class="finding"'+(open?' open':'')+'><summary>'+pill(issue.state)+' '+e(issue.title)+'</summary><div class="finding-body">'+
+      '<p>'+e(issue.reason)+'</p>'+
+      (issue.expected || issue.observed ? '<div class="kv">'+value(issue.expectedLabel,issue.expected)+
+        value(issue.observedLabel,issue.observed,issue.state==='fail'?'red':'')+'</div>' : '')+
+      (issue.observedOriginal?'<p class="subtle">Original reading before manual edit: '+e(issue.observedOriginal)+'</p>':'')+
+      '<div class="crop"><div class="caption-line"><strong>Evidence · page '+e(row.page)+'</strong><span>'+e([issue.source,issue.confidence].filter(Boolean).join(' · '))+'</span></div>'+
+      (isJpeg?'<img loading="lazy" src="'+image+'" alt="Cropped source PDF with the mapped field outlined">':
+        '<p class="no-image">'+e(issue.evidenceNote || 'No drawing crop is included for this check.')+'</p>')+
+      '<div class="source"><span><strong>Source:</strong> '+e(row.filename)+'</span></div></div>'+
+      (issue.decision?'<p class="subtle"><strong>'+e(labels[issue.decision.outcome] || issue.decision.outcome)+'</strong> · '+[issue.decision.actor,date(issue.decision.at),issue.decision.reason].filter(Boolean).map(e).join(' · ')+'</p>':'')+
+      (issue.action?'<div class="action-box"><strong>What to do</strong>'+e(issue.action)+'</div>':'')+'</div></details>';
+  }
+  function details(row,check){
+    if(!row){$('details').innerHTML='<p class="empty">Select a matching drawing to see its evidence.</p>';return;}
+    const issue= row.issues.find(entry=>entry.key===check) ?? primary(row);
+    const summary=issue?.title || (row.status==='pass'?'All drawing checks passed':'There is no completed QA result');
+    let body=pill(row.status)+'<h3>'+e(summary)+'</h3><div class="identity"><strong>'+e(row.number || 'No drawing number')+'</strong> · '+e(row.title || row.filename)+'</div>';
+    body+='<p class="subtle">'+[row.filename,'Page '+row.page,row.layout,...row.packageNames].filter(Boolean).map(e).join(' · ')+'</p>';
+    if(row.reviewed)body+='<p class="subtle">Reviewed · '+[row.reviewed.actor,date(row.reviewed.at)].filter(Boolean).map(e).join(' · ')+'</p>';
+    if(row.issues.length)body+=row.issues.map(item=>finding(row,item,item===issue)).join('');
+    else body+='<div class="action-box"><strong>'+e(row.status==='pass'?'No design action on this drawing':'No verified check recorded')+'</strong>'+e(row.status==='pass'?'Passed against the configured checks in this snapshot.':'Configure or complete QA before treating this as a pass.')+'</div>';
+    if(row.fields.length)body+='<details class="audit"><summary>Export fields</summary><dl>'+row.fields.map(([name,x])=>'<dt><strong>'+e(name)+'</strong></dt><dd>'+e(x || '–')+'</dd>').join('')+'</dl></details>';
+    if(row.audit.length)body+='<details class="audit"><summary>Shared review history</summary><ul class="check-list">'+row.audit.map(item=>'<li>'+[date(item.at),item.actor,labels[item.outcome]||item.outcome||item.kind,item.reason].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>';
+    $('details').innerHTML=body;
+  }
+  function listing(rows, check) {
+    if(!rows.length)return '<p class="empty">No drawings match these filters.</p>';
+    if(mode==='action')return rows.map(row=>{
+      const issue=row.issues.find(item=>item.key===check) ?? primary(row);
+      const count=row.issues.filter(item=>item.state==='fail').length;
+      return '<button type="button" class="item" data-id="'+row.id+'" aria-current="'+(row.id===selected)+'"><span class="row-top"><span class="mono">'+e(row.number || row.filename)+'</span>'+pill(row.status)+'</span>'+
+        '<h4>'+e(row.title || 'Drawing title unavailable')+'</h4><span class="row-sub">'+e(issue?.title || (row.status==='pass'?'All checks passed':'No completed check'))+
+        (count>1?' · '+countLabel(count,'failure'):'')+'<span class="arrow" aria-hidden="true">›</span></span></button>';
+    }).join('');
+    return '<div class="grid-wrap"><table class="matrix"><thead><tr><th scope="col">Drawing</th><th scope="col">QA result</th>'+
+      report.checks.map(item=>'<th scope="col" title="'+e(item.requirement)+'">'+e(item.title)+'<br>'+e(item.requirement)+'</th>').join('')+'</tr></thead><tbody>'+
+      rows.map(row=>'<tr aria-current="'+(row.id===selected)+'"><td><button class="number" type="button" data-id="'+row.id+'">'+e(row.number || row.filename)+'</button><div class="title">'+e(row.title)+'</div></td><td>'+pill(row.status)+'</td>'+
+        report.checks.map(item=>{
+          const state=row.cells[item.id];if(!state)return '<td>—</td>';
+          const [icon,name]=states[state] ?? ['',''];
+          const hit=row.issues.some(issue=>issue.key===item.id);
+          const label='<span aria-hidden="true">'+icon+'</span> '+e(state==='pass'?'Pass':state==='fail'?'Fail':name);
+          return '<td>'+(hit?'<button type="button" class="checkmark '+state+'" data-id="'+row.id+'" data-check="'+item.id+'" aria-label="'+e(item.title+' — '+name+' — '+(row.number||row.filename))+'">'+label+'</button>':
+            '<span class="checkmark '+state+'">'+label+'</span>')+'</td>';
+        }).join('')+'</tr>').join('')+'</tbody></table></div>';
+  }
+  function render(){
+    const q=norm($('search').value.trim()).split(/\s+/).filter(Boolean);
+    const ck=$('check-filter').value,pkg=$('package-filter').value;
+    const shown=report.rows.filter(row=>(filter==='all'||row.status===filter)&&
+      (!ck || (filter==='all' ? row.issues.some(item=>item.key===ck) : filter==='pass' ? row.cells[ck]==='pass' :
+        row.issues.some(item=>item.key===ck && item.state===filter)))&&
+      (!pkg || row.packageNames.includes(pkg))&&q.every(term=>tokens[Number(row.id)].includes(term)));
+    const last=Math.max(0,Math.ceil(shown.length/pageSize)-1);page=Math.min(page,last);
+    const rows=shown.slice(page*pageSize,(page+1)*pageSize);
+    if(!rows.some(row=>row.id===selected)){selected=rows[0]?.id;detailKey='';}
+    $('panels').classList.toggle('register',mode==='register');
+    $('mode-title').textContent=mode==='action'?'Action list':'Drawing register';
+    $('mode-description').textContent=mode==='action'?'See what failed, why and where it appears on the drawing.':'See each drawing and its result for every configured check.';
+    $('list-title').textContent=mode==='action'?'Drawing actions':'Check results by drawing';
+    $('shown').textContent=countLabel(shown.length,'drawing');
+    $('listing').innerHTML=listing(rows,ck);
+    $('pagination').textContent=shown.length?num(page*pageSize+1)+'–'+num(Math.min((page+1)*pageSize,shown.length))+' of '+num(shown.length):'No results';
+    $('back').disabled=page===0;$('next').disabled=page===last;
+    $('action-mode').setAttribute('aria-pressed',String(mode==='action'));
+    $('register-mode').setAttribute('aria-pressed',String(mode==='register'));
+    for(const b of document.querySelectorAll('[data-filter]'))b.setAttribute('aria-pressed',String(b.dataset.filter===filter));
+    details(byId.get(selected),detailKey||ck);
+  }
+  $('action-mode').onclick=()=>{mode='action';filter=stats.fail?'fail':filter;page=0;render();};
+  $('register-mode').onclick=()=>{mode='register';filter='all';page=0;render();};
+  for(const b of document.querySelectorAll('[data-filter]')) b.onclick=()=>{filter=b.dataset.filter;page=0;detailKey='';render();};
+  $('listing').addEventListener('click',ev=>{
+    const button=ev.target.closest('[data-id]');
+    if(!button)return;
+    selected=button.dataset.id;detailKey=button.dataset.check||'';render();
+    [...$('listing').querySelectorAll('[data-id]')].find(x=>x.dataset.id===selected && (x.dataset.check||'')===detailKey)?.focus({preventScroll:true});
+    if(matchMedia('(max-width:850px)').matches)$('evidence-panel').scrollIntoView({block:'start'});
+  });
+  $('jump-list').onclick=()=>$('evidence-panel').scrollIntoView({block:'start'});
+  $('check-filter').onchange=$('search').oninput=$('package-filter').onchange=()=>{page=0;detailKey='';render();};
+  $('back').onclick=()=>{page--;render();};$('next').onclick=()=>{page++;render();};
+  render();
+})();

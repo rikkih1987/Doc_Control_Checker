@@ -164,6 +164,7 @@ const stepHelp = {
     'DC Wizard uses the measured PDF dimensions, mapped size text and layout evidence to choose a title block layout. Re-extract loaded sheets after changing your layouts.',
   ]],
   review: ['Review the register', [
+    'Use Export QA report to share an offline Action list and Drawing register with highlighted PDF crops. Export data CSV is optional for importing results elsewhere.',
     'Select a value or a flagged check to see its evidence. Printed size comes from the mapped title block. PDF size comes from the page dimensions.',
     'If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract.',
     'Group by check or use Quick review for repeated issues. Approve exception records why one issue is acceptable; Mark drawing reviewed records completion for the whole drawing.',

@@ -1,3 +1,4 @@
+import { exportQaReport } from './qa-report-export.js';
 import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
 import { createDrawingTimings } from './drawing-timings.js';
@@ -250,7 +251,7 @@ function sharedExportInfo(final = false) {
   const { pack, lastSyncedAt } = sharedReview.state;
   return {
     final,
-    status: final ? 'Final register · verified snapshot' :
+    status: final ? 'Final QA report · verified snapshot' :
       sharedReview.lastError || !lastSyncedAt ? 'DRAFT · sync unavailable' : 'DRAFT · last synced snapshot',
     pack: `${pack.id} / v${pack.version}`,
     synced: lastSyncedAt ? new Date(lastSyncedAt).toISOString() : '',
@@ -263,7 +264,7 @@ function exportCoverage(coverage = currentCoverage(), final = false) {
 }
 
 function finalRegisterBlocker(status = currentReadiness()) {
-  if (!sharedReview?.isLead) return 'Only an active Lead reviewer can export the final register.';
+  if (!sharedReview?.isLead) return 'Only an active Lead reviewer can export the final QA report.';
   if (sharedReview.lastError || !sharedReview.state.lastSyncedAt) return 'Reconnect or refresh the shared folder.';
   if (sharedStale || sharedReview.state.conflicts?.length || sharedReview.state.held?.length) {
     return 'Resolve shared conflicts and held changes first.';
@@ -278,16 +279,16 @@ function updateExportControls() {
   ui['manage-exports'].disabled = busy;
   ui['review-loaded-batches'].hidden = !progressiveIntake;
   ui['review-loaded-batches'].disabled = !results.some(row => !row.error);
-  ui['export-csv'].textContent = shared ? 'Export draft CSV' : 'Export CSV';
-  ui['export-excel'].textContent = shared ? 'Export draft Excel' : 'Export Excel';
-  ui['export-csv'].disabled = ui['export-excel'].disabled = busy || (shared && !actor) ||
+  ui['export-csv'].textContent = shared ? 'Export draft data CSV' : 'Export data CSV';
+  ui['export-qa-report'].textContent = shared ? 'Export draft QA report' : 'Export QA report';
+  ui['export-csv'].disabled = ui['export-qa-report'].disabled = busy || (shared && !actor) ||
     (!results.length && !skippedLoads.size && !excludedLoads.size);
   ui['review-drawing-export'].textContent = shared ? 'Export filtered draft CSV' : 'Export filtered CSV';
   const final = ui['export-final-register'];
   final.hidden = !shared || !sharedReview.isLead;
   final.disabled = busy || verifyingFinal || !shared || Boolean(finalRegisterBlocker());
   final.title = shared && sharedReview.isLead ? finalRegisterBlocker() : '';
-  final.textContent = verifyingFinal ? 'Verifying shared folder…' : 'Verify & export final register';
+  final.textContent = verifyingFinal ? 'Verifying shared folder…' : 'Verify & export final QA report';
 }
 
 function updateControls() {
@@ -3276,19 +3277,55 @@ function scopedExportCoverage(coverage = currentCoverage()) {
     item.stage === 'Extraction' && visible.has(JSON.stringify([item.file, item.page]))) };
 }
 
-for (const [id, format] of [['export-csv', 'csv'], ['export-excel', 'xlsx']]) ui[id].addEventListener('click', async () => {
+ui['export-csv'].addEventListener('click', async () => {
   if (busy || (sharedActive() && !sharedReview.actor)) return;
   busy = true;
   refresh();
   try {
     const scopedRows = results.filter(sharedScope);
-    const visibleKeys = new Set(scopedRows.map(sharedSheetKey));
-    const events = sharedActive() ? sharedReview.state.events.filter(event => sharedReview.isLead || visibleKeys.has(event.sheetKey)) : [];
-    await exportRegister(format, scopedRows, rules, sharedActive() && !sharedReview.isLead ? [] : missing,
-      exportCoverage(scopedExportCoverage()), sharedActive() ? 'draft-drawing-register' : 'drawing-register', events);
+    await exportRegister('csv', scopedRows, rules, sharedActive() && !sharedReview.isLead ? [] : missing,
+      exportCoverage(scopedExportCoverage()), sharedActive() ? 'draft-drawing-register' : 'drawing-register');
   }
-  catch (error) { message(`Could not export the register. ${error.message}`); }
+  catch (error) { message('Could not export the register data. '+error.message); }
   finally { busy = false; refresh(); }
+});
+
+async function downloadQaSnapshot(final = false) {
+  const rows = results.filter(sharedScope);
+  const globalScope = !sharedActive() || sharedReview.isLead;
+  const visibleKeys = new Set(rows.map(sharedSheetKey));
+  const audit = sharedActive() ? sharedReview.state.events.filter(event => event.sheetKey ? visibleKeys.has(event.sheetKey) : globalScope) : [];
+  const coverage = exportCoverage(scopedExportCoverage(),final);
+  const expectedMissing = globalScope ? currentReadiness().missingPdfs : [];
+  message('Preparing QA report…');
+  const result = await exportQaReport({
+    rows, rules, coverage, expectedMissing, priorMissing:globalScope ? missing : [],
+    profile:profileName, exportedAt:new Date().toISOString(),
+    getEvidence:checkEvidence, audit, auditKey:sharedSheetKey,
+  }, {
+    getPdf:row=>documents.get(row.input.key), acquirePdf,
+    progress(done,total){
+      if(total && (done===0 || done===total || done%10===0)) {
+        ui.progress.hidden = false;
+        ui.progress.setAttribute('aria-label','Report evidence progress');
+        ui.progress.max=total;ui.progress.value=done;
+        message('Preparing QA report · '+done+' of '+total+' PDF crops checked…');
+      }
+    },
+    filename:final ? 'final-drawing-qa-report' : sharedActive() ? 'draft-drawing-qa-report' : 'drawing-qa-report',
+  });
+  message((final ? 'Final QA report exported from the verified shared snapshot' : 'QA report downloaded')+
+    ' · '+result.drawings+' drawings · '+result.images+' PDF crops.'+
+    (result.omitted?' Some crops were unavailable or omitted; reasons are in the report.':''));
+}
+
+ui['export-qa-report'].addEventListener('click', async () => {
+  if (busy || verifyingFinal || (sharedActive() && !sharedReview.actor)) return;
+  busy = true;
+  refresh();
+  try { await downloadQaSnapshot(); }
+  catch (error) { message('Could not export the QA report. '+error.message); }
+  finally { busy = false; ui.progress.hidden = true; refresh(); }
 });
 
 ui['export-final-register'].addEventListener('click', async () => {
@@ -3296,19 +3333,17 @@ ui['export-final-register'].addEventListener('click', async () => {
   verifyingFinal = true;
   updateExportControls();
   try {
-    if (!await sharedReview.sync({ force: true })) {
-      message('Final register not exported. Wait for shared sync or reconnect and try again.');
+    if (!await sharedReview.sync({ force:true })) {
+      message('Final QA report not exported. Wait for shared sync or reconnect and try again.');
       return;
     }
     const blocker = finalRegisterBlocker();
-    if (blocker) { message(`Final register not exported. ${blocker}`); return; }
+    if (blocker) { message('Final QA report not exported. '+blocker); return; }
     busy = true;
     updateControls();
-    await exportRegister('xlsx', results, rules, missing, exportCoverage(currentCoverage(), true),
-      'final-drawing-register', sharedReview.state.events);
-    message('Final register exported from the verified shared snapshot. Later changes are not included.');
-  } catch (error) { message(`Could not export the final register. ${error.message}`); }
-  finally { verifyingFinal = false; busy = false; refresh(); updateControls(); }
+    await downloadQaSnapshot(true);
+  } catch (error) { message('Could not export the final QA report. '+error.message); }
+  finally { verifyingFinal = false; busy = false; ui.progress.hidden = true; refresh(); updateControls(); }
 });
 
 function snapshot({ local = false } = {}) {
@@ -3486,7 +3521,7 @@ function drawReadiness() {
     box.classList.remove('ready');
     contents.replaceChildren(cell('p', sharedReview.lastError ?
       'Shared folder unavailable. Showing your last synced queue.' :
-      'The lead checks drawing set readiness and exports the final register separately.', 'hint'));
+      'The lead checks drawing set readiness and exports the final QA report separately.', 'hint'));
     return;
   }
   const blocker = shared ? finalRegisterBlocker(status) : '';
