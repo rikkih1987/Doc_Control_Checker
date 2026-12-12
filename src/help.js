@@ -160,6 +160,7 @@ const stepHelp = {
     'Open Manage drawings to add or reconnect PDFs, filter the drawing set, and assign optional manual packages. The setup PDF stays outside the register.',
     'Tick Start review while PDFs load before choosing PDFs. Review loaded drawings becomes available as soon as the first sheet is extracted; the remaining files continue in the background.',
     'If the browser does not hand over a network folder, use Stop waiting for folder and Choose PDFs in smaller selections, or Scan folder in app if available. Stopping intake keeps connected drawings.',
+    'Text-based drawings keep moving while scans wait for OCR. After a run, use Download last run timings to see file-read, extraction and Review times. Use Retry skipped extraction for connected files.',
     'DC Wizard uses the measured PDF dimensions, mapped size text and layout evidence to choose a title block layout. Re-extract loaded sheets after changing your layouts.',
   ]],
   review: ['Review the register', [

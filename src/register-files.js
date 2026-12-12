@@ -299,10 +299,11 @@ export function saveSession({ inputs, rows, rules, templates, baseline, expected
   };
   return {
     version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected, snapshots,
-    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize, matchingText, packages, automaticPackages, packageDiscoveries }) => ({
+    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize, matchingText, packages, automaticPackages, packageDiscoveries, packageScanIssue }) => ({
       inputKey: input.key, number, templateIndex: indexTemplate(template), values, history, confirmed,
       error, templateWarning, presence, decisions, sheetSize, matchingText, packages, automaticPackages,
       ...(packageDiscoveries?.length ? { packageDiscoveries } : {}),
+      ...(packageScanIssue ? {packageScanIssue} : {}),
     })),
   };
 }
@@ -366,6 +367,7 @@ export function parseSession(data) {
         .map(([key, decision]) => [key, { outcome: decision.outcome, reason: short(decision.reason, 1000), at: short(decision.at, 40), actor: short(decision.actor, 90), identity: short(decision.identity, 25) }])),
       presence: checkedPresence(item.presence),
       automaticPackages, packages: combinePackageNames(automaticPackages,input.manualPackages),
+      packageScanIssue: ['timeout','read','pending'].includes(item.packageScanIssue) ? item.packageScanIssue : undefined,
       packageDiscoveries: validatePackageDiscoveries(item.packageDiscoveries)
         .filter(finding => automaticPackages.includes(finding.label)),
       matchingText: (Array.isArray(item.matchingText) ? item.matchingText : []).slice(0, 40)

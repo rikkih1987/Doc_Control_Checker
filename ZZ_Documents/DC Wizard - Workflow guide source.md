@@ -42,11 +42,12 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 3. **Set the expected list if needed.** Choose **Done**, then open **Expected drawings**. Add filenames, **Paste list** or **Import CSV**, review the preview and choose **Save expected list**.
 4. **Extract the new sheets.** Choose **Extract drawing data** after the PDFs connect. Only **Re-extract loaded sheets** reruns existing results. A single-sheet rule skips multi-page files.
 
-**Review while loading:** In **Manage drawings**, tick **Start review while PDFs load** before choosing PDFs. Select **Review loaded drawings** as soon as the first sheet is extracted. Later windows of up to 100 PDFs continue in the background. Export and final readiness wait; late drawings can introduce cross-drawing issues such as duplicate numbers.
+**Review while loading:** In **Manage drawings**, tick **Start review while PDFs load** before choosing PDFs. Select **Review loaded drawings** as soon as the first sheet is extracted. Text-based sheets keep moving while scans wait in the OCR queue. Export and final readiness wait for the full set.
 
-{img intake|Manage drawings: use the status and package filters to narrow the list. Manual assignments are shown separately from automatic matches.}
+{img intake|Manage drawings: filter the list and see automatic and manual packages separately.}
+{img timing-download|Use the timings report to compare the same set on local disk and on the project share.}
 
-> **If intake stalls:** **Waiting for the browser** means DC Wizard has not received the files yet. Use **Stop waiting for folder**, then use **Choose PDFs** in smaller selections, or **Scan folder in app** where available. If that scan stalls, **Stop scan and load PDFs found**. **Stop loading PDFs** keeps connected drawings and flags unchecked files. Retry required PDFs instead of excluding them.
+> **If intake stalls:** **Waiting for the browser** means DC Wizard has not received the files yet. Use **Stop waiting for folder**, then use **Choose PDFs** in smaller selections, or **Scan folder in app** where available. If that scan stalls, **Stop scan and load PDFs found**. **Stop loading PDFs** keeps connected drawings and flags unchecked files. **Retry skipped extraction** retries connected sheets. **Download last run timings** saves a diagnostic summary without filenames or drawing values.
 
 # Review
 Quick review uses your selection or filters, not just the current page.
@@ -54,7 +55,7 @@ Quick review uses your selection or filters, not just the current page.
 1. **Find the right work.** In **Issues**, try **Blocking** or **Warnings**. In **Drawings**, search or filter, expand a row for detail and use **Columns** to customise the grid.
 2. **Start Quick review.** Tick rows to review the selection in this view, or leave them unticked to review all filtered results. The button shows the count. **Issues** steps through checks; **Drawings** steps through PDFs, including clean sheets. **Skip open warnings** leaves them unchanged. **Back to Issues / Drawings** returns to the list.
 3. **Inspect and decide.** Correct the PDF value, reject, or **Approve exception** with a reason. **Review all similar…** previews equivalent issues before a batch decision.
-4. **Confirm separately.** Use **Mark drawing reviewed** on a clean sheet. Resolve skips or record exclusions and check **Drawing set readiness** before export.
+4. **Confirm separately.** Use **Mark drawing reviewed** on a clean sheet. Resolve skips and check **Drawing set readiness** before export. Use **Retry package scans** for grouping failures; drawing decisions stay unchanged.
 5. **Save or export.** Use **Export failed or rejected CSV** in Issues for all QA failures in scope, regardless of filters. **Manage exports** changes export columns only. Use **Save review backup** to reopen your work.
 
 {pair quick-review exports|Left: scope and navigation for a drawing pass. Right: export columns are separate from grid columns.}

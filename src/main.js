@@ -1,4 +1,6 @@
-import { loadingCoverage, queueDrawingExtraction, runDrawingBatches } from './drawing-batches.js';
+import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
+import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
+import { createDrawingTimings } from './drawing-timings.js';
 import { loupeCrop } from './capture-loupe.js';
 import { runPdfIntake } from './pdf-intake.js';
 import { openDrawingManager } from './drawing-manager.js';
@@ -13,7 +15,7 @@ import { sharedSheetKey, sharedSheetReviewBasis } from './shared-review.js';
 import { applySharedReviewState, captureSharedBaseline } from './shared-review-projection.js';
 import { createReviewControls } from './review-controls.js';
 import { compareReviewText, matchesReviewFacets, matchesReviewSearch, reviewDrawingGroup, isQuickReviewCandidate } from './review-workbench.js';
-import { createBatchOcr, withDrawingDeadline } from './drawing-deadline.js';
+import { createBatchOcr, whileDrawingActive, withDrawingDeadline } from './drawing-deadline.js';
 import { encodeSetupDrawing, readProfileDrawing, serialiseProfileDrawing } from './profile-drawing.js';
 import { fetchReferenceFile, referenceAddress } from './reference-link.js';
 import { makeManageExports } from './manage-exports.js';
@@ -86,7 +88,9 @@ const supportsFolderScan = typeof window.showDirectoryPicker === 'function';
 let activeFolderScan, activePdfIntake, pendingFolderPicker;
 const documents = new Map();
 let activeDocument;
-const pdfCache = createPdfCache(openPdf,{pinned:entry => entry === activeDocument});
+let runTimings, latestTimings;
+const openDrawingPdf = (file, options) => openPdf(file, { ...options, timings:runTimings });
+const pdfCache = createPdfCache(openDrawingPdf,{pinned:entry => entry === activeDocument});
 const pageCount = entry => entry.input?.pages ?? entry.pdf?.numPages;
 const acquirePdf = (entry,signal) => entry.acquire ? entry.acquire(signal) : Promise.resolve({pdf:entry.pdf,release() {}});
 let drawingManager;
@@ -594,11 +598,28 @@ function resetFailedIntake() {
   message('Failed intake reset. Use Pick folder or Choose PDFs to retry.');
 }
 
+function finishTimings(timings, counts) {
+  latestTimings = timings.finish(counts);
+  if (runTimings === timings) runTimings = undefined;
+  ui['download-drawing-timings'].hidden = false;
+}
+ui['download-drawing-timings'].addEventListener('click', () => {
+  if (latestTimings) download('dc-wizard-drawing-timings.json', JSON.stringify(latestTimings,null,2), 'application/json');
+});
+ui['retry-skipped-extraction'].addEventListener('click', () => {
+  try {
+    ensureDrawingChecksApplied(readRuleForm());
+    void runExtraction(results.filter(row => row.error && documents.has(row.input.key)), availableTemplates());
+  } catch (error) { showExtractionBlocker(error); }
+});
 function drawSkippedDrawings() {
   const { items, failed } = currentCoverage();
   ui['skipped-drawings'].hidden = !items.length;
   ui['folder-scan-recovery'].hidden = !items.some(item => item.stage === 'Folder scan' && !item.excluded);
   ui['reset-failed-intake'].hidden = !canResetFailedIntake();
+  const retry = ui['retry-skipped-extraction'];
+  retry.hidden = sharedActive() || !results.some(row => row.error && documents.has(row.input.key));
+  retry.disabled = busy;
   ui['skipped-drawings-title'].textContent = `Skipped drawings (${failed})${excludedLoads.size ? ` · ${excludedLoads.size} excluded` : ''}`;
   ui['skipped-drawings-list'].replaceChildren(...items.map(item => {
     const { file, stage, reason, page, excluded, note } = item;
@@ -632,7 +653,9 @@ function intakeStop(label) {
 }
 ui['stop-pdf-intake'].addEventListener('click',() => {
   if (pendingFolderPicker) {
+    const elapsedMs = Date.now() - pendingFolderPicker.started;
     finishFolderPicker(true);
+    finishTimings(createDrawingTimings('folder hand-off',0,{method:'browser folder picker',elapsedMs}),{stopped:true});
     message('Stopped waiting for the browser. Existing drawings are unchanged. Try Choose PDFs or Scan folder in app.');
   } else if (activePdfIntake) {
     ui['stop-pdf-intake'].disabled = true;
@@ -646,7 +669,7 @@ ui['review-loaded-batches'].addEventListener('click', () => {
   if (step !== 'review' && step !== 'sheet') setStep('review');
 });
 
-async function addFiles(files, scanNote = '') {
+async function addFiles(files, scanNote = '', discovery = null) {
   if (busy || !files.length) return;
   if (pendingFolderPicker) finishFolderPicker(true);
   let candidates;
@@ -659,9 +682,10 @@ async function addFiles(files, scanNote = '') {
   }
   busy = true;
   progressiveIntake = candidates ? { pending: new Set(files), extracted: 0 } : undefined;
-  const batchOcr = candidates ? createBatchOcr(createOcr) : undefined;
-  const packageOcr = candidates ? createBatchOcr(createOcr) : undefined;
-  let isolated = false;
+  const timings = runTimings = createDrawingTimings(candidates ? 'progressive' : 'connect', files.length, discovery);
+  let pipeline;
+  let processed = 0, extractSkipped = 0;
+  const packageProblems = new Set();
   const intakeStarted = Date.now();
   const extractedPages = new Map();
   if (candidates) for (const row of results) {
@@ -690,11 +714,11 @@ async function addFiles(files, scanNote = '') {
     let opened;
     try {
       if (!/\.pdf$/i.test(file.name)) throw new Error('The file is not a PDF.');
-      opened = await withDrawingDeadline(async signal => {
-        const readable = typeof file.getFile === 'function' ? await file.getFile() : file;
+      opened = await timings.measure('pdfIntake', () => withDrawingDeadline(async signal => {
+        const readable = typeof file.getFile === 'function' ? await timings.measure('fileHandle', () => file.getFile()) : file;
         signal.throwIfAborted();
-        return { ...await openPdf(readable, {signal}), readable };
-      },undefined,{signal});
+        return { ...await openDrawingPdf(readable, {signal}), readable };
+      },undefined,{signal}));
       signal.throwIfAborted();
       const { pdf, hash, close, readable } = opened;
       if (!sharedActive() && requiresSinglePage(rules) && pdf.numPages !== 1) {
@@ -744,66 +768,79 @@ async function addFiles(files, scanNote = '') {
   try {
     // Let the browser paint the “received” message before opening any files.
     await new Promise(resolve => setTimeout(resolve,0));
-    let extracting = '';
+    let extractionState = { text:0, ocrActive:0, ocrWaiting:0 };
     let checkedTotal = 0;
     let currentReaders = [];
     let unpublished = 0;
-    let firstSuccess = false;
-    const showProgress = () => {
+    let firstSuccess = false, lastPaint = -Infinity;
+    const showProgress = (force = false) => {
+      const now = performance.now();
+      if (!force && now - lastPaint < 120) return;
+      lastPaint = now;
       const elapsed = Math.floor((Date.now() - intakeStarted) / 1000);
       const reading = currentReaders[0] ? ` · Reading ${sourceLabel(currentReaders[0])}${currentReaders.length > 1 ? ` and ${currentReaders.length-1} more` : ''}` : '';
-      const activeExtraction = extracting ? ` · Extracting ${extracting}` : '';
-      const review = progressiveIntake ? ` · ${progressiveIntake.extracted} newly extracted for Review` : '';
-      message(`Loading PDFs · ${checkedTotal} of ${files.length} checked · ${connected} connected · ${failures} skipped · ${elapsed}s${reading}${activeExtraction}${review}`);
+      const {text, ocrActive, ocrWaiting} = extractionState;
+      const activeExtraction = candidates ? ' · Text ' + text + ' active · OCR ' + ocrActive + ' active / ' + ocrWaiting + ' waiting' : '';
+      const review = progressiveIntake ? ' · ' + progressiveIntake.extracted + ' sheets ready for Review' : '';
+      message('Loading PDFs · ' + checkedTotal + ' of ' + files.length + ' checked · ' + connected + ' connected · ' + failures + ' skipped · ' + elapsed + 's' + reading + activeExtraction + review);
     };
     const publish = () => {
       clearTimeout(publishTimer);
       publishTimer = undefined;
       if (!unpublished) return;
       unpublished = 0;
-      refresh(false,true);
+      timings.review(() => refresh(false,true));
+      if (firstSuccess) timings.firstShown();
     };
-    const consume = candidates ? queueDrawingExtraction(signal, async key => {
+    const complete = row => {
+      results.push(row);
+      processed++;
+      if (row.error) extractSkipped++;
+      if (row.packageScanIssue) packageProblems.add(row);
+      unpublished++;
+      if (!row.error) {
+        progressiveIntake.extracted++;
+        timings.firstReady();
+      }
+      if (!row.error && !firstSuccess) { firstSuccess = true; publish(); }
+      else if (unpublished >= 25) publish();
+      else publishTimer ??= setTimeout(publish,700);
+    };
+    if (candidates) pipeline = makeSheetPipeline(candidates,undefined,{signal,timings,complete,updated(row) {
+      if (!row.packageScanIssue) packageProblems.delete(row);
+      unpublished++;
+      publishTimer ??= setTimeout(publish,700);
+    },changed(state) {
+      extractionState = state;
+      showProgress();
+    }});
+    const consume = pipeline ? async key => {
       if (typeof key !== 'string') return;
       const entry = documents.get(key);
       const {input} = entry;
       const done = extractedPages.get(key) ?? new Set();
-      if (done.size === input.pages) return;
-      intakeStop('Stop after current sheet');
-      try {
-        for (let number = 1; number <= input.pages && !signal.aborted; ++number) {
-          if (done.has(number)) continue;
-          extracting = input.name + (input.pages > 1 ? ` (page ${number} of ${input.pages})` : '');
-          showProgress();
-          const row = await readTimedSheet(entry,{input,number},candidates,undefined,batchOcr,isolated);
-          isolated ||= row.extractionTimedOut === true;
-          setAutomaticPackages(row,!row.error && rules.drawingPackages?.length ? await groupDrawing(row,entry,packageOcr) : []);
-          results.push(row);
-          done.add(number);
-          unpublished++;
-          if (!row.error) progressiveIntake.extracted++;
-          if (!row.error && !firstSuccess) { firstSuccess = true; publish(); }
-          else if (unpublished >= 25) publish();
-          // Publish the last few completed rows even if all remaining reads stall.
-          else publishTimer ??= setTimeout(publish,700);
-        }
-      } finally {
-        extracting = '';
-        if (!signal.aborted) intakeStop('Stop loading PDFs');
-        showProgress();
+      for (let number = 1; number <= input.pages && !signal.aborted; ++number) {
+        if (done.has(number)) continue;
+        await pipeline.submit({ entry, target:{input,number} });
+        done.add(number);
       }
-    }) : undefined;
+    } : undefined;
     const loadBatch = async (chunk, offset) => {
       const unchecked = await runPdfIntake(chunk,{signal,load,consume,update({checked,current}) {
         ui.progress.value = checkedTotal = offset + checked;
         currentReaders = current;
-        showProgress();
+        showProgress(checkedTotal === files.length);
       }});
       publish();
       return unchecked;
     };
     const unfinished = candidates ? await runDrawingBatches(files,{signal,loadBatch}) : await loadBatch(files,0);
     remaining = unfinished.length;
+    if (pipeline) {
+      if (!signal.aborted) intakeStop('Stop drawing extraction');
+      await pipeline.finish();
+      publish();
+    }
     if (!sharedActive()) for (const file of unfinished) {
       const label = sourceLabel(file);
       if (!skippedLoads.has(label) && !excludedLoads.has(label)) skippedLoads.set(label,'Loading stopped before this PDF was checked. Select it again to retry.');
@@ -819,18 +856,19 @@ async function addFiles(files, scanNote = '') {
       }
     }
   } finally {
+    if (pipeline) await pipeline.finish().catch(error => { unexpected ??= error; });
     clearTimeout(publishTimer);
     activePdfIntake = undefined;
     const finishedBatches = progressiveIntake;
     progressiveIntake = undefined;
-    batchOcr?.reset();
-    packageOcr?.reset();
     busy = false;
     intakeStop();
     ui.progress.hidden = true;
     if (step === 'files' && !activeDocument && documents.size) void showPage(documents.values().next().value, 1);
-    refresh(!finishedBatches,Boolean(finishedBatches));
-    if (skippedLoads.size) ui['skipped-drawings'].open = true;
+    timings.review(() => refresh(!finishedBatches,Boolean(finishedBatches)));
+    if (finishedBatches?.extracted) timings.firstShown();
+    finishTimings(timings,{connected, loadSkipped:failures, processed, extractionSkipped:extractSkipped, packageScansSkipped:packageProblems.size, stopped:signal.aborted, interrupted:Boolean(unexpected)});
+    if (skippedLoads.size || extractSkipped) ui['skipped-drawings'].open = true;
     const outcome = sharedActive() ? `${connected} published PDFs reconnected.${failures ? ` ${failures} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` :
       `${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.`;
     message(outcome + (duplicates ? ` ${duplicates} already connected.` : '') +
@@ -1251,7 +1289,7 @@ function openStandardFolderPicker() {
   if (pendingFolderPicker) finishFolderPicker(true);
   const started = Date.now();
   pendingFolderPicker = {
-    includeSubfolders:ui['include-subfolders'].checked,
+    started, includeSubfolders:ui['include-subfolders'].checked,
     timer:setInterval(() => {
       const elapsed = Math.floor((Date.now()-started)/1000);
       showFolderScan(`Waiting for the browser to hand over the folder · ${elapsed}s. No PDFs are being read by DC Wizard yet.${elapsed >= 8 ? ' If the folder confirmation has closed and this does not move, use Stop waiting for folder, then use Choose PDFs in a smaller selection' + (supportsFolderScan ? ' or Scan folder in app.' : '.') : ''}`);
@@ -1275,7 +1313,7 @@ ui['scan-folder-in-app'].addEventListener('click', async () => {
   if (pendingFolderPicker) finishFolderPicker(true);
   showFolderScan('Choose a folder.');
   const includeSubfolders = ui['include-subfolders'].checked;
-  let files = [], scanNote = '';
+  let files = [], scanNote = '', discovery = null;
   busy = true;
   updateControls();
   try {
@@ -1294,6 +1332,7 @@ ui['scan-folder-in-app'].addEventListener('click', async () => {
       },
     });
     files = scan.files;
+    discovery = {method:'in-app folder scan',elapsedMs:Date.now()-started, folders:scan.completed.size, skipped:scan.failed.size, stopped:scan.stopped};
     if (!sharedActive()) {
       for (const path of scan.completed) {
         // A top-level-only scan cannot clear a previous recursive interruption.
@@ -1322,9 +1361,10 @@ ui['scan-folder-in-app'].addEventListener('click', async () => {
       ui.progress.hidden = true;
       refresh();
       if (skippedLoads.size) ui['skipped-drawings'].open = true;
+      if (discovery) finishTimings(createDrawingTimings('folder discovery',0,discovery),{stopped:discovery.stopped});
     }
   }
-  if (files.length) void addFiles(files,scanNote);
+  if (files.length) void addFiles(files,scanNote,discovery);
 });
 
 ui['files'].addEventListener('change', event => {
@@ -1338,9 +1378,10 @@ function bindFolderInput(input) {
     const includeSubfolders = pendingFolderPicker?.includeSubfolders ?? ui['include-subfolders'].checked;
     const files = [...input.files].filter(file => /\.pdf$/i.test(file.name) &&
       (includeSubfolders || file.webkitRelativePath.split('/').length <= 2));
+    const discovery = pendingFolderPicker ? {method:'browser folder picker',elapsedMs:Date.now()-pendingFolderPicker.started} : null;
     finishFolderPicker();
     input.value = '';
-    if (files.length) void addFiles(files,includeSubfolders ? '' : ' Subfolders were not included.');
+    if (files.length) void addFiles(files,includeSubfolders ? '' : ' Subfolders were not included.',discovery);
     else message(includeSubfolders ? 'No PDFs found in the selected folder.' :
       'No PDFs found at the top level. Pick a folder containing PDFs directly, or turn on Include subfolders.');
   });
@@ -1604,10 +1645,10 @@ ui['project-form'].addEventListener('submit', event => {
     const automaticRules = value => (value.drawingPackages ?? []).filter(pkg => !pkg.manualOnly);
     if (results.length && JSON.stringify(automaticRules(next)) !== JSON.stringify(automaticRules(rules))) {
       packageRunNeeded = true;
-      for (const row of results) setAutomaticPackages(row,[],[]);
+      for (const row of results) { delete row.packageScanIssue; setAutomaticPackages(row,[],[]); }
     }
     rules = next;
-    if (!automaticRules(rules).length) { for (const row of results) setAutomaticPackages(row,[],[]); packageRunNeeded = false; }
+    if (!automaticRules(rules).length) { for (const row of results) { delete row.packageScanIssue; setAutomaticPackages(row,[],[]); } packageRunNeeded = false; }
     const persistent = storeSettings();
     refresh();
     message(packageRunNeeded ? 'Project rules applied. Use Refresh package groups to update the drawings already extracted.' :
@@ -1670,9 +1711,9 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal) {
   let page, lease;
   try {
     lease = await acquirePdf(entry,signal);
-    page = await lease.pdf.getPage(number);
+    page = await whileDrawingActive(signal,() => lease.pdf.getPage(number));
     signal?.throwIfAborted();
-    const evidence = await readPageEvidence(page);
+    const evidence = await whileDrawingActive(signal,() => readPageEvidence(page));
     if (rules.drawingPackages?.some(pkg => !pkg.manualOnly)) packageEvidence.set(row, evidence);
     signal?.throwIfAborted();
     const sizes = new Map();
@@ -1709,7 +1750,8 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal) {
         if (override !== row.values[id].value) row.values[id].override = override;
       }
     }
-  } catch {
+  } catch (error) {
+    if (error === deferDrawingOcr || signal?.aborted) throw error;
     row.error = 'Could not read this sheet.';
   } finally {
     page?.cleanup();
@@ -1738,62 +1780,153 @@ function availableTemplates() {
   return [...templates.filter(item => item.name !== source), draft];
 }
 
-async function readTimedSheet(entry, target, candidates, chosen, batch, isolated = false) {
+async function readTimedSheet(entry, target, candidates, chosen, batch, options = {}) {
+  const { signal, probe = false, isolated = false } = typeof options === 'boolean' ? { isolated:options } : options;
+  let usedOcr = false;
   try {
     if (!entry) throw new Error('The PDF is disconnected.');
-    return await withDrawingDeadline(async signal => {
-      const read = source => readSheet(source, target, candidates, chosen, () => batch.get(signal), signal);
+    return await withDrawingDeadline(async inner => {
+      const read = source => readSheet(source, target, candidates, chosen, probe ? requireDrawingOcr : () => {
+        usedOcr = true;
+        return batch.get(inner);
+      }, inner);
       if (!isolated) return read(entry);
-      // A fresh worker lets the batch proceed after a PDF worker or OCR job stalls.
-      const source = await openPdf(entry.file, { signal, isolated: true, knownHash: entry.input.hash, ranged:true });
-      signal.addEventListener('abort', source.abort, { once: true });
+      const source = await openDrawingPdf(entry.file, { signal:inner, isolated:true, knownHash:entry.input.hash, ranged:true });
+      inner.addEventListener('abort', source.abort, { once:true });
       try { return await read(source); }
       finally {
-        signal.removeEventListener('abort', source.abort);
+        inner.removeEventListener('abort', source.abort);
         void source.close().catch(() => {});
       }
-    });
+    },undefined,{signal});
   } catch (error) {
+    if (error === deferDrawingOcr) throw error;
     const timedOut = error.name === 'TimeoutError';
-    if (timedOut) batch.reset();
+    if (usedOcr && (timedOut || signal?.aborted)) batch.reset();
+    if (signal?.aborted) throw error;
     return {
-      input: target.input, number: target.number, template: chosen ?? target.template ?? null, confirmed: null,
-      values: Object.fromEntries(Object.entries(target.values ?? {}).filter(([, value]) => value.override !== undefined)
-        .map(([id, value]) => [id, { value: '', override: value.override, source: 'Manual edit' }])),
-      error: timedOut ? 'Extraction skipped after 60 seconds. Re-extract this sheet to retry.' : 'Could not read this sheet.',
-      extractionTimedOut: timedOut,
+      input: target.input, number: target.number, template: chosen ?? target.template ?? null, confirmed:null,
+      values: Object.fromEntries(Object.entries(target.values ?? {}).filter(([,value]) => value.override !== undefined)
+        .map(([id,value]) => [id, {value:'',override:value.override,source:'Manual edit'}])),
+      error: timedOut ? 'Extraction skipped after 60 seconds. Retry skipped extraction to try again.' : 'Could not read this sheet.',
+      extractionTimedOut:timedOut,
     };
   }
 }
 
-async function groupDrawing(row, entry, batch) {
+async function groupDrawing(row, entry, batch, { signal, probe = false } = {}) {
   row.packageDiscoveries = [];
+  delete row.packageScanIssue;
   if (row.error || !entry || !rules.drawingPackages?.some(pkg => !pkg.manualOnly)) return [];
+  let usedOcr = false, trouble;
   try {
-    const classification = await withDrawingDeadline(async signal => {
-      const lease = await acquirePdf(entry,signal);
+    const classification = await withDrawingDeadline(async inner => {
+      const lease = await acquirePdf(entry,inner);
       try {
-        const page = await lease.pdf.getPage(row.number);
-        signal.throwIfAborted();
-        const evidence = packageEvidence.get(row) ?? await readPageEvidence(page);
-        signal.throwIfAborted();
+        const page = await whileDrawingActive(inner,() => lease.pdf.getPage(row.number));
+        inner.throwIfAborted();
+        const evidence = packageEvidence.get(row) ?? await whileDrawingActive(inner,() => readPageEvidence(page));
+        inner.throwIfAborted();
         return await classifyDrawingPackages(page, evidence, row.template, rules.drawingPackages,
-          () => batch.get(signal), signal, { resetOcr: () => batch.reset() });
+          probe ? requireDrawingOcr : () => {
+            usedOcr = true;
+            return batch.get(inner);
+          }, inner, { resetOcr: () => batch?.reset(), problem: value => { trouble = value; } });
       } finally { lease.release(); }
-    }, 12_000);
+    }, 12_000, {signal});
     row.packageDiscoveries = classification.discoveries;
+    if (trouble) row.packageScanIssue = trouble;
     return classification.names;
-  } catch {
-    batch.reset();
+  } catch (error) {
+    if (error === deferDrawingOcr) throw error;
+    if (usedOcr) batch?.reset();
+    if (signal?.aborted) throw error;
+    row.packageScanIssue = error.name === 'TimeoutError' ? 'timeout' : 'read';
     return [];
   } finally { packageEvidence.delete(row); }
 }
 
-ui['reclassify-drawing-packages'].addEventListener('click', async () => {
+function makeSheetPipeline(candidates, chosen, {signal, timings, complete, changed, updated = () => {}}) {
+  const worker = label => createBatchOcr(async () => {
+    const engine = await createOcr();
+    return {
+      setParameters: (...args) => engine.setParameters(...args),
+      recognize: (...args) => timings.measure(label, () => engine.recognize(...args)),
+      terminate: () => engine.terminate(),
+    };
+  });
+  const fieldOcr = worker('fieldRecognition'), packageOcr = worker('packageRecognition');
+  const read = (job, probe) => timings.measure(probe ? 'textExtraction' : 'ocrExtraction',
+    () => readTimedSheet(job.entry,job.target,candidates,chosen,fieldOcr,{
+      probe,signal,isolated:!probe && (job.target.extractionTimedOut || /after 60 seconds/.test(job.target.error ?? '')),
+    }));
+  async function classify(row, job, probe) {
+    if (!row.error && rules.drawingPackages?.some(pkg => !pkg.manualOnly)) {
+      const names = await timings.measure(probe ? 'packageText' : 'packageOcr',
+        () => groupDrawing(row,job.entry,packageOcr,{signal,probe}));
+      setAutomaticPackages(row,names);
+    } else setAutomaticPackages(row,[]);
+    return row;
+  }
+  const pipeline = createDrawingPipeline({
+    signal, complete, changed,
+    async probe(job) {
+      let row;
+      // On explicit retry of a timed-out PDF, do not reuse its shared PDF worker instance.
+      if (job.target.extractionTimedOut || /after 60 seconds/.test(job.target.error ?? '')) return {next:job};
+      try {
+        row = await read(job,true);
+        return { row:await classify(row,job,true) };
+      } catch (error) {
+        if (error !== deferDrawingOcr) throw error;
+        if (!row) return {next:job};
+        // Grouping is optional. Publish verified fields and manual packages now,
+        // then patch only grouping metadata when the slower read finishes.
+        row.packageScanIssue = 'pending';
+        setAutomaticPackages(row,[]);
+        return {row,next:{...job,row}};
+      }
+    },
+    async recognise(job) {
+      if (!job.row) return classify(await read(job,false),job,false);
+      const updatedRow = await classify({...job.row},job,false);
+      if (!signal?.aborted) {
+        job.row.packageScanIssue = updatedRow.packageScanIssue;
+        setAutomaticPackages(job.row,updatedRow.automaticPackages,updatedRow.packageDiscoveries);
+        updated(job.row);
+      }
+      return null;
+    },
+  });
+  return {
+    submit: pipeline.submit,
+    async finish() {
+      try { await pipeline.finish(); }
+      finally { fieldOcr.reset(); packageOcr.reset(); }
+    },
+  };
+}
+
+function drawPackageScanIssues(visibleRows) {
+  const failed = visibleRows.filter(row => row.packageScanIssue && (row.packageScanIssue !== 'pending' || !busy));
+  ui['package-scan-issues'].hidden = !failed.length;
+  ui['package-scan-issues-title'].textContent = failed.length + ' package scans to retry';
+  const retry = ui['retry-package-scans'];
+  retry.hidden = sharedActive();
+  retry.disabled = busy || !failed.some(row => documents.has(row.input.key));
+  const items = failed.slice(0,30).map(row => cell('li', row.input.name + ' · Page ' + row.number + ' · ' +
+    (row.packageScanIssue === 'timeout' ? 'Timed out' : row.packageScanIssue === 'pending' ? 'Scan did not finish' : 'Could not read the package area') +
+    (documents.has(row.input.key) ? '' : ' · Reconnect the PDF to retry')));
+  if (failed.length > 30) items.push(cell('li', '+' + (failed.length - 30) + ' more'));
+  ui['package-scan-issues-list'].replaceChildren(...items);
+}
+ui['retry-package-scans'].addEventListener('click', () => void refreshPackageGroups(true));
+ui['reclassify-drawing-packages'].addEventListener('click', () => void refreshPackageGroups());
+async function refreshPackageGroups(retryOnly = false) {
   if (sharedActive() || busy) return;
   try { ensureDrawingChecksApplied(readRuleForm()); }
   catch (error) { showRuleBlocker(error, {focus:ui['apply-project-rules']}); return; }
-  const connected = results.filter(row => documents.has(row.input.key) && !row.error);
+  const connected = results.filter(row => documents.has(row.input.key) && !row.error && (!retryOnly || row.packageScanIssue));
   if (!connected.length && rules.drawingPackages?.length) { message('Reconnect PDFs to refresh package groups.'); return; }
   const batch = createBatchOcr(createOcr);
   busy = true;
@@ -1801,60 +1934,117 @@ ui['reclassify-drawing-packages'].addEventListener('click', async () => {
   try {
     beginDrawingProgress('Package grouping', connected.length || 1);
     if (!rules.drawingPackages?.length) {
-      for (const row of results) setAutomaticPackages(row,[],[]);
+      for (const row of results) { delete row.packageScanIssue; setAutomaticPackages(row,[],[]); }
     } else {
       for (const [index, row] of connected.entries()) {
         message(`Grouping ${index + 1} of ${connected.length} · ${row.input.name}`);
         setAutomaticPackages(row,await groupDrawing(row, documents.get(row.input.key), batch));
         ui.progress.value = index + 1;
       }
-      if (packageRunNeeded) for (const row of results) if (!documents.has(row.input.key)) setAutomaticPackages(row,[],[]);
+      if (!retryOnly && packageRunNeeded) for (const row of results) if (!documents.has(row.input.key)) setAutomaticPackages(row,[],[]);
     }
     const disconnected = rules.drawingPackages?.length ? results.filter(row => !row.error && !documents.has(row.input.key)).length : 0;
-    packageRunNeeded = Boolean(disconnected);
+    if (!retryOnly) packageRunNeeded = Boolean(disconnected);
     message(`Package groups refreshed. Review decisions unchanged.${disconnected ? ` Reconnect ${disconnected} sheets to classify them.` : ''}`);
-  } finally { batch.reset(); busy = false; refresh(); }
-});
+  } finally { batch.reset(); busy = false; ui.progress.hidden = true; refresh(); }
+}
 
 async function runExtraction(queue, candidates, chosen) {
   if (busy || !queue.length || sharedActive()) return;
   busy = true;
-  refresh();
-  beginDrawingProgress('Extraction progress', queue.length);
-  const batch = createBatchOcr(createOcr);
-  const packageBatch = createBatchOcr(createOcr);
-  let isolated = false;
-  let skipped = 0;
   const existing = new Map(results.map((row,index) => [row,index]));
-  try {
-    for (const [index, target] of queue.entries()) {
-      const { input, number } = target;
-      const entry = documents.get(input.key);
-      message(`Extracting sheet ${index + 1} of ${queue.length} · ${input.name} · Page ${number}`);
-      const row = await readTimedSheet(entry, target, candidates, chosen, batch, isolated);
-      isolated ||= row.extractionTimedOut === true;
+  // Never let edits made during re-extraction disappear when an old row is replaced.
+  const progressive = !queue.some(row => existing.has(row));
+  const control = progressive ? new AbortController() : undefined;
+  const signal = control?.signal;
+  if (progressive) {
+    progressiveIntake = {pending:new Set(),extracted:0};
+    activePdfIntake = control;
+    intakeStop('Stop drawing extraction');
+  }
+  const timings = runTimings = createDrawingTimings('extract connected PDFs',queue.length);
+  timings.review(() => refresh());
+  beginDrawingProgress('Extraction progress', queue.length);
+  let processed = 0, skipped = 0, cursor = 0, issue, publishTimer, unpublished = 0;
+  const packageProblems = new Set();
+  let lastStatus = -Infinity;
+  function publish() {
+    clearTimeout(publishTimer);
+    publishTimer = undefined;
+    if (!unpublished) return;
+    unpublished = 0;
+    timings.review(() => refresh(false,true));
+    if (progressiveIntake.extracted) timings.firstShown();
+  }
+  const pipeline = makeSheetPipeline(candidates,chosen,{signal,timings,
+    changed({text,ocrActive,ocrWaiting}) {
+      const now = performance.now();
+      if (now - lastStatus < 120) return;
+      lastStatus = now;
+      message('Extracting drawings · ' + processed + '/' + queue.length + ' completed · Text ' + text + ' active · OCR ' + ocrActive + ' active / ' + ocrWaiting + ' waiting');
+    },
+    updated(row) {
+      if (!row.packageScanIssue) packageProblems.delete(row);
+      if (progressive) {
+        unpublished++;
+        publishTimer ??= setTimeout(publish,700);
+      }
+    },
+    complete(row) {
+      const target = jobs.get(row.input.key)?.get(row.number);
       if (row.error) skipped++;
-      setAutomaticPackages(row,!row.error && rules.drawingPackages?.length ? await groupDrawing(row, entry, packageBatch) : []);
+      else {
+        timings.firstReady();
+        if (progressive) progressiveIntake.extracted++;
+      }
+      if (row.packageScanIssue) packageProblems.add(row);
       if (existing.has(target)) {
         results[existing.get(target)] = row;
         if (bulkSelection.delete(target)) bulkSelection.add(row);
         if (selectedRow === target) selectedRow = row;
-      } else {
-        results.push(row);
-      }
-      ui.progress.value = index + 1;
-      if (Date.now() - lastCheckpointAt > 1800) void persistCheckpoint();
+      } else results.push(row);
+      ui.progress.value = ++processed;
+      if (progressive) {
+        unpublished++;
+        if ((!row.error && progressiveIntake.extracted === 1) || unpublished >= 25) publish();
+        else publishTimer ??= setTimeout(publish,700);
+      } else if (Date.now() - lastCheckpointAt > 1800) void persistCheckpoint();
+    },
+  });
+  const jobs = new Map();
+  for (const target of queue) {
+    if (!jobs.has(target.input.key)) jobs.set(target.input.key,new Map());
+    jobs.get(target.input.key).set(target.number,target);
+  }
+  async function textWorker() {
+    while (cursor < queue.length && !signal?.aborted) {
+      const target = queue[cursor++];
+      await pipeline.submit({entry:documents.get(target.input.key),target});
     }
-  } finally {
-    packageBatch.reset();
-    batch.reset();
+  }
+  try {
+    const outcomes = await Promise.allSettled([textWorker(),textWorker()]);
+    issue = outcomes.find(result => result.status === 'rejected')?.reason;
+    await pipeline.finish();
+  } catch (error) { issue ??= error; }
+  finally {
+    clearTimeout(publishTimer);
+    if (progressive) {
+      progressiveIntake = undefined;
+      activePdfIntake = undefined;
+      intakeStop();
+    }
     busy = false;
-    refresh();
-    if (step !== 'sheet') setStep('review');
-    else if (selectedRow) pickRow(selectedRow);
+    ui.progress.hidden = true;
+    timings.review(() => refresh());
+    if (step !== 'sheet' && step !== 'review') setStep('review');
+    else if (selectedRow && step === 'sheet') pickRow(selectedRow);
+    if (processed > skipped) timings.firstShown();
+    finishTimings(timings,{processed,extractionSkipped:skipped,packageScansSkipped:packageProblems.size,stopped:Boolean(signal?.aborted),interrupted:Boolean(issue)});
     if (skipped) ui['skipped-drawings'].open = true;
-    const extracted = queue.length - skipped;
-    message(`${extracted} sheet${extracted === 1 ? '' : 's'} extracted · ${skipped} skipped this batch · ${results.filter(isFlagged).length} need review.`);
+    message((processed-skipped) + ' sheets extracted · ' + skipped + ' skipped · ' + results.filter(isFlagged).length + ' need review.' +
+      (signal?.aborted ? ' Stopped with ' + (queue.length-processed) + ' sheets still to extract.' : '') +
+      (issue ? ' Extraction was interrupted: ' + issue.message : ''));
   }
 }
 
@@ -2124,6 +2314,7 @@ function drawRegister() {
   ui['review-package-label'].hidden = !rules.drawingPackages?.length && !results.some(row => row.packages?.length);
   ui['package-grouping-status'].hidden = !packageRunNeeded;
   const visibleRows = results.filter(sharedScope);
+  drawPackageScanIssues(visibleRows);
   const advisory = ui['review-package-lookalikes'];
   const lookalikes = packageLookalikes(visibleRows);
   advisory.hidden = !lookalikes.length;

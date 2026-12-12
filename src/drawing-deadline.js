@@ -30,7 +30,12 @@ export function createBatchOcr(create) {
   return {
     get(signal) {
       signal?.throwIfAborted();
-      return worker ??= create();
+      if (!worker) {
+        const pending = Promise.resolve().then(create);
+        worker = pending;
+        void pending.catch(() => { if (worker === pending) worker = undefined; });
+      }
+      return worker;
     },
     reset() {
       const previous = worker;
@@ -38,4 +43,20 @@ export function createBatchOcr(create) {
       if (previous) void previous.then(instance => instance.terminate()).catch(() => {});
     },
   };
+}
+
+
+// A terminated OCR worker need not settle its outstanding job promise. The
+// caller still has to free its render canvas and PDF lease on cancellation.
+export function whileDrawingActive(signal, work) {
+  if (!signal) return Promise.resolve().then(work);
+  signal.throwIfAborted();
+  return new Promise((resolve,reject) => {
+    const stop = () => { signal.removeEventListener('abort',stop); reject(signal.reason); };
+    signal.addEventListener('abort',stop,{once:true});
+    Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return work();
+    }).then(resolve,reject).finally(() => signal.removeEventListener('abort',stop));
+  });
 }

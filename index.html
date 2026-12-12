@@ -39,12 +39,14 @@
         <progress id="progress" aria-label="Extraction progress" hidden></progress>
         <button id="review-loaded-batches" type="button" hidden>Review loaded drawings</button>
         <button id="stop-pdf-intake" type="button" hidden>Stop loading PDFs</button>
+        <button id="download-drawing-timings" type="button" hidden>Download last run timings</button>
         <button id="stop-folder-scan" type="button" hidden>Stop scan and load PDFs found</button>
       </div>
       <details id="skipped-drawings" class="register-note" hidden>
         <summary id="skipped-drawings-title">Skipped drawings</summary>
         <p id="folder-scan-recovery" class="hint" hidden>For a network folder, use Pick folder or Choose PDFs directly in a folder that contains the single-sheet drawings. Do not exclude folders that contain required drawings.</p>
         <button id="reset-failed-intake" type="button" hidden>Reset failed intake</button>
+        <button id="retry-skipped-extraction" type="button" hidden>Retry skipped extraction</button>
         <ul id="skipped-drawings-list"></ul>
       </details>
       <section class="workspace" id="workspace" data-step="template" aria-label="Drawing workspace">
@@ -226,9 +228,15 @@
             <div class="actions"><button id="manage-exports" type="button">Manage exports</button><button id="export-csv" type="button">Export CSV</button><button id="export-excel" type="button" class="primary">Export Excel</button><button id="export-final-register" type="button" class="primary" hidden>Verify &amp; export final register</button></div>
           </div>
           <div id="shared-review-tools"></div>
-          <p id="review-in-progress" class="register-note hint" role="status" hidden>Drawing batches are still loading. Review available sheets now. Later PDFs can add checks such as duplicate drawing numbers; export and final readiness wait until processing ends.</p>
+          <p id="review-in-progress" class="register-note hint" role="status" hidden>Drawing batches are still processing. Review available sheets now. Later drawings can add checks such as duplicate drawing numbers; export and final readiness wait until processing ends.</p>
           <div class="actions"><button type="button" id="review-package-lookalikes" hidden>Review possible package lookalikes</button></div>
           <p id="package-grouping-status" class="register-note hint" role="status" hidden>Package rules changed. In Step 2, choose Refresh package groups to regroup connected drawings without clearing reviews.</p>
+          <details id="package-scan-issues" class="register-note" hidden>
+            <summary id="package-scan-issues-title">Package scans to retry</summary>
+            <p class="hint">Drawing checks and review decisions are unchanged. Automatic package labels may be incomplete until these scans succeed.</p>
+            <button id="retry-package-scans" type="button">Retry package scans</button>
+            <ul id="package-scan-issues-list"></ul>
+          </details>
           <div id="review-counts" class="review-counts" aria-label="Issue summary"></div>
           <nav class="review-modes" aria-label="Review views">
             <button type="button" id="review-issues-tab" aria-pressed="true">Issues</button>

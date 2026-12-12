@@ -281,6 +281,7 @@ def run():
   click('Assign package',manager)
   expect(manager.get_by_text('Manual: Zone A',exact=True)).to_be_visible()
   click('Done',manager)
+  shot('timing-download','#download-drawing-timings')
   page.locator('#step-review').click()
   page.get_by_role('row').filter(has_text='Filename revision').get_by_role('button',name=number2,exact=True).click()
   page.wait_for_timeout(700)

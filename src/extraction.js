@@ -1,3 +1,5 @@
+import { whileDrawingActive } from './drawing-deadline.js';
+import { deferDrawingOcr } from './drawing-pipeline.js';
 import { selectOcrReading } from './ocr-evidence.js';
 import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFDataRangeTransport, PDFWorker, Util } from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -53,28 +55,31 @@ function readPdfBytes(file, signal) {
 // After the intake hash verifies the file, a cached reopen can read just the
 // ranges PDF.js needs instead of reading another complete network file.
 class FileRangeTransport extends PDFDataRangeTransport {
-  constructor(file, signal, failed) {
+  constructor(file, signal, failed, timings) {
     super(file.size,null,false);
     this.file = file;
     this.signal = signal;
     this.failed = failed;
+    this.timings = timings;
     this.stopped = false;
   }
   requestDataRange(begin,end) {
     if (this.stopped) return;
-    readPdfBytes(this.file.slice(begin,end),this.signal).then(data => {
+    const read = () => readPdfBytes(this.file.slice(begin,end),this.signal);
+    (this.timings ? this.timings.measure('pdfByteRange',read) : read()).then(data => {
       if (!this.stopped) this.onDataRange(begin,new Uint8Array(data));
     }).catch(error => { if (!this.stopped) this.failed(error); });
   }
   abort() { this.stopped = true; }
 }
 
-export async function openPdf(file, { signal, isolated = false, knownHash, ranged = false } = {}) {
+export async function openPdf(file, { signal, isolated = false, knownHash, ranged = false, timings } = {}) {
   // PDF.js uses this Map method in the worker’s range-stream path.
   const useRange = ranged && knownHash && file.size > 1024 * 1024 && typeof Map.prototype.getOrInsertComputed === 'function';
-  const data = useRange ? undefined : await readPdfBytes(file, signal);
+  const measure = (key, work) => timings ? timings.measure(key,work) : work();
+  const data = useRange ? undefined : await measure('pdfBytes', () => readPdfBytes(file, signal));
   signal?.throwIfAborted();
-  const digest = knownHash ? null : await crypto.subtle.digest('SHA-256', data);
+  const digest = knownHash ? null : await measure('pdfHash', () => crypto.subtle.digest('SHA-256', data));
   const hash = knownHash || Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
   signal?.throwIfAborted();
   const pdfAssets = standalone ? new URL('https://pdf-assets.invalid/') : new URL('pdf/', assets);
@@ -83,7 +88,7 @@ export async function openPdf(file, { signal, isolated = false, knownHash, range
     standalonePdfWorker = new PDFWorker({ port: new Worker(embeddedWorker('pdfWorker')) });
   }
   const worker = isolated ? new PDFWorker({ port }) : standalone ? standalonePdfWorker : undefined;
-  const range = useRange ? new FileRangeTransport(file,signal,() => { void close().catch(() => {}); }) : undefined;
+  const range = useRange ? new FileRangeTransport(file,signal,() => { void close().catch(() => {}); },timings) : undefined;
   const task = getDocument({
     ...(range ? {range,length:file.size,rangeChunkSize:256 * 1024,disableAutoFetch:true,disableStream:true} : {data}), worker,
     cMapUrl: new URL('cmaps/', pdfAssets).href,
@@ -115,7 +120,7 @@ export async function openPdf(file, { signal, isolated = false, knownHash, range
   };
   signal?.addEventListener('abort', abort, { once: true });
   try {
-    const pdf = await task.promise;
+    const pdf = await measure('pdfOpen', () => task.promise);
     signal?.throwIfAborted();
     return { pdf, hash, close, abort };
   } catch (error) {
@@ -229,17 +234,20 @@ export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto'
   }
   if (mode === 'text') return undefined;
   try {
-    const ocr = await readCrop(page, box, 'sheetSize', await getOcr(), parsePaperSize, text => parsePaperSize(text) || text, signal);
+    const ocr = await readCrop(page, box, 'sheetSize', await whileDrawingActive(signal,getOcr), parsePaperSize, text => parsePaperSize(text) || text, signal);
     const code = parsePaperSize(ocr.text);
     if (code) return { code, source: 'OCR', confidence: Math.round(ocr.confidence), ocrAgreement: ocr.ocrAgreement };
-  } catch { /* The missing size is reported with the other drawing checks. */ }
+  } catch (error) {
+    if (error === deferDrawingOcr) throw error;
+    /* The missing size is reported with the other drawing checks. */
+  }
   return undefined;
 }
 
 // Classify using the same embedded PDF/SHX text as field extraction. Optional
 // OCR uses one sparse-text read per requested region and cannot itself create a
 // drawing issue. A separate batch OCR worker is recommended for these calls.
-export async function classifyDrawingPackages(page, evidence, template, drawingPackages, getOcr, signal, { resetOcr, timeoutMs = 8_000 } = {}) {
+export async function classifyDrawingPackages(page, evidence, template, drawingPackages, getOcr, signal, { resetOcr, timeoutMs = 8_000, problem } = {}) {
   const { resolved, boxes } = resolvePackageAreas(drawingPackages, template);
   if (!resolved.length) return { names: [], discoveries: [] };
   const readText = area => area === 'page' ? evidence.text : evidence.textIn(boxes.get(area));
@@ -266,13 +274,13 @@ export async function classifyDrawingPackages(page, evidence, template, drawingP
   };
   if (signal?.aborted) abort();
   else signal?.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(abort, timeoutMs);
+  const timer = setTimeout(() => { problem?.('timeout'); abort(); }, timeoutMs);
   async function readOcr(area) {
     const box = boxes.get(area);
     if (!box || controller.signal.aborted) return '';
     // A PDF render can be cancelled. Tesseract does not cancel an individual
     // recognition, so the caller can reset its dedicated worker on timeout.
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
       const done = text => {
         controller.signal.removeEventListener('abort', cancelled);
         resolve(text);
@@ -280,7 +288,15 @@ export async function classifyDrawingPackages(page, evidence, template, drawingP
       const cancelled = () => done('');
       controller.signal.addEventListener('abort', cancelled, { once: true });
       started = true;
-      readPackageText(page, box, getOcr, controller.signal).then(done, () => done(''));
+      readPackageText(page, box, getOcr, controller.signal).then(done, error => {
+        if (error === deferDrawingOcr) {
+          controller.signal.removeEventListener('abort', cancelled);
+          reject(error);
+          return;
+        }
+        if (!controller.signal.aborted) problem?.('read');
+        done('');
+      });
     });
   }
   try {
@@ -292,7 +308,7 @@ export async function classifyDrawingPackages(page, evidence, template, drawingP
 }
 
 async function readPackageText(page, box, getOcr, signal) {
-  const worker = await getOcr();
+  const worker = await whileDrawingActive(signal,getOcr);
   signal.throwIfAborted();
   const view = page.getViewport({ scale: 1 });
   const width = view.width * box.width;
@@ -301,9 +317,9 @@ async function readPackageText(page, box, getOcr, signal) {
   const canvas = document.createElement('canvas');
   try {
     await waitForRender(renderRegionPreview(page, canvas, box, scale * Math.max(width, height)), signal);
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, user_defined_dpi: String(Math.max(72, Math.round(scale * 72))) });
+    await whileDrawingActive(signal, () => worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, user_defined_dpi: String(Math.max(72, Math.round(scale * 72))) }));
     signal.throwIfAborted();
-    const { data } = await worker.recognize(canvas);
+    const { data } = await whileDrawingActive(signal, () => worker.recognize(canvas));
     signal.throwIfAborted();
     return { text:data.text ?? '', confidence:Number(data.confidence) };
   } finally {
@@ -335,14 +351,15 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
       continue;
     }
     try {
-      const ocr = await readCrop(page, boxes[id], format === 'text' && !labels[id] ? 'title' : id, await getOcr(), text => accepts(cleanValue(text, id)), text => cleanValue(text, id), signal);
+      const ocr = await readCrop(page, boxes[id], format === 'text' && !labels[id] ? 'title' : id, await whileDrawingActive(signal,getOcr), text => accepts(cleanValue(text, id)), text => cleanValue(text, id), signal);
       const value = cleanValue(ocr.text, id);
       values[id] = {
         value: value || native || shx,
         source: value ? `OCR · ${Math.round(ocr.confidence)}%` : (native || shx ? 'Unverified text' : 'Missing'),
         review: true, ocrAgreement: ocr.ocrAgreement,
       };
-    } catch {
+    } catch (error) {
+      if (error === deferDrawingOcr) throw error;
       values[id] = { value: native || shx, source: 'OCR unavailable', review: true };
     }
   }
@@ -357,12 +374,13 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
       history = { source: 'PDF text missing' };
     } else {
       try {
-        const ocr = await readCrop(page, boxes.history, 'history', await getOcr(),
+        const ocr = await readCrop(page, boxes.history, 'history', await whileDrawingActive(signal,getOcr),
           text => Boolean(parseRevisionHistory(text, historyOrder)), undefined, signal);
         const parsed = parseRevisionHistory(ocr.text, historyOrder);
         history = parsed ? { ...parsed, source: `OCR · ${Math.round(ocr.confidence)}%`, ocrAgreement: ocr.ocrAgreement } :
           { source: 'OCR could not read a revision row' };
-      } catch {
+      } catch (error) {
+        if (error === deferDrawingOcr) throw error;
         history = { source: 'OCR unavailable' };
       }
     }
@@ -422,7 +440,7 @@ async function readCrop(page, box, field, worker, accepts, normalise = text => t
     const margin = 16;
     async function recognise(angle, contrast, mode) {
       signal?.throwIfAborted();
-      await worker.setParameters({ tessedit_pageseg_mode: mode, user_defined_dpi: dpi });
+      await whileDrawingActive(signal, () => worker.setParameters({ tessedit_pageseg_mode: mode, user_defined_dpi: dpi }));
       signal?.throwIfAborted();
       const rotated = Math.abs(angle) === 90;
       image.width = (rotated ? canvas.height : canvas.width) + margin * 2;
@@ -434,7 +452,7 @@ async function readCrop(page, box, field, worker, accepts, normalise = text => t
       context.rotate(angle * Math.PI / 180);
       if (contrast) context.filter = 'grayscale(1) contrast(1.8)';
       context.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
-      const { data } = await worker.recognize(image);
+      const { data } = await whileDrawingActive(signal, () => worker.recognize(image));
       return { text: data.text ?? '', confidence: Math.max(0, Math.min(100, Number(data.confidence) || 0)) };
     }
     const initial = await recognise(0, false, primaryMode);

@@ -1,3 +1,4 @@
+import { deferDrawingOcr } from './drawing-pipeline.js';
 // Package labels are classification metadata, not drawing validation rules.
 export const maxDrawingPackages = 50;
 export const maxPackagePhrases = 30;
@@ -193,7 +194,10 @@ export async function classifyPackageReadings(packages, { readText, readDiscover
   const names = [];
   const discoveries = [];
   function cached(map, area, read) {
-    if (!map.has(area)) map.set(area, Promise.resolve().then(() => read?.(area)).catch(() => ''));
+    if (!map.has(area)) map.set(area, Promise.resolve().then(() => read?.(area)).catch(error => {
+      if (error === deferDrawingOcr) throw error;
+      return '';
+    }));
     return map.get(area);
   }
   function isReading(value) { return value && typeof value === 'object'; }
