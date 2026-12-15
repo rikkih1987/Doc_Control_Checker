@@ -1,4 +1,4 @@
-import { checkConfiguredDrawings, checkKinds, parseDrawingCheck, reviewFields, ruleFieldKey, valueOf } from './checks.js';
+import { checkConfiguredDrawings, checkKinds, fields, filenameComposition, parseDrawingCheck, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { presenceFields } from './presence-fields.js';
 
 export const newDrawingCheck = () => ({ field: '', kind: 'required', values: [], segments: [] });
@@ -17,6 +17,8 @@ export function checkFormatPreview(segments = []) {
 }
 export function checkRuleSummary(check) {
   if (check.kind === 'allowed') return `One of ${check.values.join(', ')}`;
+  if (check.kind === 'filenameComposition') return check.filenameParts.map(({field, separator}) =>
+    separator + '[' + (fields.find(item => item.id === field)?.label ?? field.slice(7)) + ']').join('') + '.pdf';
   if (check.kind === 'mask') return `Matches ${check.values.join(' or ')}`;
   if (check.kind === 'titlePattern') return check.values[0] + ' ' + (check.values.slice(1).join(' or ') || '[description]');
   if (check.kind === 'segments') return checkFormatPreview(check.segments);
@@ -38,6 +40,10 @@ export function checkEvaluationBlocker(check, row) {
   if (row.error && !filenameProperty) return 'Extraction failed. Retry this sheet in Review.';
   if (check.kind.startsWith('filename')) {
     if (row.input.pages !== 1) return 'This check only applies to single-sheet PDFs.';
+    if (check.kind === 'filenameComposition') {
+      const { missing } = filenameComposition(row, check);
+      return missing.length ? 'Read these drawing fields first: ' + missing.join(', ') + '.' : '';
+    }
     if (!valueOf(row, 'number')) return 'Drawing number was not read.';
     if (check.kind === 'filenameRevision' && !valueOf(row, 'revision')) return 'Revision was not read.';
     return '';
@@ -82,3 +88,4 @@ export function evaluateDraftCheck(check, rows, otherChecks = []) {
   }
   return { passed, failed, notEvaluated: notEvaluatedRows };
 }
+

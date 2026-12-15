@@ -39,6 +39,7 @@ export const checkKinds = {
   exists: 'Exists', required: 'Has a value', allowed: 'Equals an allowed value', mask: 'Matches a format mask',
   segments: 'Matches a segmented format', titlePattern: 'Matches a title pattern', unique: 'Is unique in the drawing set',
   filenameNumber: 'Matches the drawing number in the title block',
+  filenameComposition: 'Matches a combination of drawing fields',
   filenameRevision: 'Matches drawing number and revision',
   singlePage: 'Is a single-sheet PDF', printedSize: 'Matches the measured PDF size', historyRevision: 'Matches the title-block revision',
 };
@@ -51,10 +52,10 @@ const fileStem = value => canonical(value).replace(/\.PDF$/, '');
 export function checkOptions(field) {
   if (field === 'pdfPages') return [['singlePage', checkKinds.singlePage]];
   return Object.entries(checkKinds).filter(([kind]) =>
-    !['singlePage','exists', 'unique', 'titlePattern', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(kind) ||
+    !['singlePage','exists', 'unique', 'titlePattern', 'filenameNumber', 'filenameRevision', 'filenameComposition', 'printedSize', 'historyRevision'].includes(kind) ||
     kind === 'exists' && presenceFields.some(item => item.id === field) ||
     kind === 'unique' && field === 'number' || kind === 'titlePattern' && field === 'title' ||
-    ['filenameNumber', 'filenameRevision'].includes(kind) && field === 'filename' ||
+    ['filenameNumber', 'filenameRevision', 'filenameComposition'].includes(kind) && field === 'filename' ||
     kind === 'printedSize' && field === 'sheetSize' || kind === 'historyRevision' && field === 'history');
 }
 
@@ -78,6 +79,20 @@ export function parseDrawingCheck(check) {
   }
   const segments = kind === 'segments' ? parseNumberSegments(check.segments) : [];
   if (kind === 'segments' && !segments.length) throw new Error('Add at least one segment to build the format.');
+  if (kind === 'filenameComposition') {
+    if (!Array.isArray(check.filenameParts) || check.filenameParts.length < 2 || check.filenameParts.length > 12) {
+      throw new Error('Choose between 2 and 12 drawing fields for the filename.');
+    }
+    const filenameParts = check.filenameParts.map((part, index) => {
+      if (!isRuleField(part?.field)) throw new Error('Choose a drawing field for every filename component.');
+      const separator = index ? part.separator ?? '' : '';
+      if (typeof separator !== 'string' || separator.length > 20 || /[<>:"/\\|?*\u0000-\u001F]/u.test(separator)) {
+        throw new Error('Use up to 20 filename-safe characters for each separator.');
+      }
+      return { field: part.field, separator };
+    });
+    return { field, kind, values, segments, filenameParts };
+  }
   return { field, kind, values, segments };
 }
 
@@ -140,7 +155,7 @@ export function singlePageIssue(pageCount) {
 export function testDrawingCheck(check, value) {
   if (check.kind === 'singlePage') return singlePageIssue(Number(value));
   const text = check.field === 'filename' ? fileStem(value) : canonical(value);
-  if (['exists', 'unique', 'filenameNumber', 'filenameRevision', 'printedSize', 'historyRevision'].includes(check.kind)) {
+  if (['exists', 'unique', 'filenameNumber', 'filenameRevision', 'filenameComposition', 'printedSize', 'historyRevision'].includes(check.kind)) {
     return 'Run this check on a PDF or drawing set to test it against the other drawing values.';
   }
   if (!text) return 'A value is required.';
@@ -217,7 +232,24 @@ function filenameIssues(row, rules, requireRevision) {
   return [];
 }
 
-const drawingCheckSources = ['filenameNumber', 'filenameRevision'];
+export function filenameComposition(row, check) {
+  const byField = new Map(reviewFields(row.template).map(field => [ruleFieldKey(field), field]));
+  const missing = [];
+  const composed = check.filenameParts.map(({field, separator}) => {
+    const source = byField.get(field);
+    const value = source ? String(valueOf(row, source.id)).trim() : '';
+    if (!value) missing.push(source?.label ?? field.slice(7));
+    return separator + value;
+  }).join('');
+  return {
+    missing: [...new Set(missing)],
+    expected: missing.length ? '' : composed + '.pdf',
+    observed: row.input.name,
+    matches: !missing.length && canonical(composed) === fileStem(row.input.name),
+  };
+}
+
+const drawingCheckSources = ['filenameNumber', 'filenameRevision', 'filenameComposition'];
 export function checkConfiguredDrawings(rows, rules, { only, annotate = false } = {}) {
   const checks = only ? [only] : rules.drawingChecks ?? [];
   const counts = new Map();
@@ -245,6 +277,13 @@ export function checkConfiguredDrawings(rows, rules, { only, annotate = false } 
       const { id, label, value } = sources.get(check.field) ??
         { id: check.field, label: check.field.slice(7), value: '' };
       const group = `${label} · ${checkKinds[check.kind]}`;
+      if (check.kind === 'filenameComposition') {
+        if (row.input.pages !== 1) return [];
+        const result = filenameComposition(row, check);
+        const text = result.missing.length ? 'Cannot check the filename. Missing drawing value(s): ' + result.missing.join(', ') + '.' :
+          'Filename “' + result.observed + '” should be “' + result.expected + '”.';
+        return result.matches ? [] : [stamp({ field: id, text, group, blocking: true, observed: result.observed, expected: result.expected })];
+      }
       if (drawingCheckSources.includes(check.kind)) return filenameIssues(row, rules, check.kind === 'filenameRevision').map(stamp);
       let failure = '';
       let blocking = true;
@@ -307,3 +346,4 @@ export function checkRegister(rows, rules, baseline, previousPack) {
   }
   return [...prior].filter(([number]) => !seen.has(number)).map(([, row]) => row);
 }
+

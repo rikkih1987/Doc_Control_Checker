@@ -1,4 +1,4 @@
-import { canonical, checkOptions, metadataFields, parseDrawingCheck, testDrawingCheck, valueOf } from './checks.js';
+import { canonical, checkOptions, isRuleField, metadataFields, parseDrawingCheck, testDrawingCheck, valueOf } from './checks.js';
 import { checkFormatPreview, checkRuleSummary, drawingCheckKey, drawingCheckSetup, evaluateDraftCheck, newDrawingCheck, sampleCheckKinds } from './check-builder-model.js';
 import { draftFromExamples, exampleFields, exampleLines } from './check-examples.js';
 import { editNumberSegments } from './number-format-editor.js';
@@ -198,6 +198,72 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     return panel;
   }
 
+  function renderFilenameComposition() {
+    draft.filenameParts ??= [{ field: 'number', separator: '' }, { field: 'title', separator: ' - ' }];
+    const entries = [...labels()].filter(([id]) => isRuleField(id));
+    const panel = cell('div', '', 'stack');
+    const preview = cell('code', '', 'check-format-preview');
+    const updatePreview = () => {
+      preview.textContent = draft.filenameParts.map(({field, separator}, index) =>
+        (index ? separator : '') + '[' + (labels().get(field) ?? (field ? field.slice(7) : 'Choose a field')) + ']').join('') + '.pdf';
+    };
+    const redraw = (focusIndex, buttonLabel) => {
+      stale(); drawEditor();
+      const cards = byId('inputs').querySelectorAll('[data-filename-part]');
+      const card = cards[focusIndex];
+      (buttonLabel && [...(card?.querySelectorAll('button') ?? [])].find(b => b.textContent === buttonLabel && !b.disabled) ||
+        card?.querySelector('select'))?.focus();
+    };
+    draft.filenameParts.forEach((part, index, all) => {
+      const card = cell('fieldset', '', 'number-segment');
+      card.dataset.filenamePart = index;
+      const legend = cell('legend', 'Field ' + (index + 1));
+      const label = cell('label', 'Drawing field', 'stack');
+      const select = document.createElement('select');
+      select.replaceChildren(new Option('Choose a field', ''), ...entries.map(([id, name]) => new Option(name, id)));
+      if (part.field && !labels().has(part.field)) select.add(new Option(part.field.slice(7) + ' (unavailable)', part.field));
+      select.value = part.field;
+      select.addEventListener('change', () => {part.field = select.value; stale(); updatePreview();});
+      label.append(select);
+      card.append(legend, label);
+      if (index) {
+        const gapLabel = cell('label', 'Separator before this field', 'stack');
+        const gap = document.createElement('input');
+        gap.value = part.separator;
+        gap.maxLength = 20;
+        gap.placeholder = 'e.g. - or _ (leave blank for none)';
+        gap.addEventListener('input', () => {part.separator = gap.value; stale(); updatePreview();});
+        gapLabel.append(gap);
+        card.append(gapLabel);
+      }
+      const move = (step, label) => button(label, () => {
+        const to = index + step;
+        [all[index].field, all[to].field] = [all[to].field, all[index].field];
+        redraw(to, label);
+      });
+      const up = move(-1, 'Move up'), down = move(1, 'Move down');
+      const remove = button('Remove field', () => {
+        all.splice(index, 1);
+        all[0].separator = '';
+        redraw(Math.min(index, all.length - 1), 'Remove field');
+      });
+      up.disabled = index === 0; down.disabled = index === all.length - 1; remove.disabled = all.length <= 2;
+      const actions = cell('div', '', 'toolbar');
+      actions.append(up, down, remove);
+      card.append(actions); panel.append(card);
+    });
+    const add = button('Add field', () => {
+      draft.filenameParts.push({field:'', separator:' - '});
+      redraw(draft.filenameParts.length - 1);
+    });
+    add.disabled = draft.filenameParts.length >= 12;
+    updatePreview();
+    panel.prepend(cell('p', 'Expected filename', 'hint'), preview, cell('p',
+      'Uses the extracted or manually corrected values from that PDF, not the rules for those fields. The .pdf extension is ignored when comparing. Use separators exactly as intended, including spaces.', 'hint'));
+    panel.append(add);
+    return panel;
+  }
+
   function drawEditor() {
     const options = checkOptions(draft.field);
     byId('kind').replaceChildren(...options.map(([id, label]) => new Option(label, id)));
@@ -206,6 +272,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     byId('subtitle').textContent = (draft.field && `${fieldName(draft)} · ${options.find(([id]) => id === draft.kind)?.[1] || 'Choose a rule'}`) || 'Choose a field and a rule.';
     const parts = [];
     if (exampleFields.has(draft.field)) parts.push(renderExampleControls());
+    if (draft.kind === 'filenameComposition') parts.push(renderFilenameComposition());
     if (draft.kind === 'titlePattern') parts.push(renderTitlePattern());
     const setup = drawingCheckSetup(draft, getLayouts());
     if (setup) {
@@ -338,6 +405,9 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     if (isBusy()) return;
     try {
       const rule = parseDrawingCheck(draft);
+      if (rule.kind === 'filenameComposition' && rule.filenameParts.some(part => !labels().has(part.field))) {
+        throw new Error('Choose drawing fields that are available in this profile.');
+      }
       if (!labels().has(rule.field)) throw new Error('Choose a field that is available in this profile.');
       const signature = drawingCheckKey(rule);
       const checks = getChecks();
@@ -364,3 +434,4 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
   });
   return { draw, clearTestNotes: () => testNotes.clear() };
 }
+

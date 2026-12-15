@@ -25,6 +25,10 @@ function issueState(row, issue, notChecked) {
   return issue.blocking !== false ? 'fail' : 'warning';
 }
 function expectedLabels(check, row, issue, evidence, requirement) {
+  if (check?.kind === 'filenameComposition') return {
+    expected:string(issue.expected || evidence.expected || requirement), observed:basename(row.input.name),
+    expectedLabel:'Filename built from drawing values', observedLabel:'Source PDF filename',
+  };
   if (issue.group === 'Filename drawing number') return {
     expected: valueOf(row,'number'), observed: basename(row.input.name), expectedLabel:'Drawing number in title block', observedLabel:'Source PDF filename',
   };
@@ -41,9 +45,10 @@ function expectedLabels(check, row, issue, evidence, requirement) {
   return { expected:string(expected), observed:string(evidence.value),
     expectedLabel:'Expected by project check', observedLabel:evidence.source?.startsWith('Manual edit') ? 'Manually entered value' : 'Recorded drawing value' };
 }
-function actionFor(issue, state) {
+function actionFor(issue, state, check) {
   if (state === 'exception') return 'No design action requested for this recorded exception.';
   if (state === 'unchecked') return 'Confirm the source and rerun the check before relying on this result.';
+  if (check?.kind === 'filenameComposition') return 'Verify the drawing values, then rename or re-export the PDF to match the expected filename.';
   if (issue.group === 'Filename drawing number' || issue.group === 'Filename revision' || issue.field === 'filename') {
     return 'Verify the title block, then rename or re-export the PDF to match the agreed drawing number and revision.';
   }
@@ -111,7 +116,7 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], prio
         reason:issue.text, ...expectedLabels(configured[key],row,issue,seen,check?.requirement),
         source:string(seen.source), confidence:string(seen.confidence),
         observedOriginal:row.values?.[issue.field]?.override !== undefined ? string(row.values[issue.field].value) : '',
-        action:actionFor(issue,state), decision:decision ? auditEvent(decision) : null,
+        action:actionFor(issue, state, configured[key]), decision:decision ? auditEvent(decision) : null,
         evidenceNote:'',
       };
       const box=findBox(row,issue,configured[key]);
@@ -157,3 +162,4 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], prio
 }
 // JSON remains inert inside an HTML script element even for adversarial filenames and titles.
 export const serialiseQaReport = report => JSON.stringify(report).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+
