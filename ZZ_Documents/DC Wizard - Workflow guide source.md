@@ -22,6 +22,21 @@ Checks determine which issues reviewers see. A new profile starts without checks
 
 > **Worked examples:** Paste `S-2000-A100.5.0` to draft the number format. Manually add the optional A suffix or the S-specific 1000–2000 range if your project requires it. Paste `Level 02 – General Arrangement` to draft a title prefix. Keep the proposed description, edit the list, or choose **Any non-empty description**.
 
+
+# Build a PDF filename check
+
+Check the filename against the actual values DC Wizard reads from that PDF, not just a pattern that could match the wrong drawing.
+
+1. **Map each source field.** In Project setup, map **Drawing number** and **Drawing title** on the title-block layouts you use. If you include another field in the filename, map that as well.
+2. **Build the filename.** In **Drawing checks → Add check**, select **PDF filename** and **Matches a combination of drawing fields**. Start with **Drawing number**, a separator such as ` - `, and **Drawing title**. Add, remove or reorder fields to match the project convention. The separator goes **before** the field it belongs to.
+3. **Read the preview.** For example, drawing number `S-2000A-A100.5.0` and title `Level 01 general arrangement` give `S-2000A-A100.5.0 - Level 01 general arrangement.pdf`. You do not need to add `.pdf` yourself.
+4. **Save and verify.** Choose **Save check**, then **Apply project rules**. After extraction, reopen the check and select **Test on extracted drawings**, or see the filename findings in **Review**. A missing or unread field is not a pass.
+
+{img filename-composition|The actual check builder, with Drawing number, a space-hyphen-space separator and Drawing title.}
+
+> **Use the rule that matches your naming convention.** If a project uses number and revision only, use that existing check instead. A filename check reports differences; it does not rename PDFs.
+
+
 # Drawing packages
 Packages group drawings for filtering and assignment. They do not change which checks pass or fail.
 
