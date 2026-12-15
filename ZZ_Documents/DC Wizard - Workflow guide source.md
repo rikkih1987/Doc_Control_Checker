@@ -17,7 +17,7 @@ Checks determine which issues reviewers see. A new profile starts without checks
 2. **Test it.** Use **Run sample test** for a known bad value, **Test setup PDF** for the mapped setup sheet or **Test on extracted drawings** for the available set. Review failures and untested findings; an unmapped field or unverified reading is not a pass.
 3. **Save, then apply.** **Save check** updates the draft list. **Apply project rules** activates it. The button greys out as **Rules applied**. If a setting blocks Continue, the dialogue tells you what to fix. Use **Save profile** for a standalone file or **Publish to project folder** for a shared profile.
 
-{img check-examples|Build from examples drafts the segments and separators. Use the number editor to restrict a segment to observed codes or add ranges, suffixes and conditions.}
+{img check-examples|Build from examples drafts the segments and separators. Each numbered card is one segment. In every card after the first, the outlined separator field controls the boundary immediately before it. Restrict a segment to observed codes or add ranges, suffixes and conditions.}
 {img rules-applied|The grey button means the workspace is using the current rules.}
 
 > **Worked examples:** Paste `S-2000-A100.5.0` to draft the number format. Manually add the optional A suffix or the S-specific 1000–2000 range if your project requires it. Paste `Level 02 – General Arrangement` to draft a title prefix. Keep the proposed description, edit the list, or choose **Any non-empty description**.
