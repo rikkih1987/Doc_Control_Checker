@@ -1,0 +1,180 @@
+"""Exercise shared profiles, strict QA and the register through the offline build."""
+import json, os, io
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+from reportlab.pdfgen.canvas import Canvas
+
+root=Path(__file__).resolve().parents[1]
+shots=Path(os.environ.get('DCW_GUIDE_WORK',root/'tmp'/'workflow-guide'))/'img'
+shots.mkdir(parents=True,exist_ok=True)
+profile={'type':'hdr-doc-control-profile','version':1,'name':'Riverside QA','templates':[
+    {'version':4,'name':'Test title block','boxes':{
+        'number':{'x':.55,'y':.68,'width':.41,'height':.08},
+        'revision':{'x':.55,'y':.78,'width':.41,'height':.08},
+        'title':{'x':.55,'y':.07,'width':.41,'height':.08}}}],
+    'rules':{'drawingChecks':[{'field':'number','kind':'unique'},
+         {'field':'revision','kind':'allowed','values':['P03']},{'field':'filename','kind':'filenameNumber'}]}}
+def pdf(name,number,revision):
+    buffer=io.BytesIO()
+    c=Canvas(buffer,pagesize=(500,350))
+    c.setFont('Helvetica',15)
+    for y,value in [(318,'Foundation plan'),(93,number),(59,revision)]: c.drawString(302,y,value)
+    c.save()
+    return dict(name=name,mimeType='application/pdf',buffer=buffer.getvalue())
+expected='A-002.pdf'
+reference='Drawing number,Revision\nA-002,P03\n'
+def csv(content):return dict(name='project-register.csv',mimeType='text/csv',buffer=content.encode())
+profile['reviewRoster']={'members':[
+    {'name':'Alex Morgan','id':'alex','role':'lead'},{'name':'Jordan Blake','id':'jordan','role':'reviewer'}]}
+profile['rules']['referenceMapping']=dict(sourceFile='project-register.csv',sheet='CSV',header=1,first=2,last=None,columns={
+    'number':dict(index=1,heading='Drawing number'), 'revision':dict(index=2,heading='Revision',mode='exact')})
+fs={'/':None}
+errors=[]
+fail=[False]
+def io_fs(source,method,path,arg=None):
+    if method=='children':
+        prefix=path+'/' if path!='/' else '/'
+        return [[k[len(prefix):],v is None] for k,v in list(fs.items()) if k.startswith(prefix) and k!=path and '/' not in k[len(prefix):]]
+    if method=='exists':
+        if path not in fs and arg: fs[path]=None if arg=='directory' else ''
+        return path in fs
+    if method=='get':return fs[path]
+    if method=='remove':fs.pop(path,None);return True
+    if method=='write':
+        if fail[0] and '/Issue Register/' in path:
+            fail[0]=False;return False
+        fs[path]=arg;return True
+init="""(() => {
+    let join=(p,n)=>p==='/'?p+n:p+'/'+n;
+    let dir=p=>({kind:'directory',name:'Riverside Project',
+      async *entries(){for(const [n,d] of await fs('children',p))yield [n,d?dir(join(p,n)):file(join(p,n))];},
+      async removeEntry(n){return fs('remove',join(p,n));},
+      async getDirectoryHandle(n,o){let k=join(p,n);if(!await fs('exists',k,o?.create?'directory':null))throw new DOMException('Missing','NotFoundError');return dir(k);},
+      async getFileHandle(n,o){let k=join(p,n);if(!await fs('exists',k,o?.create?'file':null))throw new DOMException('Missing','NotFoundError');return file(k);}});
+    let file=p=>({kind:'file',async getFile(){return new File([await fs('get',p)],p.split('/').pop());},
+      async createWritable(){let value;return {async write(x){value=x},async close(){if(!await fs('write',p,value))throw new Error('Network write interrupted');},async abort(){}}}});
+    window.showDirectoryPicker=async()=>dir('/');
+})()"""
+with sync_playwright() as p:
+    browser=p.chromium.launch(executable_path=os.environ.get('DCW_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
+    ctx=browser.new_context(accept_downloads=True)
+    ctx.expose_binding('fs',io_fs);ctx.add_init_script(init)
+    def app():
+        page=ctx.new_page()
+        page.on('pageerror',lambda e:errors.append(str(e)))
+        page.on('dialog',lambda d:d.accept())
+        page.goto((root/'release/DC_Wizard.html').as_uri())
+        page.set_default_timeout(12000)
+        expect(page.locator('#project-launch')).to_be_visible()
+        expect(page.locator('#workspace')).not_to_be_visible()
+        return page
+    first=app()
+    first.locator('#project-launch').screenshot(path=shots/'project-launch.jpg',type='jpeg',quality=73)
+    first.locator('#import-profile').set_input_files(dict(name='project.profile.json',mimeType='application/json',buffer=json.dumps(profile).encode()))
+    expect(first.locator('#profile-file')).to_contain_text('Riverside QA')
+    first.locator('#publish-project-profile').click()
+    expect(first.locator('#status')).to_contain_text('Published profile v1')
+    page=app()
+    page.locator('#launch-shared').click()
+    expect(page.locator('#profile-file')).to_contain_text('v1')
+    page.locator('#start-new-submission').click()
+    expect(page.locator('#files-panel')).to_be_visible()
+    page.locator('#open-expected-pdfs').click()
+    d=page.locator('#expected-drawings-dialog')
+    d.get_by_role('button',name='Paste list').click();d.locator('textarea').fill(expected)
+    d.get_by_role('button',name='Add 1 valid entry').click()
+    d.get_by_role('button',name='Save expected list').click()
+    page.locator('#open-drawing-manager').click()
+    drawing=pdf(expected,'A-002','P03')
+    page.locator('#files').set_input_files(drawing)
+    manager=page.locator('#drawing-manager')
+    expect(manager.get_by_text('1 PDF connected',exact=False)).to_be_visible()
+    manager.get_by_role('button',name='Done',exact=True).click()
+    page.locator('#scan').click()
+    expect(page.locator('#results-summary')).to_contain_text('1 sheet',timeout=30000)
+    page.locator('#complete-submission').click()
+    dlg=page.locator('#complete-submission-dialog')
+    expect(dlg).to_contain_text('not been reviewed')
+    expect(dlg).to_contain_text('reference register')
+    dlg.get_by_role('button',name='Back to review').click()
+    page.get_by_role('button',name='Drawings',exact=True).click()
+    page.locator('#review-drawings-pane').get_by_role('checkbox',name='Select A-002 page 1',exact=True).check()
+    page.locator('#bulk-confirm').click()
+    page.locator('#step-compare').click()
+    page.locator('#previous-register').set_input_files(csv(reference))
+    expect(page.locator('#compare-source')).to_contain_text('Read')
+    page.locator('#step-review').click()
+    def completion():
+        page.locator('#complete-submission').click()
+        expect(dlg).to_be_visible()
+        dlg.get_by_label('Submission name / package').fill('Structures 01')
+        dlg.get_by_label('Issue purpose').fill('Coordination')
+        dlg.get_by_label('Completed by').fill('Alex Morgan')
+        return dlg.get_by_role('button',name='Save QA completion')
+    save=completion()
+    local=dlg.locator('input[type=file]')
+    local.set_input_files(csv(reference.replace('P03','P04')))
+    save.click()
+    expect(dlg).to_contain_text('reference register changed')
+    local.set_input_files(csv(reference))
+    dlg.screenshot(path=shots/'complete-submission.jpg',type='jpeg',quality=73)
+    fail[0]=True
+    save.click()
+    expect(dlg).to_contain_text('Network write interrupted')
+    assert not any(v for k,v in fs.items() if k.startswith('/Issue Register/'))
+    save.click()
+    expect(dlg).not_to_be_visible()
+    expect(page.locator('#status')).to_contain_text('QA complete')
+    completion()
+    local.set_input_files(csv(reference));dlg.get_by_role('button',name='Save QA completion').click()
+    expect(page.locator('#status')).to_contain_text('Already recorded')
+    assert sum(bool(v) for k,v in fs.items() if k.startswith('/Issue Register/'))==1
+    page.locator('#open-issue-register').click()
+    reg=page.locator('#issue-register-dialog')
+    expect(reg).to_contain_text('A-002')
+    expect(reg).to_contain_text('P03')
+    reg.screenshot(path=shots/'issue-register.jpg',type='jpeg',quality=73)
+    reg.get_by_role('button',name='Submission history').click()
+    expect(reg).to_contain_text('Structures 01')
+    with page.expect_download() as event: reg.get_by_role('button',name='Download final QA report').click()
+    content=Path(event.value.path()).read_text()
+    assert 'QA complete · not proof of issue' in content
+    reg.get_by_role('button',name='Close dialog').click()
+    # A second publisher may update the shared rules without repinning the first review.
+    # A no-op publishing action must retain v1.
+    first.locator('#step-template').click()
+    first.locator('#publish-project-profile').click()
+    expect(first.locator('#status')).to_contain_text('Published profile v1')
+    reread=app();reread.locator('#launch-shared').click()
+    expect(reread.locator('#profile-file')).to_contain_text('v1')
+    reread.locator('#open-issue-register').click()
+    expect(reread.locator('#issue-register-dialog')).to_contain_text('A-002')
+    # Exercise the same registered completion while a shared drawing set is active.
+    page.get_by_role('button',name='Share this review',exact=True).click()
+    controls=page.locator('#shared-review-tools')
+    controls.get_by_role('combobox',name='Publishing as',exact=True).select_option(label='Alex Morgan')
+    page.get_by_role('button',name='Choose folder & publish').click()
+    expect(controls.get_by_text('Shared review · lead view')).to_be_visible()
+    page.locator('#step-files').click();page.locator('#open-drawing-manager').click()
+    page.locator('#files').set_input_files(drawing)
+    expect(manager.get_by_text('1 already connected',exact=False)).to_be_visible()
+    manager.get_by_role('button',name='Done',exact=True).click()
+    page.locator('#step-review').click()
+    controls.get_by_role('combobox',name='Reviewing as',exact=True).select_option(label='Jordan Blake')
+    expect(page.locator('#complete-submission')).to_be_disabled()
+    controls.get_by_role('combobox',name='Reviewing as',exact=True).select_option(label='Alex Morgan · Lead reviewer')
+    page.get_by_role('button',name='Drawings',exact=True).click()
+    page.locator('#review-drawings-pane').get_by_role('checkbox',name='Select A-002 page 1',exact=True).check()
+    if page.locator('#bulk-confirm').is_enabled(): page.locator('#bulk-confirm').click()
+    expect(page.locator('#export-final-register')).to_be_enabled()
+    page.locator('#complete-submission').click()
+    dlg.get_by_label('Submission name / package').fill('Structures 02')
+    dlg.get_by_label('Issue purpose').fill('Coordination')
+    expect(dlg.get_by_label('Completed by')).to_be_disabled()
+    dlg.locator('input[type=file]').set_input_files(csv(reference))
+    dlg.get_by_role('button',name='Save QA completion').click()
+    expect(page.locator('#status')).to_contain_text('QA complete')
+    assert sum(bool(v) for k,v in fs.items() if k.startswith('/Issue Register/'))==2
+    assert not errors,errors
+    ctx.close();browser.close()
+    print('Shared profile, Compare freshness, fail/retry, idempotency, register and final report passed.')

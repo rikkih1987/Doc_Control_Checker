@@ -1,4 +1,10 @@
 const guidance = new Map(Object.entries({
+  'launch-shared': 'Open the dedicated project folder and load the newest published profile.',
+  'publish-project-profile': 'Publish a version of these rules and layouts to the shared project folder. Reference workbooks stay in their original location.',
+  'start-new-submission': 'Load the newest published setup and open Add PDFs for a new drawing set.',
+  'check-project-version': 'Check the shared folder without silently changing this drawing set’s pinned profile.',
+  'complete-submission': 'Verify the reviewed drawing set and record QA completion in the Issue Register. This does not issue the drawings.',
+  'open-issue-register': 'Find the latest completed revision by drawing, or browse completed submission history and final reports.',
   'step-compare': 'Compare extracted drawing values with the expected values in the reference register.',
   'step-verification': 'Configure drawing checks, drawing packages and reference-register mappings.',
   'step-template': 'Choose a saved project profile or configure its title block layouts, checks and key plans.',

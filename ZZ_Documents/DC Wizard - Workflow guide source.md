@@ -1,7 +1,7 @@
 # Project setup
 Start with a reusable profile and a representative PDF. This is where you manage profiles and the review team; neither control is repeated on Drawing checks.
 
-1. **Create or import a project profile.** In **Manage project → Profiles**, choose **New profile** or **Import profile**. Open an existing saved profile from **Choose profile**. Archiving hides it without changing an open review; deleting an unused archived profile removes only the browser entry, not exported files.
+1. **Choose a project profile.** At launch select **Open shared project**, **New profile**, **Open profile file** or a recent profile. A shared profile is read from the project folder; the tool does not silently use a cached copy. Use **Open review backup** or **Resume last review** to recover a drawing set.
 2. **Open a setup drawing.** Choose **Choose setup PDF** and use a representative sheet. The setup drawing is for mapping; it is not automatically part of the drawing set.
 3. **Map the evidence.** Select **Set title block area** and drag around the block. Select each named field in **Mapped fields & OCR**, then draw a tight box around its value. Map drawing number, title, revision and status first. Pause over small text for a sharper magnifier. This does not change OCR. Add custom fields when needed.
 4. **Test and save.** Use **Test setup drawing** and check the values against the PDF. Correct the box or its reading mode if necessary. Save the layout and **Save profile** to keep it reusable. Repeat for each materially different title block or orientation.
@@ -15,7 +15,7 @@ Checks determine which issues reviewers see. A new profile starts without checks
 
 1. **Add a check.** Choose **Add check**, select the field or PDF property, then the rule. For Drawing number or Drawing title, open **Build from examples**, paste correct values one per line and select **Build draft**. Review the editable result before saving. **PDF page count → Is a single-sheet PDF** rejects multi-page PDFs at intake for this profile.
 2. **Test it.** Use **Run sample test** for a known bad value, **Test setup PDF** for the mapped setup sheet or **Test on extracted drawings** for the available set. Review failures and untested findings; an unmapped field or unverified reading is not a pass.
-3. **Save, then apply.** **Save check** updates the draft list. **Apply project rules** activates it. The button greys out as **Rules applied**. If a setting blocks Continue, the dialogue tells you what to fix. Use **Save profile** in Project setup to update the reusable profile.
+3. **Save, then apply.** **Save check** updates the draft list. **Apply project rules** activates it. The button greys out as **Rules applied**. If a setting blocks Continue, the dialogue tells you what to fix. Use **Save profile** for a standalone file or **Publish to project folder** for a shared profile.
 
 {img check-examples|Build from examples drafts the segments and separators. Use the number editor to restrict a segment to observed codes or add ranges, suffixes and conditions.}
 {img rules-applied|The grey button means the workspace is using the current rules.}
@@ -65,7 +65,7 @@ Send one offline report rather than a spreadsheet and separate screenshots.
 
 1. **Export in Review.** Choose **Export QA report**. Keep the original PDFs connected if you want evidence crops. Open the downloaded HTML in Edge.
 2. **Find the action.** **Action list** opens on **Failed** when there are failures. Click a drawing to see each reason, expected and observed values, and the highlighted title-block crop when available. Metadata-only findings explain the comparison instead.
-3. **See the full picture.** Use **Drawing register**, **Passed** or **All drawings**. Search or filter by check or package. Warnings, exceptions and not-checked rows are separate. Read **Coverage and exclusions** before relying on a report.
+3. **See the full picture.** Use **Drawing register**, **Passed** or **All drawings**. Search or filter by check or package. Warnings, exceptions and not-checked filters include secondary findings even on failed drawings. Read **Coverage and exclusions** before relying on a report.
 4. **Share the snapshot.** The HTML contains crops, not whole PDFs. Send it through the approved project channel. Use **Export data CSV** only for data import; **Compare** still has its own exports.
 
 {img qa-report|Example from the actual HTML export: the check, the two values and the cropped PDF.}
@@ -77,7 +77,7 @@ Register comparison is separate from drawing QA and sign-off.
 
 1. **Map the register.** In **Drawing checks → Reference register**, choose Excel or CSV, map drawing number and other fields, then select **Use mapped register**. **Saved mapping** lists the file, sheet, rows, columns and scope.
 2. **Set the scope.** Optionally filter register rows by milestone or discipline. For a signed-in SharePoint or OneDrive link, download the workbook first and choose the saved file.
-3. **Compare by drawing number.** Expand **Compare field values**. The **Reference register** value is on the left and **Extracted from PDF** on the right. A near match is only a suggestion. **No matching register row** and **Blank in register** mean different things.
+3. **Compare by drawing number.** The source and read time are shown; the reference is never moved or edited. Expand **Compare field values**. The **Reference register** value is on the left and **Extracted from PDF** on the right. A near match is only a suggestion. **No matching register row** and **Blank in register** mean different things.
 4. **Check the exceptions.** Use **Partial matches**, **PDF only**, **Reference only** and **Needs review**. Register-only rows may be provisional until extraction finishes. Download **Export comparison Excel** for the comparison.
 
 {img compare|Here the register expects P02 and the PDF reads P01. Other mapped fields are shown in the same order.}
@@ -112,8 +112,36 @@ Reviewers work from their assigned queue. Any active lead can finish and export,
 
 1. **Join.** Select **Open shared review**, open the same folder and choose your name. If you have solo work on screen, use **Save and switch** if you need it later. From **Add PDFs → Manage drawings**, reconnect the original PDFs. The published set cannot be edited here. Reviewers see **My queue**, not the entire set.
 2. **Review and sync.** Record decisions against the PDF evidence. Check **Last synced** and use **Refresh now** after handovers or connection problems. The lead handles **Sync conflicts** and held actions; do not assume the most recent visible action won.
-3. **Issue the output.** Shared working exports are **Draft**. Any active Lead reviewer can choose **Verify & export final QA report** once expected PDFs, connections, checks, confirmations and sync conflicts are clear. Verification rereads the share before export; the HTML report records that snapshot.
+3. **Verify the output.** Shared working exports are **Draft**. An active Lead can verify and download a QA report once the expected PDFs, checks, confirmations and sync are clear. For a registered submission, use **Complete submission** separately.
 
 {img queue|A reviewer has a named My queue view and can refresh the shared folder.}
 
 > **HDR pilot:** Use the same build on two managed Edge laptops and the actual Windows share. Import the profile on laptop two, confirm roles carry across, try simultaneous saves, test reconnect/failed sync, and have a second lead finish after the publisher closes the app. Do not treat this pilot as formal sign-off.
+
+# Shared project and versioning
+The master folder is for DC Wizard records. Reference spreadsheets or online workbooks remain in their original location.
+
+1. **Publish the setup.** In Project setup, choose **Publish to project folder** and select a dedicated folder on the approved share. DC Wizard creates **Project Profile**, **Example Drawings**, **Issue Register** and **HTML Reports**. Give profile publishers and leads the required folder permissions.
+2. **Open the latest.** Select **Open shared project** or a shared recent profile. Choose **Start a new submission** and add only that submission’s PDFs. Reconnect the reference register through the existing Compare workflow. Set expected filenames before completion.
+3. **Keep a review pinned.** **Check for newer profile** checks the shared folder. Updating an in-progress solo review clears results and decisions, but keeps connected PDFs. For a shared review use a new published review to adopt changes. Save a backup before switching. Completed records keep their original profile version.
+4. **Reconnect if needed.** Reopen the project folder or select it when asked. An unavailable folder is not a verified latest version. If the setup example is missing, choose a replacement PDF in Project setup and republish.
+
+{img project-launch|DC Wizard opens on a project chooser, without loading the last drawing set automatically.}
+
+# Complete a submission
+A draft report can be exported at any point. A completed submission is a separate, checked record of the drawings reviewed.
+
+1. **Clear blockers.** Check every expected PDF, reconnect the sources, resolve failures by correcting and rechecking the drawings, and mark them reviewed. Approving a blocking exception does not turn it into a pass for submission completion.
+2. **Verify the reference.** If Compare was used, reselect the current local/network register or let the tool re-read a connected direct link. Changed mapped data blocks completion until you reload Compare and review it. For an already published shared review, republish the corrected comparison.
+3. **Record it.** In Review choose **Complete submission**, confirm the name/package, purpose and reviewer, and select **Save QA completion**. In a shared review this requires an active Lead. DC Wizard verifies the saved report and submission record. Retry if saving is interrupted. **QA complete** does not mean drawings were issued.
+
+{img complete-submission|The completion dialogue checks the submission details and the reference file without changing the source register.}
+
+# Drawing Issue Register
+Open **Issue Register** from a shared project. Use it to answer both “what is the latest revision?” and “what was checked together?”
+
+1. **Latest by drawing** shows the newest completed entry for each drawing. A partial reissue changes only the drawings included in that later submission.
+2. **Submission history** lists each completed set. Expand the drawing list or download the linked final HTML report. Use **Refresh** to read changes from the project folder.
+3. **Check distribution scope.** The final report covers the entire submission, not just the current filters. Before sending one outside the review team, test the intended open/download route with a fictional report and confirm the recipient may see the full record.
+
+{img issue-register|Latest by drawing shows the revision, submission and saved QA report.}

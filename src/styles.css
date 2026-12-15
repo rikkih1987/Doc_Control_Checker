@@ -535,3 +535,11 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .check-examples summary { cursor: pointer; font-weight: 650; }
 .check-examples textarea, .check-title-pattern textarea { width: 100%; resize: vertical; }
 .check-title-pattern [hidden] { display: none; }
+
+
+/* Keep the startup focused on opening the right project. */
+.project-launch { max-width: 54rem; margin: 2rem auto; padding: clamp(1rem, 4vw, 2.4rem); }
+.project-launch .stack { max-width: 28rem; margin-top: 1.2rem; }
+body.choosing-project .workflow, body.choosing-project #workspace,
+body.choosing-project #recovery { display: none !important; }
+.submission-register-table td { vertical-align: top; }

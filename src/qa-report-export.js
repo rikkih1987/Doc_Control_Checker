@@ -46,7 +46,7 @@ async function capture(row,box,acquire) {
   },8000);
 }
 
-export async function exportQaReport(options, { getPdf, acquirePdf, progress = () => {}, filename }) {
+export async function exportQaReport(options, { getPdf, acquirePdf, progress = () => {}, filename, save }) {
   const {report,captures}=makeQaReport(options);
   const jobs=new Map();
   for(const {row,box,item} of captures) {
@@ -87,7 +87,9 @@ export async function exportQaReport(options, { getPdf, acquirePdf, progress = (
   progress(0,queue.length);
   await Promise.all([worker(),worker()]);
   const parts={CSS:css, DATA:serialiseQaReport(report), SCRIPT:script};
-  download(filename+'.html',shell.replace(/%%QA_(CSS|DATA|SCRIPT)%%/g,(_,key)=>parts[key]),'text/html;charset=utf-8');
+  const html=shell.replace(/%%QA_(CSS|DATA|SCRIPT)%%/g,(_,key)=>parts[key]);
+  if (save) await save(html);
+  else download(filename+'.html',html,'text/html;charset=utf-8');
   return {images:report.images.length, drawings:report.rows.length, omitted:captureMissing(report)};
 }
 function captureMissing(report) {

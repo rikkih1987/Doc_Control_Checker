@@ -87,3 +87,42 @@ test('metadata evidence clearly compares filename and title block',()=>{
   assert.equal(issue.expected,'A-001');
   assert.equal(issue.observedLabel,'Source PDF filename');
 });
+
+test('offline report filters find secondary warnings and Keep Passed in the register',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const src=await readFile(new URL('../src/qa-report-client.js',import.meta.url),'utf8');
+  const counts={fail:1,pass:1,unchecked:0,warning:0,exception:0};
+  const common={title:'Drawing',filename:'plan.pdf',packageNames:[],fields:[],audit:[]};
+  const data={
+    rows:[
+      {...common,id:'0',number:'A-001',status:'fail',cells:{0:'fail',1:'warning',2:'exception',3:'unchecked'},issues:[
+        {key:'0',state:'fail',title:'Revision failed'},{key:'1',state:'warning',title:'Title needs review'},
+        {key:'2',state:'exception',title:'Recorded exception'},{key:'3',state:'unchecked',title:'Field not checked'},
+      ]},
+      {...common,id:'1',number:'A-002',status:'pass',cells:{0:'pass',1:'pass',2:'pass',3:'pass'},issues:[]},
+    ],
+    checks:['Revision','Title','Status','Note'].map((title,i)=>({id:String(i),title,requirement:'Check'})),
+    stats:counts,audit:[],images:[],coverage:{pending:0,expectedMissing:[],priorMissing:[],items:[]},
+  };
+  const elements=new Map();
+  const el=id=>{
+    if(!elements.has(id))elements.set(id,{id,value:'',classList:{toggle(){}},remove(){},add(){},setAttribute(){},addEventListener(){}});
+    return elements.get(id);
+  };
+  el('qa-data').textContent=JSON.stringify(data);
+  const document={getElementById:el,querySelectorAll:()=>[...el('filters').innerHTML.matchAll(/data-filter="([^"]+)"/g)].map(([,key])=>{
+    const b=el('filter-'+key);b.dataset={filter:key};return b;
+  })};
+  new Function('document','Option',src)(document,function(){});
+  assert.equal(el('metric-failed').textContent,'1');
+  for(const [key,text] of [['warning','Title needs review'],['exception','Recorded exception'],['unchecked','Field not checked']]){
+    el('filter-'+key).onclick();
+    assert.equal(el('shown').textContent,'1 drawing');
+    assert.match(el('details').innerHTML,new RegExp('<h3>'+text+'</h3>'));
+  }
+  el('register-mode').onclick();
+  el('check-filter').value='1';
+  el('check-filter').onchange();
+  assert.equal(el('shown').textContent,'2 drawings');
+  assert.match(el('listing').innerHTML,/A-002/);
+});

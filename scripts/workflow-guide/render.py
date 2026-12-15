@@ -101,7 +101,7 @@ button(L,H-286,'Download a build', 'https://github.com/rikkih1987/Doc_Control_Ch
 y=para(L,H-333,'Choose the latest successful run on <b>main</b>, download the <b>DC Wizard</b> artifact, unzip it and open <b>DC_Wizard.html</b> in desktop Edge. For a team pilot, give everyone the same verified build.'.replace('<b>','**').replace('</b>','**'),usable,10.2,15)
 word(L,y-30,'JUMP TO A STAGE',9,'Bold',accent)
 y-=53
-workflow_tags=['1','2','2a','3','4','4a','5','A','B','C']
+workflow_tags=['1','2','2a','3','4','4a','5','A','B','C','D','E','F']
 for i,(heading,_) in enumerate(pages,1):
  word(L,y,workflow_tags[i-1],9,'Bold',accent)
  word(L+34,y,heading,10,'Bold')
@@ -115,7 +115,7 @@ today=datetime.now(UTC)
 date=f'{today.day} {today.strftime("%B %Y")}'
 word(L,61,f'Screens captured from {commit} · {date} · Fictional sample data',8.2,'Body',muted)
 chrome(1,total);c.showPage()
-caps={'qa-report':325,'setup':275,'check':245,'check-examples':205,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'intake':124,'timing-download':23,'review':140,'drawing-grid':120,'quick-review':120,'exports':90,'compare':285,'saved-reference':125,'directory':165,'team':183,'assign':195,'publish':95,'queue':165}
+caps={'qa-report':325,'setup':275,'check':245,'check-examples':205,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'intake':124,'timing-download':23,'review':140,'drawing-grid':120,'quick-review':120,'exports':90,'compare':285,'saved-reference':125,'directory':165,'team':183,'assign':195,'publish':95,'queue':165,'project-launch':175,'complete-submission':220,'issue-register':235}
 for i,(heading,body) in enumerate(pages,1):
  c.bookmarkPage(f'p{i}');c.addOutlineEntry(heading,f'p{i}')
  word(L,H-44,('CORE WORKFLOW  /  STEP ' if i<=6 else 'SHARED REVIEW  /  ')+workflow_tags[i-1],9,'Bold',accent)

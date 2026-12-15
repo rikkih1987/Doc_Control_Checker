@@ -15,6 +15,19 @@
       <span id="build-info" class="build-info"></span>
     </header>
     <main>
+      <section id="project-launch" class="panel project-launch" aria-labelledby="project-launch-title" hidden>
+        <h2 id="project-launch-title">Choose project profile</h2>
+        <p>Open the shared project folder for the latest published setup, or use a standalone profile.</p>
+        <div class="actions">
+          <button type="button" id="launch-shared" class="primary">Open shared project</button>
+          <button type="button" id="launch-new">New profile</button>
+          <button type="button" id="launch-import">Open profile file</button>
+          <button type="button" id="launch-backup">Open review backup</button>
+          <button type="button" id="launch-resume" hidden>Resume last review</button>
+          <button type="button" id="launch-shared-review">Open shared review</button>
+        </div>
+        <label class="stack">Recent profiles<select id="launch-recent" aria-label="Recent profiles"><option value="">Choose a recent profile</option></select></label>
+      </section>
       <nav class="workflow" aria-label="Workflow">
         <div class="actions workflow-steps">
           <button type="button" id="step-template">1. Project setup<small id="stage-status-template" class="stage-status"></small></button>
@@ -25,7 +38,7 @@
         </div>
         <div class="actions">
           <label class="file-button">Open review backup<input id="open-session" type="file" accept=".json" aria-label="Open review backup"></label>
-          <button type="button" id="open-shared-review">Open shared review</button>
+          <button type="button" id="open-issue-register">Issue Register</button><button type="button" id="open-shared-review">Open shared review</button>
           <button type="button" id="save-session" class="save-action">Save review backup</button>
         </div>
       </nav>
@@ -103,6 +116,11 @@
                 <p class="hint" id="profile-file"></p>
                 <div class="actions">
                   <button id="save-profile" class="save-action" type="button">Save profile</button>
+                  <button id="publish-project-profile" type="button">Publish to project folder</button>
+                  <button id="connect-project-folder" type="button">Open shared project</button>
+                  <button id="check-project-version" type="button" hidden>Check for newer profile</button>
+                  <button id="start-new-submission" type="button" hidden>Start a new submission</button>
+                  <button id="resume-project-checkpoint" type="button" hidden>Resume drawing set</button>
                   <input id="import-profile" type="file" accept=".json" aria-label="Import project profile" hidden>
                 </div>
               </section>
@@ -225,7 +243,7 @@
         <section class="panel results" aria-labelledby="results-title" hidden>
           <div class="panel-header">
             <div><h2 id="results-title">Review</h2><p class="hint" id="results-summary"></p></div>
-            <div class="actions"><button id="manage-exports" type="button">Manage exports</button><button id="export-csv" type="button">Export data CSV</button><button id="export-qa-report" type="button" class="primary">Export QA report</button><button id="export-final-register" type="button" class="primary" hidden>Verify &amp; export final QA report</button></div>
+            <div class="actions"><button id="manage-exports" type="button">Manage exports</button><button id="export-csv" type="button">Export data CSV</button><button id="export-qa-report" type="button" class="primary">Export QA report</button><button id="complete-submission" type="button" class="primary">Complete submission</button><button id="export-final-register" type="button" class="primary" hidden>Verify &amp; export final QA report</button></div>
           </div>
           <div id="shared-review-tools"></div>
           <p id="review-in-progress" class="register-note hint" role="status" hidden>Drawing batches are still processing. Review available sheets now. Later drawings can add checks such as duplicate drawing numbers; export and final readiness wait until processing ends.</p>

@@ -1,3 +1,5 @@
+import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings } from './project-register.js';
+import { drawingNumberKey } from './drawing-identity.js';
 import { exportQaReport } from './qa-report-export.js';
 import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
@@ -28,7 +30,7 @@ import { compareAgainstReference, comparisonFieldDisplay, drawingOutcomes, expla
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
 import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
 import { canonical, captureFields, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
-import { download, matchTemplate, parseTemplate, saveJson, storageKey, toCsv, workspaceKey } from './templates.js';
+import { download, matchTemplate, parseTemplate, saveJson, toCsv, workspaceKey } from './templates.js';
 import { addCoverageColumns, exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
 
 import { comparisonModes, parseReferenceMapping } from './reference-mapping.js';
@@ -79,6 +81,18 @@ let referenceSelectionReady = false;
 let referenceDraftPending = false;
 let referenceDraftError = '';
 let profileHandle;
+let project, publication, projectPin, observedPublication, referenceRead, referenceInput;
+let detachPublishedExample=false;
+const projectStartup = () => document.body.classList.contains('choosing-project');
+function enterWorkspace() {
+  document.body.classList.remove('choosing-project');
+  ui['project-launch'].hidden = true;
+}
+function resetProjectConnection() {
+  project = publication = projectPin = observedPublication = undefined;
+  detachPublishedExample=false;
+}
+
 const newProfileOption = '__dumbledoc_new_profile__';
 let missing = [];
 let inputs = [];
@@ -286,6 +300,7 @@ function updateExportControls() {
   ui['review-drawing-export'].textContent = shared ? 'Export filtered draft CSV' : 'Export filtered CSV';
   const final = ui['export-final-register'];
   final.hidden = !shared || !sharedReview.isLead;
+  final.textContent = projectPin ? 'Verify & download QA report' : 'Verify & export final QA report';
   final.disabled = busy || verifyingFinal || !shared || Boolean(finalRegisterBlocker());
   final.title = shared && sharedReview.isLead ? finalRegisterBlocker() : '';
   final.textContent = verifyingFinal ? 'Verifying shared folder…' : 'Verify & export final QA report';
@@ -319,7 +334,7 @@ function updateControls() {
   ui['review-in-progress'].hidden = !progressiveIntake;
   ui['extract-in-batches'].disabled = busy || sharedActive();
   ui['clear-title-block'].disabled = busy || !template.boxes.titleBlock;
-  ui['save-profile'].disabled = busy || !profileName || isActiveProfileArchived();
+  ui['save-profile'].disabled = busy || !profileName || Boolean(projectPin) || isActiveProfileArchived();
   ui['open-expected-pdfs'].disabled = busy;
   ui['open-drawing-manager'].disabled = busy;
   if (drawingManager?.dialog.open) {
@@ -353,6 +368,7 @@ function updateControls() {
   ui['pack-count'].textContent = sharedActive() ? `${documents.size}/${inputs.length} published PDFs reconnected · extraction is locked for this drawing set` : documents.size ? `${documents.size} PDFs connected · ${pendingSheets()} sheets awaiting extraction` : 'Choose individual PDFs or a folder to begin.';
   updateRuleControls();
   drawProjectRulesButton();
+  updateProjectControls();
   const hasPage = !!previewPage && !ui.sheet.hidden;
   const canPan = panMode || step !== 'template';
   ui['fit-sheet'].disabled = reviewBusy() || !hasPage;
@@ -1243,6 +1259,7 @@ ui['remove-setup-pdf'].addEventListener('click', async () => {
   updateControls();
   try {
     await replaceSetupDrawing(null);
+    detachPublishedExample=true;
     message('Setup PDF removed. Save the profile to keep the change.');
   } finally {
     busy = false;
@@ -2716,7 +2733,7 @@ function drawComparisonResults() {
   ui['review-reference-mapping'].hidden = !(referenceDraftPending || (ready && profileName));
   ui['clear-baseline'].hidden = !ready;
   ui['compare-source'].textContent = referenceDraftPending ? `${referenceName} · Mapping needs attention` :
-    ready ? `Reference register: ${comparisonSource || 'Saved register'} · ${referenceCount()}` : 'Load the register for this drawing set.';
+    ready ? `Reference register: ${comparisonSource || 'Saved register'} · ${referenceCount()}${referenceRead ? ' · Read '+new Date(referenceRead.at).toLocaleString('en-GB') : ''}` : 'Load the register for this drawing set.';
   const mapping = ready ? comparisonMapping : null;
   ui['compare-mapping'].textContent = mapping ?
     `Worksheet: ${mapping.sheet} · Drawing number: ${columnLetter(mapping.columns.number.index)} (${mapping.columns.number.heading}) · Rows ${mapping.first}–${mapping.last ?? 'end'}` : '';
@@ -2962,6 +2979,7 @@ function setComparisonReference(book, mapping, name) {
   excludedReferenceNumbers = excluded;
   comparisonMapping = mapping;
   comparisonSource = name;
+  referenceRead = {name,at:new Date().toISOString(),web:Boolean(referenceInput?.web)};
   comparisonReviewIndex = -1;
 }
 
@@ -2969,7 +2987,7 @@ function drawReferenceStatus() {
   const mapping = rules.referenceMapping;
   ui['reference-status'].textContent = referenceDraftPending ?
     `${referenceName} · ${referenceDraftError || 'Check the preview. DC Wizard will use this mapping when you continue.'}` :
-    baseline ? `${comparisonSource || 'Saved reference register'} · ${referenceCount()} · Ready for Step 5` :
+    baseline ? `${comparisonSource || 'Saved reference register'} · ${referenceCount()}${referenceRead ? ' · Read '+new Date(referenceRead.at).toLocaleString('en-GB') : ''} · Ready for Step 5` :
     mapping?.sourceFile ? `Mapped file: ${mapping.sourceFile} · Choose or reconnect a workbook to use the mapping.` :
     mapping ? 'Choose a workbook to use the saved mapping. The original file name was not recorded.' :
     'Choose a register to map the worksheet, headers and rows used for comparison.';
@@ -3117,11 +3135,12 @@ function editReferenceBook(book, name, saved = rules.referenceMapping) {
   drawReferenceColumns(mapping);
 }
 
-async function loadReferenceForSetup(file) {
+async function loadReferenceForSetup(file, source) {
   busy = true;
   updateControls();
   try {
     const book = await openReferenceRegister(file);
+    referenceInput = source ?? {};
     editReferenceBook(book, file.name);
     if (step === 'template' && profileTab === 'verification') {
       message(`Loaded “${file.name}”. Check the row range and column mapping.`);
@@ -3175,12 +3194,13 @@ ui['clear-reference-mapping'].addEventListener('click', () => {
   message('Saved mapping cleared. Your current comparison stays open.');
 });
 
-async function loadReferenceForComparison(file) {
+async function loadReferenceForComparison(file, source) {
   busy = true;
   refresh();
   try {
     const book = await openReferenceRegister(file);
     try {
+      referenceInput = source ?? {};
       const mapping = referenceMappingForBook(book, rules);
       setComparisonReference(book, mapping, file.name);
       if (profileName) {
@@ -3211,6 +3231,10 @@ for (const [id, target] of [['reference-link-setup', 'setup'], ['reference-link-
   ui[id].addEventListener('click', () => {
     registerLinkStep = target;
     ui['register-link-status'].textContent = '';
+    if (!ui['register-address'].value && publication?.profile.referenceLink?.address) {
+      ui['register-address'].value=publication.profile.referenceLink.address;
+      ui['register-link-format'].value=publication.profile.referenceLink.format || '';
+    }
     ui['register-link-dialog'].showModal();
     ui['register-address'].focus();
   });
@@ -3245,7 +3269,7 @@ ui['register-link-form'].addEventListener('submit', async event => {
     status.textContent = 'Downloading the reference register…';
     const file = await fetchReferenceFile(address.value, ui['register-link-format'].value);
     const loader = registerLinkStep === 'setup' ? loadReferenceForSetup : loadReferenceForComparison;
-    await loader(file);
+    await loader(file,{web:address.value,format:ui['register-link-format'].value});
     ui['register-link-dialog'].close();
     ui['register-address'].value = '';
   } catch (error) {
@@ -3264,6 +3288,7 @@ ui['clear-baseline'].addEventListener('click', () => {
   excludedReferenceNumbers = [];
   comparisonReviewIndex = -1;
   comparisonSource = '';
+  referenceRead = referenceInput = undefined;
   closeReferenceEditor();
   drawReferenceStatus();
   refresh();
@@ -3290,12 +3315,14 @@ ui['export-csv'].addEventListener('click', async () => {
   finally { busy = false; refresh(); }
 });
 
-async function downloadQaSnapshot(final = false) {
+async function downloadQaSnapshot(final = false, save, completion) {
   const rows = results.filter(sharedScope);
   const globalScope = !sharedActive() || sharedReview.isLead;
   const visibleKeys = new Set(rows.map(sharedSheetKey));
   const audit = sharedActive() ? sharedReview.state.events.filter(event => event.sheetKey ? visibleKeys.has(event.sheetKey) : globalScope) : [];
   const coverage = exportCoverage(scopedExportCoverage(),final);
+  if (completion) coverage.sharedExport = { ...coverage.sharedExport,
+    final:true, submission:true, status:'QA complete · not proof of issue', pack:completion.id, actor:completion.actor };
   const expectedMissing = globalScope ? currentReadiness().missingPdfs : [];
   message('Preparing QA report…');
   const result = await exportQaReport({
@@ -3312,9 +3339,9 @@ async function downloadQaSnapshot(final = false) {
         message('Preparing QA report · '+done+' of '+total+' PDF crops checked…');
       }
     },
-    filename:final ? 'final-drawing-qa-report' : sharedActive() ? 'draft-drawing-qa-report' : 'drawing-qa-report',
+    save, filename:final ? 'final-drawing-qa-report' : sharedActive() ? 'draft-drawing-qa-report' : 'drawing-qa-report',
   });
-  message((final ? 'Final QA report exported from the verified shared snapshot' : 'QA report downloaded')+
+  if (!save) message((final ? 'Final QA report exported from the verified shared snapshot' : 'QA report downloaded')+
     ' · '+result.drawings+' drawings · '+result.images+' PDF crops.'+
     (result.omitted?' Some crops were unavailable or omitted; reasons are in the report.':''));
 }
@@ -3351,6 +3378,9 @@ function snapshot({ local = false } = {}) {
   if (!local) try { layouts = availableTemplates(); } catch { /* Saved layouts remain usable while the draft is being edited. */ }
   const session = saveSession({ inputs, rows: results, rules, templates: layouts, baseline, expected });
   session.profileName = profileName;
+  session.projectPin = projectPin;
+  session.referenceRead = referenceRead;
+  session.referenceLink = safeReferenceLink() ?? undefined;
   session.reviewRoster = sharedActive() ? {members:sharedReview.state.team.filter(member => member.active)} : reviewRoster();
   session.packageGroupingStale = packageRunNeeded;
   session.comparisonSource = comparisonSource;
@@ -3446,7 +3476,12 @@ async function restoreWorkspace(data) {
     const profile = profiles.find(item => item.name === data.profileName);
     await restoreProfileDrawing(profile?.setupDrawing);
   }
+  const nextPin = parseProjectPin(data.projectPin);
+  if (projectPin?.projectId !== nextPin?.projectId) resetProjectConnection();
+  projectPin = nextPin;
+  if (publication?.hash !== projectPin?.hash) publication = undefined;
   setProfileName(data.profileName);
+  enterWorkspace();
   setReviewRoster(data.reviewRoster);
   if (!switchingWorkspace && !sharedActive()) {
     try { await adoptProfilePeople(data.reviewRoster); } catch { /* Keep portable profile roles. */ }
@@ -3460,6 +3495,16 @@ async function restoreWorkspace(data) {
     data.excludedReferenceNumbers.filter(value => typeof value === 'string') : [];
   comparisonReviewIndex = -1;
   comparisonSource = baseline && typeof data.comparisonSource === 'string' ? data.comparisonSource.slice(0, 255) : '';
+  referenceRead = baseline && data.referenceRead && Number.isFinite(Date.parse(data.referenceRead.at)) ?
+    {name:comparisonSource,at:data.referenceRead.at} : undefined;
+  referenceInput = undefined;
+  if (baseline && data.referenceLink?.address) {
+    try {
+      const link=new URL(data.referenceLink.address);
+      if(link.protocol==='https:'&&!link.username&&!link.password&&!link.search&&!link.hash)
+        referenceInput={web:link.href,format:['xlsx','csv'].includes(data.referenceLink.format)?data.referenceLink.format:''};
+    } catch { /* Re-select a local or network file if the saved link is invalid. */ }
+  }
   drawReferenceStatus();
   if (previous) {
     previousRows = previous.rows;
@@ -3639,8 +3684,7 @@ function setProfileName(value) {
   profileName = name;
 }
 
-onFile('import-profile', async file => {
-  const data = JSON.parse(await file.text());
+function parseProjectProfile(data) {
   if (data?.type !== 'hdr-doc-control-profile' || data.version !== 1 || typeof data.name !== 'string' ||
       !data.name.trim() || !Array.isArray(data.templates)) {
     throw new Error('Choose an exported DC Wizard project profile.');
@@ -3653,9 +3697,13 @@ onFile('import-profile', async file => {
   if (draftLayout && Object.keys(draftLayout.boxes).length) throw new Error('Put mapped layouts in the profile’s saved layout list.');
   const importedRules = parseRules(data.rules, layouts);
   validateExportHeadings(importedRules);
-  verifySinglePageInputs(importedRules);
+  return {name:data.name.trim().slice(0,80),templates:layouts,draftLayout,rules:importedRules,setupDrawing:data.setupDrawing,reviewRoster:data.reviewRoster};
+}
+onFile('import-profile', async file => {
+  const data = JSON.parse(await file.text());
+  const profile = parseProjectProfile(data);
+  verifySinglePageInputs(profile.rules);
   if (busy || !window.confirm(`Apply “${data.name}” to this workspace? This replaces its project rules and saved layouts.`)) return;
-  const profile = { name: data.name.trim().slice(0, 80), templates: layouts, draftLayout, rules: importedRules, setupDrawing: data.setupDrawing, reviewRoster: data.reviewRoster };
   if (await applyProfile(profile)) {
     try { await rememberProfile(profile); }
     catch { message('Profile applied. Browser storage was unavailable. Keep the exported JSON.'); return; }
@@ -4062,11 +4110,14 @@ ui['add-match'].addEventListener('click', () => {
 const isActiveProfileArchived = () => profiles.some(item => item.name === profileName && item.archived);
 function drawProfiles() {
   const selector = ui['saved-profiles'];
+  ui['launch-recent'].replaceChildren(new Option('Choose a recent profile',''),
+    ...profiles.filter(profile=>!profile.archived).map(profile=>new Option(profile.name,profile.name)));
+  updateProjectControls();
   selector.replaceChildren(new Option('Choose a saved profile', ''),
     ...profiles.filter(profile => !profile.archived).map(profile => new Option(profile.name, profile.name)), new Option('New profile…', newProfileOption));
   ui['profile-file'].textContent = profileHandle ? `Profile file · ${profileHandle.name}` :
     profileName ? `Active profile · ${profileName}${isActiveProfileArchived() ? ' (archived)' : ''}` : 'Choose an existing profile or create a new one.';
-  ui['save-profile'].disabled = busy || !profileName || isActiveProfileArchived();
+  ui['save-profile'].disabled = busy || !profileName || Boolean(projectPin) || isActiveProfileArchived();
   selector.value = profiles.find(profile => profile.name === profileName && !profile.archived)?.name ?? '';
 }
 
@@ -4080,7 +4131,7 @@ async function rememberProfile(profile, handle = profileHandle, previousName = p
 }
 
 let setupDrawingNotice = '';
-async function applyProfile(profile, confirmed = false) {
+async function applyProfile(profile, confirmed = false, connection) {
   if (sharedActive()) { message('Leave shared review before replacing the project profile.'); return false; }
   const profileRules = parseRules(profile.rules,profile.templates);
   try { verifySinglePageInputs(profileRules); }
@@ -4089,6 +4140,14 @@ async function applyProfile(profile, confirmed = false) {
     drawProfiles();
     return false;
   }
+  if (!connection) resetProjectConnection();
+  else {
+    ({project,publication}=connection);
+    observedPublication=publication;
+    projectPin=toPin(publication);
+    detachPublishedExample=false;
+  }
+  enterWorkspace();
   results = [];
   packageRunNeeded = false;
   reviewControls.resetSession();
@@ -4105,6 +4164,7 @@ async function applyProfile(profile, confirmed = false) {
   excludedReferenceNumbers = [];
   comparisonReviewIndex = -1;
   comparisonSource = '';
+  referenceRead = referenceInput = undefined;
   closeReferenceEditor();
   drawReferenceStatus();
   setProfileName(profile.name);
@@ -4138,6 +4198,7 @@ function openNewProfile() {
 ui['saved-profiles'].addEventListener('change', async () => {
   if (ui['saved-profiles'].value === newProfileOption) { openNewProfile(); return; }
   const saved = profiles.find(item => item.name === ui['saved-profiles'].value);
+  if (saved?.projectPin) { ui['launch-recent'].value=saved.name; await ui['launch-recent'].onchange(); return; }
   if (saved && await applyProfile(saved)) message(`Project profile “${saved.name}” applied.${setupDrawingNotice}`);
 });
 ui['cancel-new-profile'].addEventListener('click', () => ui['new-profile-dialog'].close());
@@ -4190,6 +4251,7 @@ async function saveActiveProfile(name = profileName) {
     const profile = { version: 1, type: 'hdr-doc-control-profile', name, rules: projectRules, templates: layouts, draftLayout: unmappedProfileLayout(), reviewRoster: reviewRoster(), setupDrawing: serialiseProfileDrawing(setupDocument, setupPage) };
     busy = true;
     updateControls();
+    if (projectPin) throw new Error('Use Publish to project folder to save changes to the shared profile.');
     const saved = await saveJson(profile, 'profile', profileHandle);
     if (saved.cancelled) { message(saved.message); return false; }
     setProfileName(name);
@@ -4707,55 +4769,363 @@ function drawCheckReview(keepDraft = false) {
     ...(!connected ? [cell('p', 'Reconnect the PDF before recording a check decision.', 'hint')] : []),
     references, ...(actionable && field ? [correction, correct] : []), ...(row.error ? [] : [label]), actions);
 }
-let initialDraftLayout;
-try {
-  const saved = localStorage.getItem(workspaceKey);
-  if (saved) {
-    const settings = JSON.parse(saved);
-    templates = settings.templates.map(parseTemplate);
-    if (settings.draftLayout) initialDraftLayout = parseTemplate(settings.draftLayout, {draft:true});
-    rules = parseRules(settings.rules, templates);
-    setProfileName(settings.profileName);
-    setReviewRoster(settings.reviewRoster);
-  } else {
-    const legacy = localStorage.getItem(storageKey);
-    if (legacy) templates = [parseTemplate(JSON.parse(legacy))];
-  }
-} catch {
-  message('Saved settings could not be read. Import a layout or create a new one.');
+function safeReferenceLink() {
+  if (!referenceInput?.web) return null;
+  const url=new URL(referenceInput.web);
+  // Don't publish signed or token-bearing URLs in a portable project file.
+  return url.search || url.hash ? null : {address:url.href,format:referenceInput.format};
 }
-loadTemplate(initialDraftLayout ?? templates[0] ?? newTemplate());
+function toPin(entry) {
+  return {projectId:entry.projectId,version:entry.version,hash:entry.hash,name:entry.profile.name};
+}
+function parseProjectPin(pin) {
+  return pin && /^[a-f0-9-]{36}$/.test(pin.projectId) && /^[a-f0-9]{64}$/.test(pin.hash) &&
+    Number.isSafeInteger(pin.version) && pin.version>0 && typeof pin.name==='string' ? toPin({...pin,profile:{name:pin.name}}) : undefined;
+}
+function updateProjectControls() {
+  const startup=projectStartup();
+  ui['launch-resume'].hidden=!checkpoint;
+  ui['launch-shared'].disabled=busy;
+  ui['launch-recent'].disabled=busy;
+  ui['check-project-version'].hidden=!projectPin;
+  ui['start-new-submission'].hidden=!projectPin || sharedActive();
+  ui['resume-project-checkpoint'].hidden=!projectPin || checkpoint?.projectPin?.projectId!==projectPin.projectId;
+  ui['publish-project-profile'].disabled=busy || sharedActive() || !profileName;
+  ui['connect-project-folder'].disabled=busy || sharedActive();
+  ui['open-issue-register'].disabled=busy;
+  ui['complete-submission'].disabled=busy || verifyingFinal || (sharedActive() && !sharedReview.isLead);
+  if (!startup && projectPin) ui['profile-file'].textContent=
+    'Shared profile · '+projectPin.name+' · v'+projectPin.version+
+    (!project ? ' · Reconnect to verify latest' : observedPublication?.hash!==projectPin.hash ?
+      ' · Newer profile available; this review remains pinned' : ' · Latest at last check');
+}
+async function chooseProjectRoot(mode='read') {
+  if (!supportsFolderScan) throw new Error('Open DC Wizard in a browser that supports choosing a shared project folder.');
+  return window.showDirectoryPicker({mode,id:'dc-wizard-project'});
+}
+async function ensureProjectWritable(root) {
+  if (typeof root.requestPermission==='function' && await root.requestPermission({mode:'readwrite'})!=='granted')
+    throw new Error('Write permission is needed on the project folder. Nothing was completed or published.');
+}
+async function clearDrawingSet() {
+  const opened=[...documents.values()];
+  documents.clear();
+  inputs=[]; results=[]; expected=[]; missing=[];
+  skippedLoads=new Map(); excludedLoads=new Map();
+  selectedRow=selectedResult=currentCheck=undefined;
+  bulkSelection.clear();
+  quick=false;
+  clearPreviousPack();
+  reviewControls.resetSession();
+  // An open PDF preview may still have a render; cancelling via showPage releases it.
+  await showPage(undefined,1);
+  await Promise.allSettled(opened.map(entry=>entry.close()));
+}
+async function loadSharedProject(root, mode='open') {
+  const connected=await openProject(root),latest=await latestPublication(connected);
+  if (!latest) throw new Error('This folder does not contain a published DC Wizard project profile.');
+  if (mode==='reconnect' || (projectPin?.projectId===latest.projectId && (inputs.length||results.length||sharedActive()))) {
+    if (!projectPin || projectPin.projectId!==latest.projectId) throw new Error('This folder belongs to another project.');
+    project=connected; observedPublication=latest;
+    publication=projectPin.hash===latest.hash ? latest : await findPublication(connected,projectPin);
+    updateProjectControls();
+    message('Connected '+root.name+' · published v'+latest.version+'; this review uses v'+projectPin.version+'.');
+    return;
+  }
+  if (sharedActive()) throw new Error('Leave shared review before opening a different project.');
+  if ((inputs.length||results.length) && !window.confirm('Open this project and clear the current drawing set? Save a review backup first if you need it.')) return;
+  const parsed=parseProjectProfile(latest.profile);
+  parsed.setupDrawing=await loadPublishedExample(connected,latest.profile);
+  await clearDrawingSet();
+  await applyProfile(parsed,true,{project:connected,publication:latest});
+  setStep('template');
+  try { await rememberProfile({...parsed,setupDrawing:undefined,projectRoot:root,projectPin},undefined); } catch { /* Reopen via folder if recents are unavailable. */ }
+  message('Opened '+latest.profile.name+' · published v'+latest.version+'. Resume a saved review or add PDFs for a new submission.'+(latest.profile.setupExample&&!parsed.setupDrawing?' Example PDF not found or not verified; use Choose setup PDF to reconnect it.':setupDrawingNotice));
+}
+async function actOnProject(task) {
+  if (busy) return;
+  busy=true; updateControls();
+  try { await task(); }
+  catch (e) { if (e.name!=='AbortError') message(e.message); }
+  finally { busy=false; refresh(); updateControls(); }
+}
+const connectProject = () => actOnProject(async()=>loadSharedProject(await chooseProjectRoot(),sharedActive()?'reconnect':'open'));
+ui['launch-shared'].onclick=connectProject;
+ui['connect-project-folder'].onclick=connectProject;
+ui['launch-new'].onclick=openNewProfile;
+ui['launch-import'].onclick=()=>ui['import-profile'].click();
+ui['launch-backup'].onclick=()=>ui['open-session'].click();
+ui['launch-resume'].onclick=ui['resume-project-checkpoint'].onclick=()=>ui['restore-checkpoint'].click();
+ui['launch-shared-review'].onclick=()=>ui['open-shared-review'].click();
+ui['launch-recent'].onchange=async()=>{
+  const selected=profiles.find(p=>p.name===ui['launch-recent'].value);
+  if (!selected) return;
+  ui['launch-recent'].value='';
+  if (selected.projectPin) return actOnProject(async()=>{
+    let root=selected.projectRoot;
+    if (!root || await root.requestPermission({mode:'read'})!=='granted') root=await chooseProjectRoot();
+    await loadSharedProject(root);
+  });
+  if (await applyProfile(selected,true)) message('Opened '+selected.name+'.'+setupDrawingNotice);
+};
+ui['check-project-version'].onclick=()=>actOnProject(async()=>{
+  if (!project) return loadSharedProject(await chooseProjectRoot(),'reconnect');
+  const latest=await latestPublication(project);
+  if (!latest || latest.projectId!==projectPin.projectId) throw new Error('Latest version could not be verified.');
+  observedPublication=latest;
+  if (latest.hash===projectPin.hash) return message('You’re using the latest published profile (v'+latest.version+').');
+  if (sharedActive()) return message('New profile v'+latest.version+' is available. This shared review stays pinned to v'+projectPin.version+'. The lead can create a new shared review to adopt the changes.');
+  if (!window.confirm('Use profile v'+latest.version+'? Current PDFs stay loaded, but extracted results and decisions are cleared. Save a review backup first if needed.')) return;
+  const parsed=parseProjectProfile(latest.profile);
+  parsed.setupDrawing=await loadPublishedExample(project,latest.profile);
+  await applyProfile(parsed,true,{project,publication:latest});
+  message('Now using profile v'+latest.version+'. Reconnect the reference register if used and re-extract the PDFs.');
+});
+ui['publish-project-profile'].onclick=()=>actOnProject(async()=>{
+  if (sharedActive()) throw new Error('Leave shared review before publishing profile changes.');
+  if (!applyReferenceDraft()) throw new Error(referenceDraftError);
+  const layouts=availableTemplates();
+  const applied=readRuleForm();
+  ensureDrawingChecksApplied(applied);
+  if (!layouts.length || !applied.drawingChecks.length) throw new Error('Save at least one mapped layout and apply a drawing check before publishing.');
+  const root=project?.root ?? await chooseProjectRoot('readwrite');
+  await ensureProjectWritable(root);
+  if (!window.confirm('Publish “'+profileName+'” in '+root.name+'? This makes the setup available to anyone with access to that folder.')) return;
+  const target=await openProject(root,true);
+  const current=await latestPublication(target);
+  if (current && current.projectId!==projectPin?.projectId) throw new Error('That folder already belongs to another published project. Choose a dedicated project folder.');
+  if (current && current.hash!==projectPin.hash) throw new Error('A newer profile was published. Load the latest version before publishing edits.');
+  const linkedExample=await savePublishedExample(target,serialiseProfileDrawing(setupDocument,setupPage));
+  const setupExample=linkedExample ?? (detachPublishedExample ? undefined : current?.profile.setupExample);
+  const profile={type:'hdr-doc-control-profile',version:1,name:profileName,templates:layouts,
+    draftLayout:unmappedProfileLayout(),rules:applied,reviewRoster:reviewRoster(),
+    setupExample,referenceLink:safeReferenceLink() ?? current?.profile.referenceLink};
+  const next=await publishProfile(target,profile,current);
+  project=target; publication=observedPublication=next; projectPin=toPin(next);
+  templates=layouts; rules=applied;
+  try { await rememberProfile({...profile,projectRoot:root,projectPin},undefined); } catch { /* Shared publication is already verified. */ }
+  scheduleCheckpoint();
+  message('Published profile v'+next.version+' to '+root.name+'.');
+});
+ui['start-new-submission'].onclick=()=>actOnProject(async()=>{
+  if (sharedActive()) throw new Error('Leave shared review before starting a new submission.');
+  const connected=project ?? await openProject(await chooseProjectRoot());
+  const latest=await latestPublication(connected);
+  if (!latest || latest.projectId!==projectPin?.projectId) throw new Error('Could not verify the latest profile for this project.');
+  if ((inputs.length||results.length) && !window.confirm('Start a new drawing set? Save a review backup first if you need the current set.')) return;
+  const parsed=parseProjectProfile(latest.profile);
+  parsed.setupDrawing=await loadPublishedExample(connected,latest.profile);
+  await clearDrawingSet();
+  await applyProfile(parsed,true,{project:connected,publication:latest});
+  setStep('files');
+  message('New drawing set · profile v'+latest.version+'. Add the submission PDFs and set expected filenames.');
+});
+
+function completionReasons() {
+  const reasons=submissionBlockers({rows:results,rules,readiness:currentReadiness(),expected,
+    excludedCount:excludedLoads.size,referencePending:referenceDraftPending,hasReference:Boolean(baseline),
+    referenceRequired:Boolean(rules.referenceMapping)});
+  if (progressiveIntake) reasons.unshift('Wait for all drawing batches to finish.');
+  if (packageRunNeeded) reasons.unshift('Refresh the drawing packages after applying the latest rules.');
+  if (sharedActive()) {
+    const blocker=finalRegisterBlocker();
+    if (blocker) reasons.unshift(blocker);
+  } else {
+    try { ensureDrawingChecksApplied(readRuleForm()); }
+    catch (err) { reasons.unshift(err.message); }
+  }
+  return reasons;
+}
+function openCompleteSubmission() {
+  if (busy || verifyingFinal || (sharedActive()&&!sharedReview.isLead)) return;
+  if (!projectPin) {
+    message('Open a published shared project before completing a submission. Use Export QA report for an unregistered draft.');
+    return;
+  }
+  const {dialog,body,footer,status,show,close}=createManagementDialog('Complete submission',
+    'Record QA completion centrally. This does not issue the drawings.','complete-submission-dialog');
+  const reasons=completionReasons();
+  const actor=el('input');actor.maxLength=100;actor.value=sharedActive()?sharedReview.actorName:'';
+  actor.disabled=sharedActive();
+  const label=el('input');label.maxLength=100;label.placeholder='e.g. Structures · Stage 4 · QA 02';
+  const purpose=el('input');purpose.maxLength=100;purpose.placeholder='e.g. For coordination';
+  const local=el('input');local.type='file';local.accept='.xlsx,.csv';
+  const showReasons=()=>{ const ul=el('ul');ul.append(...reasons.map(reason=>el('li',reason)));return ul; };
+  body.append(el('p',projectPin.name+' · profile v'+projectPin.version+' · '+results.length+' drawings','hint'));
+  if (reasons.length) body.append(el('p','Resolve these items before completing:'),showReasons());
+  body.append(field('Submission name / package',label),field('Issue purpose',purpose),field('Completed by (self-declared)',actor));
+  if (baseline) {
+    const comparisons=comparisonResults().drawings;
+    const paired=comparisons.filter(d=>d.kind==='complete').length;
+    const notMatched=comparisons.filter(d=>['partial','pdfOnly','review','provisional'].includes(d.kind)).length;
+    body.append(el('p','Compare reference: '+comparisonSource+
+      (referenceRead ? ' · read '+new Date(referenceRead.at).toLocaleString('en-GB') : '')+
+      '. '+paired+' complete matches; '+notMatched+' submitted drawing(s) with a difference or unverified match. Compare is recorded separately from drawing QA.','hint'));
+    if (!referenceInput?.web) body.append(field('Re-select the current reference file to verify it has not changed',local));
+  }
+  const complete=action('Save QA completion',async()=>{
+    if (busy) return;
+    if (!actor.value.trim()||!label.value.trim()||!purpose.value.trim()) {status.textContent='Enter a submission name, purpose and reviewer.';return;}
+    busy=true; body.inert=true; close.disabled=complete.disabled=true; refresh();
+    try {
+      const connected=project ?? await openProject(await chooseProjectRoot('readwrite'));
+      await ensureProjectWritable(connected.root);
+      const latest=await latestPublication(connected);
+      if (!latest || latest.projectId!==projectPin.projectId) throw new Error('This is not the published project folder for this drawing set.');
+      project=connected; observedPublication=latest;
+      const pin=projectPin;
+      const original=latest.hash===pin.hash ? latest : await findPublication(connected,pin);
+      const token=()=>JSON.stringify(sharedReview?.state.events);
+      if (sharedActive() && !await sharedReview.sync({verify:true})) throw new Error('Shared decisions could not be verified.');
+      const sharedToken=sharedActive()?token():'';
+      const originalRules=parseRules(original.profile.rules,original.profile.templates);
+      const scopeRules=value=>JSON.stringify([value.drawingChecks,value.drawingPackages,value.filename]);
+      const sortedLayouts=value=>JSON.stringify(value.map(parseTemplate).sort((a,b)=>a.name.localeCompare(b.name)));
+      // Layout names and the applied rules must match the pinned publication, not an unsaved setup.
+      if (scopeRules(originalRules)!==scopeRules(rules) || sortedLayouts(original.profile.templates)!==sortedLayouts(templates))
+        throw new Error('Applied rules, mappings or layouts differ from the pinned profile. Publish the edits and start a drawing set on that version.');
+      const publishedLayouts=new Map(original.profile.templates.map(l=>[l.name,sortedLayouts([l])]));
+      if (results.some(row=>!row.template || publishedLayouts.get(row.template.name)!==sortedLayouts([row.template])))
+        throw new Error('Some drawings were read with a different layout. Re-extract them with the published setup.');
+      const pending=completionReasons();
+      if (pending.length) throw new Error(pending.join(' '));
+      let reference=null, referenceFile=null, refDigest='';
+      async function verifyReference() {
+        if (!baseline) return;
+        referenceFile=referenceInput?.web ? await fetchReferenceFile(referenceInput.web,referenceInput.format) :
+          local.files[0];
+        if (!referenceFile) throw new Error('Choose the current reference file to verify it before completing.');
+        if (referenceFile.name!==comparisonSource) throw new Error('This is not the reference file used in Compare. Reload it in Compare before completing.');
+        const mapped=readMappedReference(await openReferenceRegister(referenceFile),comparisonMapping);
+        const fields=Object.keys(comparisonMapping.columns).sort();
+        const canonicalReference=(rows,excluded)=>JSON.stringify([
+          rows.map(r=>[r.sourceRow??null,...fields.map(key=>String(r[key]??''))]),[...excluded].sort(),
+        ]);
+        refDigest=await digest(canonicalReference(baseline,excludedReferenceNumbers));
+        if (await digest(canonicalReference(mapped.rows,mapped.excluded))!==refDigest)
+          throw new Error('The reference register changed. Reload it in Compare and review the new results. For a shared review, update and republish the drawing set.');
+        const keys=new Set(submissionDrawings(results).map(d=>d.key));
+        const compared=comparisonResults();
+        reference={source:comparisonSource,readAt:referenceRead?.at??null,verifiedAt:new Date().toISOString(),digest:refDigest,
+          mapping:comparisonMapping,rows:baseline.filter(r=>keys.has(drawingNumberKey(r.number))),outcomes:Object.fromEntries(Object.keys(drawingOutcomes).map(kind=>[kind,compared.drawings.filter(d=>d.kind===kind).length]))};
+      }
+      await verifyReference();
+      if (latest.hash!==pin.hash && !window.confirm('Profile v'+latest.version+' is available. Record completion against the pinned v'+pin.version+'? Cancel to update and rerun.')) return;
+      const currentRegister=await listSubmissions(project,pin.projectId);
+      if(currentRegister.unreadable) throw new Error('Some issue register records could not be read. Check the shared folder before completing.');
+      const prior=new Map(latestDrawings(currentRegister.submissions).map(({drawing,submission})=>[drawing.key,submission.id]));
+      const basis={projectId:pin.projectId,profileName:pin.name,profileVersion:pin.version,profileHash:pin.hash,
+        name:label.value.trim(),purpose:purpose.value.trim(),drawings:submissionDrawings(results),
+        rules,layouts:templates,expected:[...expected].sort(),reference,
+        sharedReview:sharedActive()?{id:sharedReview.state.pack.id,version:sharedReview.state.pack.version}:null};
+      // Identify the review basis independently of retry time and the rendering of its HTML evidence.
+      const identity={...basis,reference:reference?{digest:refDigest,mapping:reference.mapping,outcomes:reference.outcomes}:null,
+        findings:await digest(JSON.stringify(results.map(r=>[r.input.hash,r.number,r.issues,r.decisions,r.values])))};
+      let saved;
+      const submissionId=await digest(JSON.stringify(identity));
+      basis.drawings=basis.drawings.map(d=>({...d,previousSubmission:prior.get(d.key)===submissionId?null:prior.get(d.key)??null}));
+      status.textContent='Preparing and verifying the final QA report…';
+      await downloadQaSnapshot(true,async html=>{
+        if (sharedActive()) {
+          if (!await sharedReview.sync({verify:true}) || token()!==sharedToken || !sharedReview.isLead)
+            throw new Error('The shared review changed while generating the report. Reopen this dialogue and verify again.');
+        }
+        if (referenceInput?.web) await verifyReference();
+        if (completionReasons().length) throw new Error('Drawing set is no longer ready. Nothing was completed.');
+        saved=await saveSubmission(project,{basis,identity,actor:actor.value.trim(),html});
+      },{id:submissionId.slice(0,12),actor:actor.value.trim()});
+      dialog.close();
+      message((saved.existing?'Already recorded':'QA complete')+' · '+basis.drawings.length+' drawings · '+saved.record.id.slice(0,12)+' · Not issued.');
+    } catch (e) { if (e.name!=='AbortError') status.textContent=e.message; }
+    finally { busy=false; body.inert=false; close.disabled=complete.disabled=false; ui.progress.hidden=true; refresh(); updateControls(); }
+  },'primary');
+  complete.disabled=Boolean(reasons.length);
+  if (reasons.length) footer.append(action('Back to review',()=>dialog.close())); else footer.append(complete);
+  dialog.addEventListener('cancel',e=>{e.preventDefault();if(!busy)dialog.close();});
+  show();
+}
+ui['complete-submission'].onclick=openCompleteSubmission;
+
+ui['open-issue-register'].onclick=()=>{
+  if (busy) return;
+  if (!projectPin) {message('Open a published shared project to view its Issue Register.');return;}
+  const {dialog,body,footer,status,show}=createManagementDialog('Drawing Issue Register',
+    'QA-complete submissions only. These records do not confirm issue.','issue-register-dialog');
+  const search=el('input');search.type='search';search.placeholder='Search by drawing, revision or submission';
+  search.setAttribute('aria-label','Search Issue Register');
+  let submissions=[], mode='latest', page=0;
+  const grid=el('div','','management-table submission-register-table');
+  const next=action('Next page',()=>{page++;render();}),back=action('Previous page',()=>{page--;render();});
+  const count=el('span','','hint');
+  const latest=action('Latest by drawing',()=>{mode='latest';page=0;render();});
+  const history=action('Submission history',()=>{mode='history';page=0;render();});
+  const reportButton=record=>action('Download final QA report',async()=>{
+    try {download('QA-'+record.id.slice(0,12)+'.html',await readSubmissionReport(project,record),'text/html;charset=utf-8');}
+    catch(e){status.textContent=e.message;}
+  });
+  function render(){
+    const term=canonical(search.value);
+    const match=(r,d)=>[r.name,r.purpose,r.actor,r.id,d?.number,d?.title,d?.revision].some(v=>canonical(v).includes(term));
+    const rows=mode==='latest'?latestDrawings(submissions).filter(({drawing,submission})=>match(submission,drawing)):
+      submissions.filter(r=>match(r)||r.drawings.some(d=>match(r,d))).map(submission=>({submission}));
+    latest.setAttribute('aria-pressed',String(mode==='latest'));
+    history.setAttribute('aria-pressed',String(mode==='history'));
+    const table=el('table'), head=el('thead'), headings=el('tr'), rowBody=el('tbody');
+    headings.append(...(mode==='latest'?['Drawing','Revision','Submission','QA completed','Report']:['Submission','Purpose','Drawings','QA completed','Report']).map(v=>el('th',v)));
+    head.append(headings);table.append(head,rowBody);
+    for(const {drawing,submission:r} of rows.slice(page*50,(page+1)*50)){
+      const tr=el('tr'), td=el('td');
+      const date=new Date(r.completedAt).toLocaleString('en-GB')+' · '+r.actor;
+      if(drawing) tr.append(el('td',drawing.number+' · '+drawing.title),el('td',drawing.revision||'—'),el('td',r.name),el('td',date),td);
+      else {
+        const details=el('details');details.append(el('summary',r.drawings.length+' drawings'));
+        const list=el('ul');
+        details.addEventListener('toggle',()=>{if(details.open&&!list.childElementCount)list.append(...r.drawings.map(d=>el('li',d.number+' · '+(d.revision||'—')+(d.previousSubmission?' · Supersedes '+d.previousSubmission.slice(0,12):''))));});
+        details.append(list);const drawingCell=el('td');drawingCell.append(details);
+        tr.append(el('td',r.name+' · v'+r.profileVersion+' · '+r.id.slice(0,12)),el('td',r.purpose),drawingCell,el('td',date),td);
+      }
+      td.append(reportButton(r));rowBody.append(tr);
+    }
+    count.textContent=rows.length?((page*50+1)+'–'+Math.min((page+1)*50,rows.length)+' of '+rows.length):'0 results';
+    back.disabled=!page;next.disabled=(page+1)*50>=rows.length;
+    grid.replaceChildren(rows.length?table:el('p','No matching entries.'));
+  }
+  async function load() {
+    status.textContent='Reading completed submissions…';
+    try {
+      if (!project) await loadSharedProject(await chooseProjectRoot(),'reconnect');
+      const data=await listSubmissions(project,projectPin.projectId);
+      submissions=data.submissions;page=0;
+      status.textContent=data.unreadable?data.unreadable+' record(s) could not be read. Check the shared folder.':'';
+      render();
+    } catch(e){status.textContent=e.name==='AbortError'?'Project folder not connected.':e.message;}
+  }
+  dialog.addEventListener('cancel',event=>{event.preventDefault();dialog.close();});
+  search.oninput=()=>{page=0;render();};
+  body.append(group(latest,history,action('Refresh',load)),search,grid);
+  footer.append(count,back,next);
+  render(); show(); void load();
+};
+
+document.body.classList.add('choosing-project');
+ui['project-launch'].hidden = false;
+loadTemplate(newTemplate());
 drawRuleForm();
 setStep('template');
 
 readCheckpoint().then(saved => {
   checkpointAvailable = true;
   checkpoint = saved;
-  ui.recovery.hidden = !checkpoint;
-  if (!checkpoint) scheduleCheckpoint();
-}).catch(() => {
-  message('Automatic checkpoints are unavailable in this browser. You can save a review backup manually.');
-});
+  ui.recovery.hidden = !saved;
+  updateProjectControls();
+}).catch(() => message('Automatic checkpoints are unavailable. You can open or save a review backup manually.'));
 
 readProfiles().catch(() => []).then(async saved => {
   profiles = Array.isArray(saved) ? saved : [];
   try {
-    await adoptProfilePeople(rosterDraft,...profiles.filter(item => !item.archived).map(item => item.reviewRoster));
+    await adoptProfilePeople(...profiles.filter(item => !item.archived).map(item => item.reviewRoster));
     directoryLoaded = true;
-  } catch { /* A profile can still carry its own team when browser storage is unavailable. */ }
-  const profile = profiles.find(item => item.name === profileName);
-  profileHandle ??= profile?.handle;
-  if (profile?.setupDrawing && !busy && !setupDocument) {
-    busy = true;
-    updateControls();
-    try {
-      const notice = await restoreProfileDrawing(profile.setupDrawing);
-      if (notice) message(notice.trim());
-    } finally {
-      busy = false;
-      refresh();
-    }
-  }
+  } catch { /* Portable profiles still carry their own team. */ }
   drawProfiles();
 }).catch(() => drawProfiles());
 installHelp();

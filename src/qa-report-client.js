@@ -31,9 +31,21 @@
   $('metric-passed').textContent=num(stats.pass);
   $('metric-other').textContent=num(stats.warning+stats.exception+stats.unchecked);
   $('metric-issues').textContent=countLabel(report.failingChecks,'failing check');
+  const supplementary=['warning','exception','unchecked'];
+  const hasResult=(row,key,check='')=>{
+    if (key==='all') return !check || Object.hasOwn(row.cells,check);
+    if (key==='pass'||key==='fail') {
+      if (row.status!==key) return false;
+      return !check || row.cells[check]===key || row.issues.some(issue=>issue.key===check&&issue.state===key);
+    }
+    return (!check&&row.status===key) || (check&&row.cells[check]===key) ||
+      row.issues.some(issue=>issue.state===key&&(!check||issue.key===check));
+  };
+  const filterCounts={...stats};
+  for(const key of supplementary)filterCounts[key]=report.rows.filter(row=>hasResult(row,key)).length;
   const filterOptions=[['fail','✕ Failed'],['pass','✓ Passed'],['all','All drawings'],['warning','Warnings'],['exception','Exceptions'],['unchecked','Not checked']];
-  $('filters').innerHTML=filterOptions.filter(([key])=>['fail','pass','all'].includes(key)||stats[key]).map(([key,label])=>
-    '<button type="button" class="filter" data-filter="'+key+'" aria-pressed="false">'+label+' <span class="count">'+num(key==='all'?report.rows.length:stats[key])+'</span></button>').join('');
+  $('filters').innerHTML=filterOptions.filter(([key])=>['fail','pass','all'].includes(key)||filterCounts[key]).map(([key,label])=>
+    '<button type="button" class="filter" data-filter="'+key+'" aria-pressed="false">'+label+' <span class="count">'+num(key==='all'?report.rows.length:filterCounts[key])+'</span></button>').join('');
   nodeOptions('check-filter',report.checks.map(check=>[check.id,check.title+' · '+check.requirement]));
   const packages=[...new Set(report.rows.flatMap(row=>row.packageNames))].sort((a,b)=>a.localeCompare(b,'en-GB',{numeric:true}));
   $('package-filter').hidden=!packages.length;
@@ -48,12 +60,16 @@
   if(report.audit?.length)coverageDetails.push('<details class="audit"><summary>Shared pack history</summary><ul class="check-list">'+
     report.audit.map(item=>'<li>'+[date(item.at),item.actor,item.kind,item.reason].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>');
   $('coverage-content').innerHTML=coverageDetails.join('');
-  if(report.shared)$('report-footer').textContent=[report.shared.status,'Shared pack '+report.shared.pack,
-    report.shared.synced?'Snapshot: '+date(report.shared.synced):'Sync not confirmed',report.shared.actor?'Exported by '+report.shared.actor:'','This report is not formal issue authorisation.'].filter(Boolean).join(' · ');
+  if(report.shared)$('report-footer').textContent=[report.shared.status,(report.shared.submission?'Submission ':'Shared pack ')+report.shared.pack,
+    report.shared.synced?'Snapshot: '+date(report.shared.synced):report.shared.submission?'':'Sync not confirmed',report.shared.actor?'Exported by '+report.shared.actor:'','This report is not formal issue authorisation.'].filter(Boolean).join(' · ');
 
   const tokens=report.rows.map(row=>norm([row.number,row.title,row.filename,...row.packageNames,...row.issues.flatMap(issue=>[issue.title,issue.reason,issue.expected,issue.observed])].join(' ')));
   const sortOrder=['fail','unchecked','warning','exception','pass'];
   function primary(row){return [...row.issues].sort((a,b)=>sortOrder.indexOf(a.state)-sortOrder.indexOf(b.state))[0];}
+  function selectedFinding(row,check){
+    return row.issues.find(item=>item.state===filter&&(!check||item.key===check)) ??
+      row.issues.find(item=>item.key===check) ?? primary(row);
+  }
   function finding(row,issue,open) {
     const image=Number.isSafeInteger(issue.image) ? report.images[issue.image] : '';
     const isJpeg=typeof image==='string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image);
@@ -71,13 +87,16 @@
   }
   function details(row,check){
     if(!row){$('details').innerHTML='<p class="empty">Select a matching drawing to see its evidence.</p>';return;}
-    const issue= row.issues.find(entry=>entry.key===check) ?? primary(row);
-    const summary=issue?.title || (row.status==='pass'?'All drawing checks passed':'There is no completed QA result');
+    const selectedPass=check && row.cells[check]==='pass';
+    const issue=selectedPass ? null : selectedFinding(row,check);
+    const checkTitle=report.checks.find(item=>item.id===check)?.title;
+    const summary=(selectedPass ? (checkTitle||'Selected check')+' · Passed' : issue?.title) || (row.status==='pass'?'All drawing checks passed':'There is no completed QA result');
     let body=pill(row.status)+'<h3>'+e(summary)+'</h3><div class="identity"><strong>'+e(row.number || 'No drawing number')+'</strong> · '+e(row.title || row.filename)+'</div>';
     body+='<p class="subtle">'+[row.filename,'Page '+row.page,row.layout,...row.packageNames].filter(Boolean).map(e).join(' · ')+'</p>';
     if(row.reviewed)body+='<p class="subtle">Reviewed · '+[row.reviewed.actor,date(row.reviewed.at)].filter(Boolean).map(e).join(' · ')+'</p>';
+    if(selectedPass)body+='<p class="subtle">The selected check passed. The drawing’s overall result is shown above.</p>';
     if(row.issues.length)body+=row.issues.map(item=>finding(row,item,item===issue)).join('');
-    else body+='<div class="action-box"><strong>'+e(row.status==='pass'?'No design action on this drawing':'No verified check recorded')+'</strong>'+e(row.status==='pass'?'Passed against the configured checks in this snapshot.':'Configure or complete QA before treating this as a pass.')+'</div>';
+    else if(!selectedPass) body+='<div class="action-box"><strong>'+e(row.status==='pass'?'No design action on this drawing':'No verified check recorded')+'</strong>'+e(row.status==='pass'?'Passed against the configured checks in this snapshot.':'Configure or complete QA before treating this as a pass.')+'</div>';
     if(row.fields.length)body+='<details class="audit"><summary>Export fields</summary><dl>'+row.fields.map(([name,x])=>'<dt><strong>'+e(name)+'</strong></dt><dd>'+e(x || '–')+'</dd>').join('')+'</dl></details>';
     if(row.audit.length)body+='<details class="audit"><summary>Shared review history</summary><ul class="check-list">'+row.audit.map(item=>'<li>'+[date(item.at),item.actor,labels[item.outcome]||item.outcome||item.kind,item.reason].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>';
     $('details').innerHTML=body;
@@ -85,7 +104,7 @@
   function listing(rows, check) {
     if(!rows.length)return '<p class="empty">No drawings match these filters.</p>';
     if(mode==='action')return rows.map(row=>{
-      const issue=row.issues.find(item=>item.key===check) ?? primary(row);
+      const issue=selectedFinding(row,check);
       const count=row.issues.filter(item=>item.state==='fail').length;
       return '<button type="button" class="item" data-id="'+row.id+'" aria-current="'+(row.id===selected)+'"><span class="row-top"><span class="mono">'+e(row.number || row.filename)+'</span>'+pill(row.status)+'</span>'+
         '<h4>'+e(row.title || 'Drawing title unavailable')+'</h4><span class="row-sub">'+e(issue?.title || (row.status==='pass'?'All checks passed':'No completed check'))+
@@ -106,9 +125,7 @@
   function render(){
     const q=norm($('search').value.trim()).split(/\s+/).filter(Boolean);
     const ck=$('check-filter').value,pkg=$('package-filter').value;
-    const shown=report.rows.filter(row=>(filter==='all'||row.status===filter)&&
-      (!ck || (filter==='all' ? row.issues.some(item=>item.key===ck) : filter==='pass' ? row.cells[ck]==='pass' :
-        row.issues.some(item=>item.key===ck && item.state===filter)))&&
+    const shown=report.rows.filter(row=>hasResult(row,filter,ck)&&
       (!pkg || row.packageNames.includes(pkg))&&q.every(term=>tokens[Number(row.id)].includes(term)));
     const last=Math.max(0,Math.ceil(shown.length/pageSize)-1);page=Math.min(page,last);
     const rows=shown.slice(page*pageSize,(page+1)*pageSize);
