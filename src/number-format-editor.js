@@ -76,8 +76,12 @@ export function editNumberSegments(root, addButton, segments, changed, observed 
       }, 'destructive-action');
       section.append(element('legend', `Segment ${index + 1}`), input('Segment name', segment.name, name => { segment.name = name; }),
         remove);
-      if (index) section.append(input('Separator before this segment', segment.separator,
-        value => { segment.separator = value; }, 'e.g. - or .'));
+      if (index) {
+        const separator = input('Separator before this segment', segment.separator,
+          value => { segment.separator = value; }, 'e.g. - or .');
+        separator.classList.add('number-segment-separator');
+        section.append(separator);
+      }
       section.append(element('p', 'Default rule', 'hint'), ruleControls(segment.rule),
         input('Allowed suffixes (optional, comma-separated)', segment.suffixes, value => { segment.suffixes = value; }, 'e.g. A, B, ALT'));
       const codes = observed.get(segment);

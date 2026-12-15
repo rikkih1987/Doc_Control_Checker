@@ -310,7 +310,38 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 #about-licences details details { margin-left: .7rem; }
 #about-licences pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 
-.number-segment { margin: .6rem 0; min-width: 0; }
+.number-segment {
+  margin: .75rem 0 1rem;
+  min-width: 0;
+  padding: .65rem .75rem .75rem;
+  border: 2px solid #668e86;
+  border-inline-start-width: 5px;
+  border-radius: 8px;
+  background: #f0f8f5;
+}
+.number-segment:nth-of-type(even) {
+  border-color: #6c8499;
+  background: #eff5fa;
+}
+.number-segment > legend {
+  padding: .23rem .62rem;
+  border-radius: 5px;
+  background: #205a50;
+  color: #fff;
+  font-size: .82rem;
+  font-weight: 700;
+}
+.number-segment:nth-of-type(even) > legend { background: #345a78; }
+.number-segment > fieldset { background: #fff; border-radius: 6px; }
+.number-segment > .number-segment-separator {
+  margin: .45rem 0;
+  padding: .45rem .55rem;
+  border: 1px dashed #7a8d91;
+  border-radius: 6px;
+  background: #fff;
+  font-weight: 650;
+}
+.number-segment-separator input { max-width: 12rem; font-family: ui-monospace, monospace; }
 .number-segment > button { margin: .4rem 0; }
 .number-rule-inputs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
 .number-rule-inputs label { flex: 1 1 8rem; min-width: 0; }
