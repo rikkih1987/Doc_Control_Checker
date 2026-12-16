@@ -349,41 +349,47 @@
             </div>
           </div>
           <div id="compare-difference" class="register-note" role="status" hidden></div>
-          <div id="compare-search-controls" class="register-controls" hidden>
-            <label class="stack">Search drawings <input type="search" id="compare-search" placeholder="Drawing number, title or filename"></label>
-            <button type="button" id="clear-compare-search">Clear search</button>
-          </div>
           <div id="compare-filters" class="register-controls" role="group" aria-label="Filter comparison results" hidden>
-            <button type="button" data-filter="all" aria-pressed="true">Drawing set <span>0</span></button>
-            <button type="button" data-filter="paired" aria-pressed="false">Paired by drawing number <span>0</span></button>
+            <button type="button" data-filter="all" aria-pressed="true">All PDFs <span>0</span></button>
+            <button type="button" data-filter="paired" aria-pressed="false">Paired <span>0</span></button>
             <button type="button" data-filter="complete" data-outcome="matches" aria-pressed="false">All fields match <span>0</span></button>
             <button type="button" data-filter="partial" data-outcome="inconsistent" aria-pressed="false">Field differences <span>0</span></button>
-            <button type="button" data-filter="pdfOnly" data-outcome="not-found" aria-pressed="false">PDF only <span>0</span></button>
+            <button type="button" data-filter="pdfOnly" data-outcome="not-found" aria-pressed="false">No match <span>0</span></button>
             <button type="button" data-filter="provisional" data-outcome="review" aria-pressed="false">Not yet verified <span>0</span></button>
-            <button type="button" data-filter="referenceOnly" data-outcome="not-found" aria-pressed="false">Reference only <span>0</span></button>
             <button type="button" data-filter="outOfScope" data-outcome="review" aria-pressed="false">Outside scope <span>0</span></button>
             <button type="button" data-filter="review" data-outcome="review" aria-pressed="false">Needs review <span>0</span></button>
+            <button type="button" data-filter="referenceOnly" data-outcome="not-found" aria-pressed="false">Reference only <span>0</span></button>
           </div>
           <p id="compare-note" class="register-note" hidden></p>
-          <div id="compare-pagination" class="register-controls" hidden>
-            <span id="compare-view-count" class="hint" role="status"></span>
-            <button type="button" id="compare-reset-view" hidden>Reset comparison view</button>
-            <div class="actions" aria-label="Comparison pages">
-              <button type="button" id="compare-page-prev">Previous results</button>
-              <button type="button" id="compare-page-next">Next results</button>
+          <div id="compare-workbench" class="compare-workbench" hidden>
+            <div class="compare-list panel">
+              <div id="compare-search-controls" class="register-controls" hidden>
+                <label class="stack">Search drawings <input type="search" id="compare-search" placeholder="Drawing number, title or filename"></label>
+                <button type="button" id="clear-compare-search">Clear search</button>
+              </div>
+              <div id="compare-list-scroll" class="table-wrap">
+                <table id="comparison-results" aria-label="Drawing matches" hidden>
+                  <thead><tr><th scope="col">Drawing</th><th scope="col">Match</th><th scope="col">Fields</th></tr></thead>
+                  <tbody id="comparison-rows"></tbody>
+                </table>
+              </div>
+              <div id="compare-pagination" class="register-controls" hidden>
+                <span id="compare-view-count" class="hint" role="status"></span>
+                <button type="button" id="compare-reset-view" hidden>Reset comparison view</button>
+                <div class="actions" aria-label="Comparison pages">
+                  <button type="button" id="compare-page-prev">Previous results</button>
+                  <button type="button" id="compare-page-next">Next results</button>
+                </div>
+              </div>
             </div>
-          </div>
-          <div class="table-wrap">
-            <table id="comparison-results" hidden>
-              <thead><tr><th>Drawing</th><th>Result</th><th>Register vs PDF values</th></tr></thead>
-              <tbody id="comparison-rows"></tbody>
-            </table>
+            <section id="compare-inspector" class="panel" aria-label="Selected drawing comparison"></section>
           </div>
         </section>
-        <section class="panel viewer" aria-labelledby="preview-title">
+        <section id="drawing-pdf-viewer" class="panel viewer" aria-labelledby="preview-title">
           <div class="panel-header">
             <div><h2 id="preview-title">Sheet preview</h2><p class="hint" id="preview-name"></p></div>
             <div class="actions">
+              <button type="button" id="compare-close-pdf" hidden>Back to comparison</button>
               <button type="button" id="prev" aria-label="Previous page">‹</button>
               <span id="page-number" class="page-number"></span>
               <button type="button" id="next" aria-label="Next page">›</button>

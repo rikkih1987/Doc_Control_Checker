@@ -180,8 +180,9 @@ const stepHelp = {
   ]],
   compare: ['Compare', [
     'Step 5 uses the workbook selected in Drawing checks. Choose a register here if you need to load or replace it.',
-    'Search by drawing number, title or filename. Filter by Complete matches, Partial matches, PDF only, Reference only or Needs review. Expand the mapped fields to see both values and any similar reference numbers. Use Next difference to inspect flagged fields and Export comparison Excel for a drawing summary and exceptions.',
-    'Duplicate reference numbers appear under Needs review with their row numbers. DC Wizard skips those entries and compares the rest. Select a drawing to inspect its PDF evidence.',
+    'Start in All PDFs, or choose Paired to see every drawing with a unique reference row. Field differences shows paired drawings with mismatches. No match means there was no matching row and the fields have not been compared.',
+    'Select a drawing on the left to see Reference register and Extracted from PDF side by side. Take a closer look with View PDF or click a PDF value. Back to comparison keeps your drawing and filters.',
+    'Duplicate drawing numbers appear under Needs review. If nothing pairs, Check what DC Wizard read shows sample values from the PDFs and the mapped register column. Similar numbers are suggestions only. Next difference navigates the mapped-field discrepancies; the CSV and Excel exports cover the comparison, not just your current filter.',
   ]],
   sheet: ['Review this sheet', [
     'Choose a title block layout and re-extract if the fields are empty or misaligned.',

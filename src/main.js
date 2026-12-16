@@ -66,6 +66,9 @@ let rules = parseRules(defaultRules);
 let baseline = null;
 let comparisonSource = '';
 let comparisonFilter = 'all';
+let comparisonSelected = '';
+let comparisonFieldsMode = '';
+let comparePdfTrigger;
 let comparisonMapping = null;
 let referenceStats = null;
 let excludedReferenceNumbers = [];
@@ -2734,6 +2737,11 @@ function drawComparisonResults() {
   ui['clear-baseline'].hidden = !ready;
   ui['compare-source'].textContent = referenceDraftPending ? `${referenceName} · Mapping needs attention` :
     ready ? `Reference register: ${comparisonSource || 'Saved register'} · ${referenceCount()}${referenceRead ? ' · Read '+new Date(referenceRead.at).toLocaleString('en-GB') : ''}` : 'Load the register for this drawing set.';
+  if (!ready) {
+    comparisonSelected = '';
+    comparisonFieldsMode = '';
+    setComparePdfOpen(false);
+  }
   const mapping = ready ? comparisonMapping : null;
   ui['compare-mapping'].textContent = mapping ?
     `Worksheet: ${mapping.sheet} · Drawing number: ${columnLetter(mapping.columns.number.index)} (${mapping.columns.number.heading}) · Rows ${mapping.first}–${mapping.last ?? 'end'}` : '';
@@ -2778,7 +2786,7 @@ function drawComparisonResults() {
     !ready ? 'Choose a reference register for this drawing set.' :
     !results.length ? 'Reference loaded. Extract the drawing set to start checking matches.' :
     !paired ? '0 of ' + submission + ' submitted drawings paired by drawing number. Other mapped fields have not been compared.' :
-    paired + ' of ' + submission + ' submitted drawings paired by drawing number. Open Paired by drawing number to see them; Field differences shows only paired drawings with a mapped-field discrepancy.';
+    paired + ' of ' + submission + ' submitted drawings paired by drawing number. Choose Paired to see them; Field differences shows only paired drawings with a mapped-field discrepancy.';
   ui['compare-summary'].hidden = !ui['compare-summary'].textContent;
   ui['compare-note'].textContent = coverage && (coverage.incomplete || unidentified) ?
     `${coverage.pending} pages awaiting extraction · ${coverage.failed} unresolved skips · ${unidentified} unidentified sheets. Unmatched reference drawings are provisional.` : '';
@@ -2793,8 +2801,8 @@ function drawComparisonResults() {
   ui['export-comparison-excel'].textContent = shared ? 'Export draft comparison Excel' : 'Export comparison Excel';
   ui['export-comparison'].disabled = ui['export-comparison-excel'].disabled = busy || !ready ||
     (shared && !sharedReview.actor) || (!drawings.length && !coverage?.items.length);
-  drawComparisonReview();
   drawComparisonGrid();
+  drawComparisonReview();
 }
 
 function isPairedComparison(item) { return item.kind === 'complete' || item.kind === 'partial'; }
@@ -2802,7 +2810,7 @@ function drawComparisonGrid() {
   const searched = searchComparison(comparisonDrawings, ui['compare-search'].value);
   const counts = new Map([['all', searched.filter(item => item.row).length], ['paired', searched.filter(isPairedComparison).length]]);
   for (const { kind } of searched) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-  ui['compare-search-controls'].hidden = ui['compare-filters'].hidden = !comparisonDrawings.length;
+  ui['compare-workbench'].hidden = ui['compare-search-controls'].hidden = ui['compare-filters'].hidden = !comparisonDrawings.length;
   for (const filter of ui['compare-filters'].querySelectorAll('button')) {
     const kind = filter.dataset.filter;
     filter.querySelector('span').textContent = counts.get(kind) ?? 0;
@@ -2822,94 +2830,193 @@ function drawComparisonGrid() {
     'No submitted drawings paired by drawing number.' : 'No drawings match this search and filter.';
   ui['compare-page-prev'].disabled = busy || start === 0;
   ui['compare-page-next'].disabled = busy || end === visible.length;
-  ui['comparison-rows'].replaceChildren(...visible.slice(start, end).map(drawComparisonRow));
+  const page = visible.slice(start, end);
+  const selected = page.find(item => comparisonItemKey(item) === comparisonSelected) ?? page[0];
+  if (comparisonSelected !== comparisonItemKey(selected)) comparisonFieldsMode = '';
+  comparisonSelected = comparisonItemKey(selected);
+  ui['comparison-rows'].replaceChildren(...page.map(drawComparisonRow));
+  drawComparisonInspector(selected);
+}
+
+function comparisonItemKey(item) {
+  if (!item) return '';
+  return item.row ? JSON.stringify(['pdf', item.row.input.key, item.row.number]) :
+    JSON.stringify(['register', item.reference?.sourceRow, item.number]);
+}
+
+function comparisonBadge(label, group) {
+  const badge = cell('span', label, 'comparison-badge');
+  badge.dataset.outcome = group;
+  return badge;
 }
 
 function drawComparisonRow(item) {
-  const { kind, row, reference, number, checks, matched, detail, candidates } = item;
+  const { kind, row, reference, number, checks, matched, detail } = item;
   const tr = cell('tr');
+  const key = comparisonItemKey(item);
   tr.dataset.kind = kind;
-  const drawing = cell('td', number || 'Unidentified sheet');
+  tr.dataset.comparisonKey = key;
+  const drawing = cell('td');
+  const name = number || 'Unidentified sheet';
+  const title = (row && valueOf(row, 'title')) || row?.input.name || reference?.title || '';
+  const select = button(name, () => {
+    if (comparisonSelected !== key) comparisonFieldsMode = '';
+    comparisonSelected = key;
+    ui['compare-difference'].hidden = true;
+    selectComparisonRow(item);
+    if (window.matchMedia('(max-width: 850px)').matches) {
+      ui['compare-inspector'].querySelector('h3')?.focus();
+      ui['compare-inspector'].scrollIntoView({ block: 'nearest' });
+    }
+  }, { class:'value-link' });
+  select.setAttribute('aria-controls', 'compare-inspector');
+  select.setAttribute('aria-pressed', String(key === comparisonSelected));
+  tr.classList.toggle('result-selected', key === comparisonSelected);
+  drawing.append(select);
+  if (title) drawing.append(cell('p', title, 'hint comparison-row-title'));
+
+  const match = cell('td');
+  const paired = isPairedComparison(item);
   const outcome = drawingOutcomes[kind];
-  if (row) {
-    const link = button(number || 'Open sheet', () => pickRow(row, 'number'), { class: 'value-link' });
-    link.disabled = busy;
-    drawing.replaceChildren(link, cell('p', `${row.input.name} · Page ${row.number}`, 'hint'));
+  match.append(comparisonBadge(paired ? 'Paired' : kind === 'pdfOnly' ? 'No match' : outcome.label, paired ? 'matches' : outcome.group));
+  if (kind === 'review' && detail) match.append(cell('p', detail, 'hint'));
+
+  const fieldsCell = cell('td');
+  const differences = checks.length - matched;
+  const label = !paired ? 'Not compared' : !checks.length ? 'No mapped fields' :
+    differences ? differences + (differences === 1 ? ' differs' : ' differ') : 'All match';
+  fieldsCell.append(comparisonBadge(label, !paired || !checks.length ? 'review' : differences ? 'inconsistent' : 'matches'));
+  tr.append(drawing, match, fieldsCell);
+  tr.addEventListener('click', e => { if (!e.target.closest('button')) select.click(); });
+  return tr;
+}
+
+function selectComparisonRow(item) {
+  for (const tr of ui['comparison-rows'].rows) {
+    const control = tr.querySelector('button[aria-controls=compare-inspector]');
+    const selected = tr.dataset.comparisonKey === comparisonSelected;
+    if (control) {
+      control.setAttribute('aria-pressed', String(selected));
+      tr.classList.toggle('result-selected', selected);
+    }
   }
-  if (reference?.sourceRow) drawing.append(cell('p', `Reference row ${reference.sourceRow}`, 'hint'));
+  drawComparisonInspector(item);
+}
 
-  const result = cell('td');
-  const badge = cell('span', outcome.label, 'comparison-badge');
-  badge.dataset.outcome = outcome.group;
-  result.append(badge);
-  if (detail) result.append(cell('p', detail, 'hint'));
+function setComparePdfOpen(open, trigger) {
+  ui.workspace.dataset.comparePdf = String(open);
+  ui['compare-close-pdf'].hidden = !open;
+  comparePdfTrigger = open ? trigger : undefined;
+}
 
-  const evidence = cell('td');
-  const details = cell('details', '', 'comparison-detail');
-  const paired = kind === 'complete' || kind === 'partial';
-  details.append(cell('summary', paired ? `Compare field values · ${matched} of ${checks.length} match` : 'Compare field values'));
-  // Build one selected drawing's field inspector on demand, not every row on the page.
-  details.addEventListener('toggle', () => {
-    if (!details.open) return;
-    for (const other of ui['comparison-rows'].querySelectorAll('.comparison-detail[open]')) {
-      if (other !== details) other.open = false;
-    }
-    if (details.dataset.fieldsReady) return;
-    details.dataset.fieldsReady = 'true';
-    const summary = details.firstElementChild;
-    let previous = summary;
-    for (const check of checks) {
-      const field = drawComparisonField(item, check);
-      previous.after(field);
-      previous = field;
-    }
-  });
+function openComparisonPdf(row, field, trigger) {
+  if (!documents.has(row.input.key)) return;
+  setComparePdfOpen(true, trigger);
+  pickRow(row, field);
+  ui['drawing-pdf-viewer'].scrollIntoView({ block: 'start' });
+  ui['compare-close-pdf'].focus({ preventScroll: true });
+}
+
+ui['compare-close-pdf'].addEventListener('click', () => {
+  const previous = comparePdfTrigger;
+  setComparePdfOpen(false);
+  (previous?.isConnected ? previous : ui['compare-inspector'].querySelector('h3'))?.focus();
+  ui['compare-inspector'].scrollIntoView({ block: 'nearest' });
+});
+
+function drawComparisonInspector(item) {
+  const panel = ui['compare-inspector'];
+  const heading = cell('h3', item ? item.number || 'Unidentified sheet' : 'Selected drawing');
+  heading.tabIndex = -1;
+  if (!item) {
+    panel.replaceChildren(heading, cell('p', 'No drawing to inspect in this view.', 'hint'));
+    return;
+  }
+  const { row, reference, checks, candidates, kind, detail } = item;
+  const paired = isPairedComparison(item);
+  const differences = checks.filter(check => check.kind !== 'match');
+  const modes = cell('div', '', 'actions comparison-field-modes');
+  const details = cell('div', '', 'comparison-inspector-fields');
+  const status = paired ? 'Paired by drawing number' : kind === 'pdfOnly' ? 'No matching drawing number' : drawingOutcomes[kind].label;
+  panel.replaceChildren(cell('p', [status, reference?.sourceRow && `Register row ${reference.sourceRow}`].filter(Boolean).join(' · '), 'comparison-inspector-status'), heading);
+  if (row) {
+    const actions = cell('div', '', 'actions comparison-inspector-actions');
+    const view = button('View PDF', () => openComparisonPdf(row, 'number', view), { 'aria-controls':'drawing-pdf-viewer' });
+    view.disabled = busy || !documents.has(row.input.key);
+    actions.append(view);
+    if (view.disabled && !busy) actions.append(cell('span', 'Reconnect the PDF to view it.', 'hint'));
+    panel.append(cell('p', `${row.input.name} · Page ${row.number}`, 'hint'), actions);
+  }
+  if (detail && !paired) panel.append(cell('p', detail, 'hint'));
   if (candidates.length) {
-    details.append(cell('p', 'Similar register numbers · suggestions only, not used for comparison', 'hint'));
-    const suggestions = cell('ul');
+    panel.append(cell('p', 'Similar register numbers · suggestions only, not matched', 'hint'));
+    const suggestions = cell('ul', '', 'comparison-suggestions');
     for (const candidate of candidates) {
       const suggestion = cell('li', [candidate.number, candidate.sourceRow && `row ${candidate.sourceRow}`, candidate.title].filter(Boolean).join(' · '));
-      suggestion.append(cell('p', explainDrawingDifference(number, candidate.number), 'hint'));
+      suggestion.append(cell('p', explainDrawingDifference(item.number, candidate.number), 'hint'));
       suggestions.append(suggestion);
     }
-    details.append(suggestions);
-    const note = cell('p', `${candidates.length === 5 ? 'Up to 5' : candidates.length} similar reference ${candidates.length === 1 ? 'number' : 'numbers'}`, 'hint');
-    result.append(note);
+    panel.append(suggestions);
   }
-  if (kind === 'pdfOnly' && !candidates.length) details.append(cell('p', 'No similar drawing number in the selected reference rows.', 'hint'));
-  evidence.append(details);
-  tr.append(drawing, result, evidence);
-  return tr;
+  if (!paired) panel.append(cell('p', 'Mapped fields have not been compared. Any values shown below are for investigation only.', 'hint comparison-unpaired-note'));
+  if (!checks.length) {
+    if (paired) panel.append(cell('p', 'No fields other than drawing number have been mapped.', 'hint'));
+    return;
+  }
+  if (!comparisonFieldsMode) comparisonFieldsMode = paired && differences.length ? 'differences' : 'all';
+  const paint = () => {
+    modes.querySelectorAll('button').forEach(control => control.setAttribute('aria-pressed', String(control.dataset.mode === comparisonFieldsMode)));
+    const shown = paired && comparisonFieldsMode === 'differences' ? differences : checks;
+    if (!shown.length) {
+      details.replaceChildren(cell('p', 'No mapped field differences.', 'hint'));
+      return;
+    }
+    const table = cell('table', '', 'comparison-field-table');
+    table.setAttribute('aria-label', 'Register and PDF field values');
+    const headers = cell('tr');
+    for (const label of ['Field', 'Reference register', 'Extracted from PDF']) {
+      const th = cell('th', label); th.scope = 'col'; headers.append(th);
+    }
+    table.createTHead().append(headers);
+    const body = table.createTBody();
+    for (const check of shown) body.append(drawComparisonField(item, check));
+    details.replaceChildren(table);
+  };
+  if (paired) {
+    for (const [mode, label] of [['differences', `Differences only (${differences.length})`], ['all', 'All fields']]) {
+      const control = button(label, () => { comparisonFieldsMode = mode; paint(); });
+      control.dataset.mode = mode;
+      modes.append(control);
+    }
+    panel.append(modes);
+  }
+  panel.append(details);
+  paint();
 }
 
 function drawComparisonField(item, check) {
   const values = comparisonFieldDisplay(item, check);
   const status = fieldOutcomes[check.kind];
-  const field = cell('div', '', 'comparison-field');
-  const badge = cell('span', status.label, 'comparison-badge');
-  badge.dataset.outcome = status.group;
-  const heading = cell('div', '', 'comparison-field-heading');
-  heading.append(cell('strong', check.label), badge);
-  const pair = cell('dl', '', 'comparison-value-pair');
-  const reference = cell('div', '', 'comparison-reference-value');
-  reference.append(cell('dt', 'Reference register'), cell('dd', values.reference || values.referenceMissing, values.reference ? '' : 'hint'));
-  const pdf = cell('div', '', 'comparison-pdf-value');
-  pdf.append(cell('dt', 'Extracted from PDF'));
-  const actual = cell('dd');
+  const field = cell('tr', '', 'comparison-field');
+  field.dataset.field = check.id;
+  field.dataset.outcome = status.group;
+  const heading = cell('th', '', 'comparison-field-heading');
+  heading.scope = 'row';
+  heading.append(cell('strong', check.label), comparisonBadge(status.label, status.group));
+  const reference = cell('td', values.reference || values.referenceMissing, 'comparison-reference-value');
+  const pdf = cell('td', '', 'comparison-pdf-value');
   const displayed = values.pdf || values.pdfMissing;
-  if (item.row && check.evidenceField && !item.row.error) {
-    const inspect = button(displayed, () => pickRow(item.row, check.evidenceField), { class: 'value-link' });
+  if (item.row && check.evidenceField && !item.row.error && documents.has(item.row.input.key)) {
+    const inspect = button(displayed, () => openComparisonPdf(item.row, check.evidenceField, inspect), { class: 'value-link' });
     inspect.disabled = busy;
-    actual.append(inspect);
-  } else actual.append(cell('span', displayed, values.pdf ? '' : 'hint'));
+    pdf.append(inspect);
+  } else pdf.append(cell('span', displayed, values.pdf ? '' : 'hint'));
   if (values.corrected) {
     const reviewed = cell('p', '', 'comparison-reviewed-value');
     reviewed.append(cell('strong', 'Compared using correction: '), document.createTextNode(values.reviewed || 'Cleared to blank'));
-    actual.append(reviewed);
+    pdf.append(reviewed);
   }
-  pdf.append(actual);
-  pair.append(reference, pdf);
-  field.append(heading, pair);
+  field.append(heading, reference, pdf);
   return field;
 }
 
@@ -2920,7 +3027,9 @@ ui['review-reference-mapping'].addEventListener('click', () => {
 });
 
 function resetComparisonPage() {
+  ui['compare-difference'].hidden = true;
   comparisonPage = 0;
+  ui['compare-list-scroll'].scrollTop = 0;
   drawComparisonGrid();
 }
 
@@ -2944,7 +3053,9 @@ for (const filter of ui['compare-filters'].querySelectorAll('button')) {
 }
 for (const [id, offset] of [['compare-page-prev', -1], ['compare-page-next', 1]]) {
   ui[id].addEventListener('click', () => {
+    ui['compare-difference'].hidden = true;
     comparisonPage += offset;
+    ui['compare-list-scroll'].scrollTop = 0;
     drawComparisonGrid();
     ui['compare-search-controls'].scrollIntoView({ block: 'nearest' });
   });
@@ -2962,16 +3073,29 @@ function drawComparisonReview(advance = false) {
   if (advance && queue.length) comparisonReviewIndex = (comparisonReviewIndex + 1) % queue.length;
   const exception = queue[comparisonReviewIndex];
   const panel = ui['compare-difference'];
-  panel.hidden = !exception;
+  panel.hidden = !exception || !advance;
   next.textContent = queue.length ? `Next difference (${queue.length})` : 'Next difference';
-  if (!exception) return;
+  if (!exception || !advance) return;
   const { item, check } = exception;
-  panel.replaceChildren(cell('span', `Difference ${comparisonReviewIndex + 1} of ${queue.length} · ${item.number}`),
-    drawComparisonField(item, check));
-  if (advance) {
-    pickRow(item.row, check.evidenceField || 'number');
-    if (!documents.has(item.row.input.key)) panel.append(cell('p', 'Reconnect the PDF to inspect the crop.', 'hint'));
+  const key = comparisonItemKey(item);
+  const matchesCurrentView = searchComparison(comparisonDrawings, ui['compare-search'].value).filter(candidate =>
+    (comparisonFilter === 'all' && candidate.row) || (comparisonFilter === 'paired' && isPairedComparison(candidate)) ||
+    candidate.kind === comparisonFilter);
+  let index = matchesCurrentView.findIndex(candidate => comparisonItemKey(candidate) === key);
+  if (index < 0) {
+    comparisonFilter = 'partial';
+    ui['compare-search'].value = '';
+    index = comparisonDrawings.filter(candidate => candidate.kind === 'partial').findIndex(candidate => comparisonItemKey(candidate) === key);
   }
+  comparisonPage = Math.floor(index / comparisonPageSize);
+  comparisonSelected = key;
+  comparisonFieldsMode = 'differences';
+  drawComparisonGrid();
+  panel.textContent = `Difference ${comparisonReviewIndex + 1} of ${queue.length} · ${item.number} · ${check.label}`;
+  ui['comparison-rows'].querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
+  const field = [...ui['compare-inspector'].querySelectorAll('[data-field]')].find(value => value.dataset.field === check.id);
+  if (field) { field.tabIndex = -1; field.focus({ preventScroll: true }); field.scrollIntoView({ block: 'nearest' }); }
+
 }
 
 ui['compare-next-difference'].addEventListener('click', () => drawComparisonReview(true));

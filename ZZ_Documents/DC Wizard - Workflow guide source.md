@@ -94,11 +94,11 @@ Register comparison is separate from drawing QA and sign-off.
 
 1. **Map the register.** In **Drawing checks → Reference register**, choose Excel or CSV, map drawing number and other fields, then select **Use mapped register**. **Saved mapping** lists the file, sheet, rows, columns and scope.
 2. **Set the scope.** Optionally filter register rows by milestone or discipline. For a signed-in SharePoint or OneDrive link, download the workbook first and choose the saved file.
-3. **Find paired drawings.** **Drawing set** starts with the PDFs you extracted. Choose **Paired by drawing number** to see every sheet paired to one unique register row. **All fields match** and **Field differences** split those pairs by the result of their mapped checks. Choose **Reference only** to see rows with no PDF in the set.
-4. **Inspect like-for-like values.** Expand **Compare field values** on a drawing. **Reference register** is on the left and **Extracted from PDF** on the right. Click a PDF value to inspect it against the drawing. **Reset comparison view** clears the search and returns you to the drawing set.
-5. **Investigate unpaired drawings.** **PDF only** means no matching register row; **Needs review** includes duplicates or unread drawing numbers. When nothing pairs, **Check what DC Wizard read** samples both sides. Check the mapped worksheet, number column, rows and scope. Similar numbers are suggestions only. Use **Export comparison Excel** to export the comparison.
+3. **Find paired drawings.** **All PDFs** starts with the PDFs you extracted. Choose **Paired** to see every sheet paired to one unique register row. **All fields match** and **Field differences** split those pairs by the result of their mapped checks. Choose **Reference only** to see rows with no PDF in the set.
+4. **Inspect like-for-like values.** Select a drawing in the list. The panel beside it shows **Reference register** and **Extracted from PDF** side by side. Switch between **Differences only** and **All fields**. Click a PDF value to inspect it, then use **Back to comparison** to return to the same drawing and filters.
+5. **Investigate unpaired drawings.** **No match** means no matching register row; its fields are **Not compared**; **Needs review** includes duplicates or unread drawing numbers. When nothing pairs, **Check what DC Wizard read** samples both sides. Check the mapped worksheet, number column, rows and scope. Similar numbers are suggestions only. Use **Export comparison Excel** to export the comparison.
 
-{img compare|Choose Paired by drawing number, then open a row. Here the mapped Revision values are P02 in the register and P01 on the PDF.}
+{img compare|Select a paired drawing on the left. Here Revision is P02 in the register and P01 on the PDF.}
 
 > **Vandelay:** A prepared issue-register export can support membership checks. This is not a live DDI status audit or a combined PDF index check.
 
