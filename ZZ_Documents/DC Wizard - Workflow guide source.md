@@ -67,11 +67,13 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 # Review
 Quick review uses your selection or filters, not just the current page.
 
-1. **Find the right work.** In **Issues**, try **Blocking** or **Warnings**. In **Drawings**, search or filter, expand a row for detail and use **Columns** to customise the grid.
+1. **Find the right work.** Select **Blocking** or **Warnings** to filter the current **Issues** or **Drawings** view. The tick, **Active filters** bar and result count show what’s in view. Remove one filter with **×**, or use **Clear filters**. In **Drawings**, expand a row or customise the grid with **Columns**.
 2. **Start Quick review.** Tick rows to review the selection in this view, or leave them unticked to review all filtered results. The button shows the count. **Issues** steps through checks; **Drawings** steps through PDFs, including clean sheets. **Skip open warnings** leaves them unchanged. **Back to Issues / Drawings** returns to the list.
 3. **Inspect and decide.** Correct the PDF value, reject, or **Approve exception** with a reason. **Review all similar…** previews equivalent issues before a batch decision.
 4. **Confirm separately.** Use **Mark drawing reviewed** on a clean sheet. Resolve skips and check **Drawing set readiness** before export. Use **Retry package scans** for grouping failures; drawing decisions stay unchanged.
 5. **Save or export.** Use **Export QA report** to send findings; use **Export failed or rejected CSV** in Issues when a data import needs them. **Manage exports** changes export columns only. Use **Save review backup** to reopen your work.
+
+{img review-filter-empty|With Blocking and a search still active, zero matches does not mean there are no PDFs. **Clear search only** keeps Blocking; **Clear filters** resets the Issues view. In Drawings, use **Show all drawings**.}
 
 {pair quick-review exports|Left: scope and navigation for a drawing pass. Right: export columns are separate from grid columns.}
 

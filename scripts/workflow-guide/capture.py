@@ -1,4 +1,5 @@
 from pathlib import Path
+from PIL import Image
 import json
 import os
 import re
@@ -316,6 +317,31 @@ def run():
   page.get_by_role('row').filter(has_text='Filename revision').get_by_role('button',name=number2,exact=True).click()
   page.wait_for_timeout(700)
   shot('review')
+  # Screenshot the filtered zero state and restore the fixture before reviewing.
+  blocking=page.locator('#review-counts [data-kind="blocking"]')
+  blocking.click()
+  expect(blocking).to_have_attribute('aria-pressed','true')
+  expect(blocking).to_contain_text('✓ Blocking')
+  expect(page.locator('#review-issues-tab')).to_have_attribute('aria-pressed','true')
+  search=page.locator('#review-search')
+  search.fill('fire dampers')
+  review_empty=page.locator('#review-filter-empty')
+  expect(review_empty.get_by_role('button',name='Clear search only',exact=True)).to_be_visible()
+  expect(review_empty.get_by_role('button',name='Clear filters',exact=True)).to_be_visible()
+  expect(page.locator('#review-active-filters')).to_contain_text('Blocking')
+  expect(page.locator('#review-active-filters')).to_contain_text('fire dampers')
+  expect(page.locator('#review-active-filters')).to_contain_text('Showing 0 of ')
+  shot('review-active-filters','#review-active-filters')
+  shot('review-filter-empty','#review-filter-empty')
+  with Image.open(out/'img/review-active-filters.jpg') as bar, Image.open(out/'img/review-filter-empty.jpg') as empty:
+   width=max(bar.width,empty.width)
+   panel=Image.new('RGB',(width,bar.height+7+empty.height),'white')
+   panel.paste(bar,((width-bar.width)//2,0))
+   panel.paste(empty,((width-empty.width)//2,bar.height+7))
+   panel.save(out/'img/review-filter-empty.jpg',quality=88)
+  click('Clear search only',review_empty)
+  expect(search).to_have_value('')
+  expect(page.locator('#review-severity')).to_have_value('blocking')
   panel=page.locator('#check-review')
   page.locator('#review-severity').select_option('blocking')
   page.locator('#review-select-all').click()
@@ -357,7 +383,7 @@ def run():
   click('Drawings')
   page.locator('#review-severity').select_option('warning')
   expect(page.locator('#review-active-filters')).to_contain_text('Showing 0 of 2 drawings.')
-  expect(page.locator('#register-empty')).to_contain_text('None of the 2 drawings match')
+  expect(page.locator('#review-filter-empty')).to_contain_text('No drawings match these filters')
   click('Remove filter: Severity: Warnings')
   grid=page.locator('#results-table')
   expect(grid.locator('.drawing-summary')).to_have_count(2)
