@@ -457,12 +457,26 @@ def run():
   page.locator('#apply-reference').click()
   expect(saved_reference).to_contain_text('Riverside issued register.csv')
   page.locator('#step-compare').click()
-  expect(page.get_by_role('cell',name='Partial match',exact=True)).to_be_visible()
+  page.locator('#compare-filters [data-filter=paired]').click()
+  expect(page.locator('#compare-filters [data-filter=paired]')).to_have_attribute('aria-pressed','true')
+  expect(page.get_by_role('cell',name='Partial match',exact=False)).to_be_visible()
   page.locator('#comparison-rows [data-kind=partial] .comparison-detail summary').first.click()
   opened=page.locator('#comparison-rows .comparison-detail[open]').first
   expect(opened).to_contain_text('Reference register')
   expect(opened).to_contain_text('Extracted from PDF')
-  shot('compare','#comparison-rows .comparison-detail[open]')
+  shot('compare-filters','#compare-filters')
+  revision=opened.locator('.comparison-field').filter(has=page.get_by_text('Revision',exact=True)).first
+  expect(revision).to_contain_text('P02')
+  expect(revision).to_contain_text('P01')
+  revision.screenshot(path=str(out/'img/compare.jpg'),type='jpeg',quality=83)
+  with Image.open(out/'img/compare-filters.jpg') as tabs, Image.open(out/'img/compare.jpg') as detail:
+   # Keep the selected filter and field detail readable at printable width.
+   tabs.thumbnail((820,200))
+   detail.thumbnail((820,405))
+   canvas=Image.new('RGB',(max(tabs.width,detail.width),tabs.height+10+detail.height),'white')
+   canvas.paste(tabs,((canvas.width-tabs.width)//2,0))
+   canvas.paste(detail,((canvas.width-detail.width)//2,tabs.height+10))
+   canvas.save(out/'img/compare.jpg',quality=91)
   page.locator('#step-review').click()
   click('Share this review')
   page.locator('#shared-review-tools').get_by_role('combobox',name='Publishing as',exact=True).select_option(label='Alex Morgan')
