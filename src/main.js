@@ -2358,8 +2358,8 @@ function drawRegister() {
     control.disabled = reviewBusy();
   }
   ui['results-table'].hidden = !activeRows.length;
-  ui['register-empty'].hidden = !!activeRows.length;
   ui['register-empty'].textContent = reviewControls.drawingEmptyMessage?.(visibleRows.length) ?? (visibleRows.length ? 'No drawings match the selected filters.' : 'Add PDFs and extract drawing data to start the register.');
+  ui['register-empty'].hidden = !!activeRows.length || !ui['register-empty'].textContent;
   const presenceColumns = presenceFields.filter(({ id }) => results.some(row => row.template?.boxes?.[id]));
   const extraFields = [...new Map(results.flatMap(row => reviewFields(row.template)
     .filter(field => isCustomField(field.id)).map(field => [canonical(field.label), field.label]))).values()];

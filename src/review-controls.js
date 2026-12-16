@@ -51,18 +51,36 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   }
   const byId = id => ui[`review-${id}`];
   const filterBar = cell('div', '', 'review-active-filters');
-  const filterTitle = cell('strong', 'Filters active');
+  const filterTitle = cell('strong', 'Active filters');
   const filterSummary = cell('p', '', 'review-filter-summary');
   filterSummary.setAttribute('role', 'status');
   const filterChips = cell('div', '', 'review-filter-chips');
-  const clearFilterBar = button('Clear all filters', () => {
+  const clearFilterBar = button('Clear filters', () => {
     clearFilters();
     byId('search').focus();
   }, { class: 'review-filter-clear' });
   filterBar.id = 'review-active-filters';
   filterBar.hidden = true;
-  filterBar.append(filterTitle, filterSummary, filterChips, clearFilterBar);
+  filterBar.append(filterTitle, filterChips, filterSummary, clearFilterBar);
   byId('search').closest('.review-tools').after(filterBar);
+  const filterEmpty = cell('div', '', 'review-filter-empty');
+  filterEmpty.id = 'review-filter-empty';
+  filterEmpty.hidden = true;
+  const emptyHeading = cell('strong', '', 'review-filter-empty-title');
+  const emptyDetails = cell('p');
+  const emptyActions = cell('div', '', 'actions');
+  const clearSearchOnly = button('Clear search only', () => {
+    filters.query = byId('search').value = '';
+    resetPages(); persist(); repaint();
+    byId('search').focus();
+  });
+  const showAll = button('Show all drawings', () => {
+    clearFilters();
+    byId('search').focus();
+  });
+  emptyActions.append(clearSearchOnly, showAll);
+  filterEmpty.append(emptyHeading, emptyDetails, emptyActions);
+  filterBar.after(filterEmpty);
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
     for (const id of ['severity', 'state', 'group']) {
@@ -187,8 +205,19 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     for (const id of Object.keys(reviewFilterLabels)) {
       byId(id === 'query' ? 'search' : id)?.closest('label')?.classList.toggle('review-filter-active', active.has(id));
     }
-    filterBar.hidden = !entries.length;
-    if (!entries.length) return;
+    filterBar.hidden = mode === 'quick' || (!entries.length && !total);
+    filterTitle.textContent = entries.length ? 'Active filters' : 'No active filters';
+    clearFilterBar.hidden = !entries.length;
+    filterEmpty.hidden = mode === 'quick' || Boolean(matching) || !entries.length || !total || getBusy();
+    if (!filterEmpty.hidden) {
+      emptyHeading.textContent = unit.startsWith('issue') ? 'No issues match these filters' : 'No drawings match these filters';
+      emptyDetails.textContent = unit.startsWith('issue')
+        ? 'Your review is still loaded. Clear a filter to see more issues.'
+        : 'Your drawings are still loaded. Clear a filter to see more drawings.';
+      clearSearchOnly.hidden = !filters.query.trim() || entries.length < 2;
+      showAll.textContent = unit.startsWith('issue') ? 'Clear filters' : 'Show all drawings';
+    }
+    if (filterBar.hidden) return;
     const signature = JSON.stringify(entries);
     if (filterChips.dataset.filters !== signature) {
       filterChips.dataset.filters = signature;
@@ -204,10 +233,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   }
   function showDrawingFilterResults(matching, total) { updateFilterBar(matching, total, total === 1 ? 'drawing' : 'drawings'); }
   function drawingEmptyMessage(total) {
-    if (!total) return 'No drawings in this view yet.';
-    return activeFilters().length
-      ? `None of the ${total} ${total === 1 ? 'drawing matches' : 'drawings match'} the active filters. Clear filters above to see all drawings in this view.`
-      : 'No drawings match this view.';
+    if (!total) return getBusy() ? 'Reading drawings. Results will appear here when ready.' : 'No drawings in this view yet.';
+    return !filterEmpty.hidden ? '' : 'No drawings match this view.';
   }
   function renderInbox() {
     const filtered = filterReviewIssues(lastEntries, filters);
@@ -237,7 +264,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     const scope = shown.filter(entry => !entry.row).length;
     byId('coverage').hidden = false;
     byId('coverage').textContent = `${shown.length} issues · ${drawingCount} affected sheets${scope ? ` · ${scope} file or folder skips` : ''}`;
-    byId('issues-empty').hidden = shown.length > 0;
+    byId('issues-empty').hidden = shown.length > 0 || !filterEmpty.hidden;
     byId('export').textContent = getExportInfo() ? 'Export filtered draft CSV' : 'Export filtered CSV';
     byId('export').disabled = getExportBusy() || !shown.length;
     const failureCount = lastEntries.filter(qaFailureType).length;
@@ -277,16 +304,25 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     updateFacets();
     updatePackageFacet();
     const attention = lastEntries.filter(unresolved);
-    const summaryButtons = [['blocking', 'blocking'], ['warning', 'warnings'], ['skipped', 'skipped']].map(([kind, text]) => {
-      const control = button(`${attention.filter(e => e.severity === kind).length} ${text}`, () => {
+    const severityCounts = { blocking: 0, warning: 0, skipped: 0 };
+    if (mode === 'drawings') {
+      for (const info of lastMeta.values()) for (const severity of info.severities) severityCounts[severity]++;
+    } else {
+      for (const entry of attention) severityCounts[entry.severity]++;
+    }
+    const summaryButtons = [['', mode === 'drawings' ? 'All drawings' : 'All severities'], ['blocking', 'Blocking'], ['warning', 'Warnings'], ['skipped', 'Skipped']].map(([kind, text]) => {
+      const active = filters.severity === kind;
+      const count = kind ? severityCounts[kind] : mode === 'drawings' ? lastMeta.size : attention.length;
+      const control = button(`${active ? '✓ ' : ''}${text} · ${count}`, () => {
         filters.severity = byId('severity').value = filters.severity === kind ? '' : kind;
-        filters.state = byId('state').value = 'attention';
-        resetPages(); persist(); setMode('issues');
-        byId('counts').querySelector(`[data-kind="${kind}"]`)?.focus();
+        if (mode === 'issues') filters.state = byId('state').value = 'attention';
+        resetPages(); persist(); repaint();
+        byId('counts').querySelector(`[data-kind="${kind || 'all'}"]`)?.focus();
       }, { 'aria-pressed': String(filters.severity === kind) });
-      control.dataset.kind = kind;
+      control.dataset.kind = kind || 'all';
       return control;
     });
+    byId('counts').hidden = mode === 'quick';
     byId('counts').replaceChildren(...summaryButtons);
     updateVisibility();
     if (mode === 'issues') renderInbox();
