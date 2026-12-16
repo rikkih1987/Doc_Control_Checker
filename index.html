@@ -341,6 +341,7 @@
           </div>
           <div class="register-controls">
             <p id="compare-summary" class="hint" aria-live="polite"></p>
+            <details id="compare-match-diagnostics" class="register-note" hidden><summary>Check what DC Wizard read</summary><div id="compare-match-samples"></div></details>
             <div class="actions">
               <button type="button" id="compare-next-difference">Next difference</button>
               <button type="button" id="export-comparison">Export comparison CSV</button>
@@ -353,9 +354,10 @@
             <button type="button" id="clear-compare-search">Clear search</button>
           </div>
           <div id="compare-filters" class="register-controls" role="group" aria-label="Filter comparison results" hidden>
-            <button type="button" data-filter="all" aria-pressed="true">All <span>0</span></button>
-            <button type="button" data-filter="complete" data-outcome="matches" aria-pressed="false">Complete matches <span>0</span></button>
-            <button type="button" data-filter="partial" data-outcome="inconsistent" aria-pressed="false">Partial matches <span>0</span></button>
+            <button type="button" data-filter="all" aria-pressed="true">Drawing set <span>0</span></button>
+            <button type="button" data-filter="paired" aria-pressed="false">Paired by drawing number <span>0</span></button>
+            <button type="button" data-filter="complete" data-outcome="matches" aria-pressed="false">All fields match <span>0</span></button>
+            <button type="button" data-filter="partial" data-outcome="inconsistent" aria-pressed="false">Field differences <span>0</span></button>
             <button type="button" data-filter="pdfOnly" data-outcome="not-found" aria-pressed="false">PDF only <span>0</span></button>
             <button type="button" data-filter="provisional" data-outcome="review" aria-pressed="false">Not yet verified <span>0</span></button>
             <button type="button" data-filter="referenceOnly" data-outcome="not-found" aria-pressed="false">Reference only <span>0</span></button>
@@ -365,6 +367,7 @@
           <p id="compare-note" class="register-note" hidden></p>
           <div id="compare-pagination" class="register-controls" hidden>
             <span id="compare-view-count" class="hint" role="status"></span>
+            <button type="button" id="compare-reset-view" hidden>Reset comparison view</button>
             <div class="actions" aria-label="Comparison pages">
               <button type="button" id="compare-page-prev">Previous results</button>
               <button type="button" id="compare-page-next">Next results</button>

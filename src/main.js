@@ -2741,12 +2741,44 @@ function drawComparisonResults() {
   ui['compare-mapping'].hidden = !mapping;
   const { drawings, coverage, unidentified } = ready ? comparisonResults() : { drawings: [], unidentified: 0 };
   comparisonDrawings = drawings;
-  const hasPair = drawings.some(({ kind }) => kind === 'complete' || kind === 'partial');
+  const paired = drawings.filter(isPairedComparison).length;
+  const submission = drawings.filter(item => item.row).length;
+  const diagnostic = ui['compare-match-diagnostics'];
+  const showDiagnostic = Boolean(ready && results.length && !paired);
+  if (showDiagnostic && diagnostic.hidden) diagnostic.open = true;
+  if (!showDiagnostic) diagnostic.open = false;
+  diagnostic.hidden = !showDiagnostic;
+  if (showDiagnostic) {
+    const samples = (title, entries) => {
+      const section = cell('div');
+      const list = cell('ul');
+      const seen = new Set();
+      for (const { number, sourceRow } of entries) {
+        const key = drawingNumberKey(number);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const item = cell('li');
+        item.append(cell('code', number), document.createTextNode((sourceRow ? ' · Register row ' + sourceRow : '') +
+          (key !== number ? ' · Compared as ' + key : '')));
+        list.append(item);
+        if (seen.size === 4) break;
+      }
+      section.append(cell('strong', title), seen.size ? list : cell('p', 'No non-blank drawing numbers read.', 'hint'));
+      return section;
+    };
+    const samplePair = cell('div', '', 'comparison-value-pair');
+    samplePair.append(samples('Extracted from the drawing set', drawings.filter(item => item.row)),
+      samples('Read from the mapped register column', baseline));
+    ui['compare-match-samples'].replaceChildren(
+      cell('p', 'Compare starts with the drawing number. Check one PDF number against the workbook and confirm the mapped column contains the whole number, not just the sheet sequence. Also check worksheet, rows and scope.', 'hint'),
+      samplePair);
+  }
   ui['compare-summary'].textContent = referenceDraftPending ?
     referenceDraftError || 'Review the worksheet, row range and column mapping in Step 2.' :
     !ready ? 'Choose a reference register for this drawing set.' :
     !results.length ? 'Reference loaded. Extract the drawing set to start checking matches.' :
-    !hasPair ? 'No drawing numbers paired. Check the worksheet, drawing-number column, row range and scope.' : '';
+    !paired ? '0 of ' + submission + ' submitted drawings paired by drawing number. Other mapped fields have not been compared.' :
+    paired + ' of ' + submission + ' submitted drawings paired by drawing number. Open Paired by drawing number to see them; Field differences shows only paired drawings with a mapped-field discrepancy.';
   ui['compare-summary'].hidden = !ui['compare-summary'].textContent;
   ui['compare-note'].textContent = coverage && (coverage.incomplete || unidentified) ?
     `${coverage.pending} pages awaiting extraction · ${coverage.failed} unresolved skips · ${unidentified} unidentified sheets. Unmatched reference drawings are provisional.` : '';
@@ -2765,9 +2797,10 @@ function drawComparisonResults() {
   drawComparisonGrid();
 }
 
+function isPairedComparison(item) { return item.kind === 'complete' || item.kind === 'partial'; }
 function drawComparisonGrid() {
   const searched = searchComparison(comparisonDrawings, ui['compare-search'].value);
-  const counts = new Map([['all', searched.length]]);
+  const counts = new Map([['all', searched.filter(item => item.row).length], ['paired', searched.filter(isPairedComparison).length]]);
   for (const { kind } of searched) counts.set(kind, (counts.get(kind) ?? 0) + 1);
   ui['compare-search-controls'].hidden = ui['compare-filters'].hidden = !comparisonDrawings.length;
   for (const filter of ui['compare-filters'].querySelectorAll('button')) {
@@ -2776,13 +2809,17 @@ function drawComparisonGrid() {
     filter.setAttribute('aria-pressed', String(kind === comparisonFilter));
     filter.disabled = busy;
   }
-  const visible = comparisonFilter === 'all' ? searched : searched.filter(({ kind }) => kind === comparisonFilter);
+  const visible = comparisonFilter === 'all' ? searched.filter(item => item.row) :
+    comparisonFilter === 'paired' ? searched.filter(isPairedComparison) :
+    searched.filter(({ kind }) => kind === comparisonFilter);
+  ui['compare-reset-view'].hidden = comparisonFilter === 'all' && !ui['compare-search'].value;
   comparisonPage = Math.max(0, Math.min(comparisonPage, Math.ceil(visible.length / comparisonPageSize) - 1));
   const start = comparisonPage * comparisonPageSize;
   const end = Math.min(start + comparisonPageSize, visible.length);
   ui['comparison-results'].hidden = !visible.length;
   ui['compare-pagination'].hidden = !comparisonDrawings.length;
-  ui['compare-view-count'].textContent = visible.length ? `${start + 1}–${end} of ${visible.length} results` : 'No drawings match this search and filter.';
+  ui['compare-view-count'].textContent = visible.length ? `${start + 1}–${end} of ${visible.length} results` : comparisonFilter === 'paired' && !counts.get('paired') && !ui['compare-search'].value ?
+    'No submitted drawings paired by drawing number.' : 'No drawings match this search and filter.';
   ui['compare-page-prev'].disabled = busy || start === 0;
   ui['compare-page-next'].disabled = busy || end === visible.length;
   ui['comparison-rows'].replaceChildren(...visible.slice(start, end).map(drawComparisonRow));
@@ -2811,7 +2848,22 @@ function drawComparisonRow(item) {
   const details = cell('details', '', 'comparison-detail');
   const paired = kind === 'complete' || kind === 'partial';
   details.append(cell('summary', paired ? `Compare field values · ${matched} of ${checks.length} match` : 'Compare field values'));
-  for (const check of checks) details.append(drawComparisonField(item, check));
+  // Build one selected drawing's field inspector on demand, not every row on the page.
+  details.addEventListener('toggle', () => {
+    if (!details.open) return;
+    for (const other of ui['comparison-rows'].querySelectorAll('.comparison-detail[open]')) {
+      if (other !== details) other.open = false;
+    }
+    if (details.dataset.fieldsReady) return;
+    details.dataset.fieldsReady = 'true';
+    const summary = details.firstElementChild;
+    let previous = summary;
+    for (const check of checks) {
+      const field = drawComparisonField(item, check);
+      previous.after(field);
+      previous = field;
+    }
+  });
   if (candidates.length) {
     details.append(cell('p', 'Similar register numbers · suggestions only, not used for comparison', 'hint'));
     const suggestions = cell('ul');
@@ -2874,6 +2926,12 @@ function resetComparisonPage() {
 
 ui['compare-search'].addEventListener('input', resetComparisonPage);
 ui['clear-compare-search'].addEventListener('click', () => {
+  ui['compare-search'].value = '';
+  resetComparisonPage();
+  ui['compare-search'].focus();
+});
+ui['compare-reset-view'].addEventListener('click', () => {
+  comparisonFilter = 'all';
   ui['compare-search'].value = '';
   resetComparisonPage();
   ui['compare-search'].focus();
