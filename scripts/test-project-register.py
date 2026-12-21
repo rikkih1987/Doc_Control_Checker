@@ -173,7 +173,7 @@ with sync_playwright() as p:
     expect(controls.get_by_text('Shared review · lead view')).to_be_visible()
     page.locator('#step-files').click();page.locator('#open-drawing-manager').click()
     page.locator('#files').set_input_files(drawing)
-    expect(manager.get_by_text('1 already connected',exact=False)).to_be_visible()
+    expect(manager.get_by_role('status').filter(has_text='1 already connected')).to_be_visible()
     manager.get_by_role('button',name='Done',exact=True).click()
     page.locator('#step-review').click()
     controls.get_by_role('combobox',name='Reviewing as',exact=True).select_option(label='Jordan Blake')

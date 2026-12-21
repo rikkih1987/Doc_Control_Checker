@@ -68,6 +68,13 @@ with sync_playwright() as p:
     expect(summary).to_contain_text('Showing 0 of 2 drawings')
     expect(show_empty).to_contain_text('No drawings match these filters')
     expect(show_empty).to_contain_text('Your drawings are still loaded')
+    if os.environ.get('DCW_GUIDE_WORK'):
+        shots=Path(os.environ['DCW_GUIDE_WORK'])/'img'
+        shots.mkdir(parents=True,exist_ok=True)
+        first,second=summary.bounding_box(),show_empty.bounding_box()
+        page.screenshot(path=shots/'review-filter-empty.jpg',type='jpeg',quality=87,clip={
+            'x':first['x'],'y':first['y'],'width':first['width'],
+            'height':second['y']+second['height']-first['y']})
     show_empty.get_by_role('button',name='Clear search only',exact=True).click()
     expect(search).to_have_value('')
     expect(blocking).to_have_attribute('aria-pressed','true')

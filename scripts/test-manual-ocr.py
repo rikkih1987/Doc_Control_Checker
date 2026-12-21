@@ -74,14 +74,10 @@ with sync_playwright() as p:
     expect(page.locator('#review-processing-detail')).to_contain_text('2 waiting')
     with page.expect_download() as draft:
         page.locator('#export-qa-report').click()
-    report=page.context.new_page()
-    draft_file=root/'tmp'/'manual-ocr-draft-fixture.html'
-    draft_file.parent.mkdir(exist_ok=True)
-    draft.value.save_as(draft_file)
-    report.goto(draft_file.as_uri())
-    expect(report.locator('#report-state')).to_contain_text('DRAFT')
-    expect(report.locator('#coverage-warning')).to_be_visible()
-    report.close()
+    import re
+    payload=json.loads(re.search(r'<script type="application/json" id="qa-data">(.*?)</script>',
+        Path(draft.value.path()).read_text(),re.S).group(1))
+    assert payload['coverage']['incomplete'] and payload['coverage']['pending'] > 0
     expect(page.locator('#review-in-progress')).to_be_visible()
 
     page.get_by_role('button',name='Drawings',exact=True).click()

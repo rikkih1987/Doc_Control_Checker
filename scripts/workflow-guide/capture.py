@@ -297,6 +297,7 @@ def run():
   page.locator('#scan').click()
   expect(page.locator('#results-title')).to_be_visible(timeout=25000)
   expect(page.locator('#drawing-run-checklist')).to_contain_text('Data extraction finished')
+  page.locator('#step-files').click()
   shot('progress-checklist','#drawing-run-checklist')
   click('View drawing progress')
   detail=page.locator('#drawing-progress-dialog')
@@ -337,7 +338,7 @@ def run():
   shot('timing-download','#download-drawing-timings')
   page.locator('#step-review').click()
   with page.expect_download() as qa_download:
-   click('Export QA report')
+   click('Export draft QA report')
   qa_path=out/'fixture-qa-report.html'
   qa_download.value.save_as(qa_path)
   qa=ctx.new_page()

@@ -74,6 +74,10 @@ with TemporaryDirectory() as folder,sync_playwright() as p:
     expect(report.locator('#details')).to_contain_text('P03')
     image=report.locator('#details img').first
     expect(image).to_be_visible()
+    if os.environ.get('DCW_GUIDE_WORK'):
+        images=Path(os.environ['DCW_GUIDE_WORK'])/'img'
+        images.mkdir(parents=True,exist_ok=True)
+        report.screenshot(path=images/'qa-report.jpg',type='jpeg',quality=83)
     assert image.evaluate("(img) => img.naturalWidth > 500 && img.currentSrc.startsWith('data:image/jpeg;base64,')")
     report.locator('[data-filter=pass]').click()
     expect(report.locator('#shown')).to_have_text('1 drawing')

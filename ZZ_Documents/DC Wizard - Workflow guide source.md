@@ -111,9 +111,7 @@ Quick review uses your selection or filters, not just the current page.
 
 {img review-filter-empty|With Blocking and a search still active, zero matches does not mean there are no PDFs. **Clear search only** keeps Blocking; **Clear filters** resets the Issues view. In Drawings, use **Show all drawings**.}
 
-{img review-status|The same colours and labels are used on the grid. The tick and outline show which filters are active.}
-
-{img review-signoff|The footer separates the two results and explains whether you can complete the submission.}
+{pair review-status review-signoff|Left: badges show results; ticks show the selected filters. Right: the footer separates the two QA results and explains sign-off readiness.}
 
 # Send a QA report
 Send one offline report rather than a spreadsheet and separate screenshots.
@@ -123,7 +121,7 @@ Send one offline report rather than a spreadsheet and separate screenshots.
 3. **See the full picture.** Use **Drawing register**, **Passed** or **All drawings**. Search or filter by check or package. Warnings, exceptions and not-checked filters include secondary findings even on failed drawings. Drawing-check results and register results are shown separately. If Compare ran, use **Register differences** to find its unmatched drawings and mismatched fields. Read **Coverage and exclusions** before relying on the report.
 4. **Share the snapshot.** The HTML contains crops, not whole PDFs. Send it through the approved project channel. Use **Export data CSV** only for data import; **Compare** still has its own exports.
 
-{img qa-report|Example from the actual HTML export: the check, the two values and the cropped PDF.}
+{img qa-report|An actual draft HTML report. Drawing-check results and register comparison are labelled separately.}
 
 > An HTML report is read-only. Shared drafts and verified final reports are labelled. Missing crops never hide the check result.
 
