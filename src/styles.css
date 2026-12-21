@@ -592,3 +592,45 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 body.choosing-project .workflow, body.choosing-project #workspace,
 body.choosing-project #recovery { display: none !important; }
 .submission-register-table td { vertical-align: top; }
+
+/* Drawing progress: stages and QA outcome deliberately use separate indicators. */
+.drawing-run-checklist { background:#fff; border:1px solid var(--border); border-radius:.65rem; margin:.45rem 0 .8rem; padding:.65rem .9rem; }
+.drawing-run-checklist summary { cursor:pointer; font-weight:750; }
+.drawing-run-checklist summary .hint { margin-left:.35rem; }
+#drawing-run-stages { margin:.45rem 0 .55rem; padding:0; list-style:none; }
+.drawing-run-stage { --progress-tone:#475c65; --progress-fill:#edf2f3; display:grid; grid-template-columns:1.9rem minmax(0,1fr) auto; align-items:center; gap:.55rem; border-bottom:1px solid var(--border); padding:.5rem 0; }
+.drawing-run-stage:last-child { border-bottom:0; }
+.drawing-run-stage p { margin:.18rem 0 0; }
+.drawing-run-stage[data-stage=done] { --progress-tone:#146049; --progress-fill:#e7f5ed; }
+.drawing-run-stage[data-stage=active] { --progress-tone:#096659; --progress-fill:#e4f4f3; }
+.drawing-run-stage[data-stage=failed] { --progress-tone:#9b2d3d; --progress-fill:#fceced; }
+.drawing-run-symbol { display:grid; place-items:center; width:1.8rem; height:1.8rem; font-weight:800; border-radius:50%; color:var(--progress-tone); background:var(--progress-fill); }
+.drawing-run-badge { background:var(--progress-fill); color:var(--progress-tone); border-radius:.5rem; padding:.25rem .45rem; font-size:.82rem; font-weight:700; }
+button.drawing-run-badge { background:#fceced; color:#922a3a; }
+.drawing-progress-dialog { width:min(62rem,calc(100% - 1.5rem)); max-height:calc(100% - 1.5rem); }
+.drawing-progress-content { padding:1rem; }
+.drawing-progress-header, .drawing-progress-controls { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.55rem; }
+.drawing-progress-header h2 { margin:.15rem 0; }
+.drawing-progress-controls input { min-width:15rem; }
+.drawing-progress-filters button[aria-pressed=true] { background:var(--accent); color:#fff; border-color:var(--accent); }
+.drawing-progress-table-wrap { max-height:54vh; overflow:auto; }
+.drawing-progress-table { min-width:38rem; }
+.drawing-progress-table th { position:sticky; top:0; background:#edf3f3; }
+.drawing-progress-table td, .drawing-progress-table th { padding:.45rem .55rem; text-align:left; }
+.drawing-progress-table td:first-child { width:44%; overflow-wrap:anywhere; }
+.drawing-progress-table summary { cursor:pointer; }
+.drawing-progress-table [data-stage], .drawing-progress-table [data-result] { font-weight:650; }
+.drawing-progress-table [data-stage]::before { content:'– '; }
+.drawing-progress-table [data-stage=done] { color:#146049; }
+.drawing-progress-table [data-stage=done]::before { content:'✓ '; }
+.drawing-progress-table [data-stage=active] { color:#096659; }
+.drawing-progress-table [data-stage=active]::before { content:'↻ '; }
+.drawing-progress-table [data-stage=failed], .drawing-progress-table [data-stage=skipped], .drawing-progress-table [data-result=error] { color:#9b2d3d; }
+.drawing-progress-table [data-stage=failed]::before, .drawing-progress-table [data-stage=skipped]::before { content:'× '; }
+.drawing-progress-table [data-result=warning] { color:#805006; }
+.drawing-progress-table [data-result=pass] { color:#146049; }
+.drawing-progress-pagination { margin-top:.55rem; }
+@media (max-width: 650px) {
+  .drawing-run-stage { grid-template-columns:1.9rem minmax(0,1fr); }
+  .drawing-run-badge { grid-column:2; justify-self:start; }
+}

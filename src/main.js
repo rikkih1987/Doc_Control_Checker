@@ -3,6 +3,8 @@ import { drawingNumberKey } from './drawing-identity.js';
 import { exportQaReport } from './qa-report-export.js';
 import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
+import { drawingProgressItems, drawingProgressOverview, progressPageKey } from './drawing-progress.js';
+import { renderDrawingProgressDialog } from './drawing-progress-dialog.js';
 import { createDrawingTimings } from './drawing-timings.js';
 import { loupeCrop } from './capture-loupe.js';
 import { runPdfIntake } from './pdf-intake.js';
@@ -25,6 +27,7 @@ import { makeManageExports } from './manage-exports.js';
 import { makePackageControls } from './package-controls.js';
 import { openPackageAreaDialog } from './package-area-dialog.js';
 import { packageAreaOptions, packageLayoutKey, packageLookalikes } from './drawing-packages.js';
+import { checkEvaluationBlocker } from './check-builder-model.js';
 import { makeDrawingCheckBuilder } from './check-builder.js';
 import { compareAgainstReference, comparisonFieldDisplay, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
@@ -130,7 +133,9 @@ let previewPage;
 let previewTimer;
 let results = [];
 let busy = false;
-let progressiveIntake;
+let progressiveIntake, progressRun, recentReconnectSkips, recentIntake;
+let lastProgressPaint = -Infinity, lastProgressDetailPaint = -Infinity;
+const newProgressRun = options => ({ targets:new Set(), pageStates:new Map(), extracted:0, extractFailures:0, ...options });
 const reviewBusy = () => busy && !progressiveIntake;
 let step = 'template';
 let filter = 'all';
@@ -389,6 +394,7 @@ function updateControls() {
 
 function drawSetup() {
   drawStageStatus();
+  drawDrawingProgress();
   ui['setup-pdf-status'].textContent = setupDocument
     ? `${setupDocument.file.name} · included when you save this profile`
     : 'No setup PDF selected.';
@@ -600,6 +606,108 @@ async function showPage(entry, number, result) {
   } finally { lease?.release(); }
 }
 
+function drawDrawingProgress(force = false) {
+  const board = ui['drawing-run-checklist'];
+  const dialog = ui['drawing-progress-dialog'];
+  const visible = ['files','review','sheet'].includes(step) &&
+    Boolean(inputs.length || skippedLoads.size || excludedLoads.size || progressRun);
+  board.hidden = !visible;
+  if (!visible) return;
+  const now = performance.now();
+  if (!force && progressRun && now - lastProgressPaint < 230) return;
+  lastProgressPaint = now;
+  const shared = sharedActive();
+  const rows = shared ? results.filter(sharedScope) : results;
+  const allowed = shared && !sharedReview.isLead ? new Set(rows.map(row => row.input.key)) : null;
+  const scopedInputs = allowed ? inputs.filter(input => allowed.has(input.key)) : inputs;
+  let connected = 0, pages = 0, failed = 0, openChecks = 0, needsReview = 0, blockedSheets = 0;
+  for (const input of scopedInputs) { if (documents.has(input.key)) connected++; pages += input.pages; }
+  for (const row of rows) {
+    if (row.error) failed++;
+    if (isFlagged(row)) openChecks++;
+    if (!row.confirmed) needsReview++;
+    if (blockingIssues(row).length) blockedSheets++;
+  }
+  const pending = Math.max(0,pages-rows.length);
+  const ruleCount = rules.drawingChecks.length;
+  const incompleteCheck = row => rules.drawingChecks.find(check =>
+    check.kind !== 'revisionSequence' && checkEvaluationBlocker(check,row));
+  const requiredIncomplete = !progressRun && !pending && ruleCount && rows.some(row => !row.error && incompleteCheck(row));
+  const canComplete = Boolean(projectPin && !shared && !busy && rows.length && !pending && !failed &&
+    !skippedLoads.size && !needsReview && !blockedSheets && !requiredIncomplete && readyToCompleteDrawingSet());
+  const reconnectSkips = recentReconnectSkips?.inputs === inputs ? recentReconnectSkips.files : null;
+  const specs = drawingProgressOverview({
+    run:progressRun, lastLoad:recentIntake?.inputs === inputs ? recentIntake.counts : null, files:scopedInputs.length, connected, rows:rows.length, openChecks, failed, pending,
+    loadSkips:(allowed ? 0 : skippedLoads.size) + (reconnectSkips?.size ?? 0), rulesCount:ruleCount,
+    requiredIncomplete, shared, canComplete, needsReview,
+  });
+  const glyphs = {done:'✓',active:'↻',failed:'×',waiting:'–'};
+  const labels = {done:'Done',active:'In progress',failed:'Needs attention',waiting:'Waiting'};
+  const list = ui['drawing-run-stages'];
+  const signature = JSON.stringify(specs);
+  if (list.dataset.state !== signature) {
+    list.dataset.state = signature;
+    list.replaceChildren(...specs.map(([state,title,body,tag],i) => {
+      const item = cell('li', '', 'drawing-run-stage');
+      item.dataset.stage = state;
+      const symbol = cell('span', glyphs[state], 'drawing-run-symbol');
+      symbol.setAttribute('aria-hidden','true');
+      const content = cell('div');
+      content.append(cell('strong',title),cell('p',body,'hint'));
+      item.append(symbol,content,cell('span',tag || labels[state],'drawing-run-badge'));
+      if (i === 0 && tag && (progressRun?.loadFailures || skippedLoads.size || reconnectSkips?.size)) {
+        const skipped = button(tag, () => openDrawingProgress('failed'));
+        skipped.classList.add('drawing-run-badge'); item.lastElementChild.replaceWith(skipped);
+      }
+      return item;
+    }));
+    ui['drawing-run-caption'].textContent = progressRun ? '· In progress' :
+      failed || pending || openChecks || skippedLoads.size ? '· Needs attention' : '';
+  }
+  ui['open-drawing-progress-failed'].hidden = !Boolean((allowed ? 0 : skippedLoads.size || excludedLoads.size) ||
+    failed || blockedSheets || progressRun?.loadFailures || reconnectSkips?.size);
+  if (dialog.open && (!progressRun || force || now - lastProgressDetailPaint >= 800)) {
+    renderProgressDetails('all', {rows, scopedInputs, allowed, incompleteCheck, reconnectSkips, shared, ruleCount});
+  }
+}
+
+function readyToCompleteDrawingSet() {
+  if (!expected.length || rules.drawingChecks.length === 0 || referenceDraftPending) return false;
+  return !completionReasons().length;
+}
+
+function renderProgressDetails(filter, state) {
+  lastProgressDetailPaint = performance.now();
+  const dialog = ui['drawing-progress-dialog'];
+  const shared = state?.shared ?? sharedActive();
+  const rows = state?.rows ?? (shared ? results.filter(sharedScope) : results);
+  const allowed = state?.allowed ?? (shared && !sharedReview.isLead ? new Set(rows.map(row => row.input.key)) : null);
+  const scopedInputs = state?.scopedInputs ?? (allowed ? inputs.filter(input => allowed.has(input.key)) : inputs);
+  const reconnectSkips = state?.reconnectSkips ?? (recentReconnectSkips?.inputs === inputs ? recentReconnectSkips.files : null);
+  const loadFailures = reconnectSkips?.size ? new Map([...(allowed ? [] : skippedLoads),...reconnectSkips]) :
+    allowed ? new Map() : skippedLoads;
+  const items = drawingProgressItems({inputs:scopedInputs,rows,documents,run:progressRun,shared,
+    skippedLoads:loadFailures,excludedLoads:allowed ? new Map() : excludedLoads,ruleCount:rules.drawingChecks.length,
+    unresolved:openIssues,blocking:blockingIssues,incompleteCheck:row => {
+      const check = state?.incompleteCheck ? state.incompleteCheck(row) :
+        rules.drawingChecks.find(check=>check.kind !== 'revisionSequence' && checkEvaluationBlocker(check,row));
+      return check ? checkEvaluationBlocker(check,row) : '';
+    }});
+  renderDrawingProgressDialog(dialog,{items,initialFilter:filter,onReview:reviewBusy() ? null : item => {
+    if (!item.row || !results.includes(item.row) || (sharedActive() && !sharedScope(item.row))) return;
+    dialog.close();
+    drawingManager?.dialog.close();
+    selectedRow = item.row;
+    setStep('sheet');
+  }});
+}
+function openDrawingProgress(filter) {
+  renderProgressDetails(filter);
+  ui['drawing-progress-dialog'].showModal();
+}
+ui['open-drawing-progress'].addEventListener('click',()=>openDrawingProgress('all'));
+ui['open-drawing-progress-failed'].addEventListener('click',()=>openDrawingProgress('failed'));
+
 function beginDrawingProgress(label, total) {
   ui.progress.hidden = false;
   ui.progress.setAttribute('aria-label', label);
@@ -701,6 +809,10 @@ async function addFiles(files, scanNote = '', discovery = null) {
     } catch (error) { showExtractionBlocker(error); return; }
   }
   busy = true;
+  recentReconnectSkips = undefined;
+  const run = progressRun = newProgressRun({kind:'load',extract:Boolean(candidates),total:files.length,
+    checked:0,connected:0,duplicates:0,loadFailures:0,pendingFiles:new Map(files.map((file,i)=>[file,
+      {id:`load:${i}:${sourceLabel(file)}`,name:sourceLabel(file),loaded:'waiting'}])), reconnectFailures:new Map()});
   progressiveIntake = candidates ? { pending: new Set(files), extracted: 0 } : undefined;
   const timings = runTimings = createDrawingTimings(candidates ? 'progressive' : 'connect', files.length, discovery);
   let pipeline;
@@ -731,6 +843,8 @@ async function addFiles(files, scanNote = '', discovery = null) {
   drawSetup();
   const load = async file => {
     const path = sourcePath(file), label = sourceLabel(file);
+    const pendingFile = run.pendingFiles.get(file);
+    if (pendingFile) pendingFile.loaded = 'active';
     let opened;
     try {
       if (!/\.pdf$/i.test(file.name)) throw new Error('The file is not a PDF.');
@@ -757,6 +871,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
       }
       if (sharedActive() && !input) {
         failures++;
+        run.reconnectFailures.set(label,'This PDF does not match a published drawing in this shared review.');
         return true;
       }
       if (!sharedActive()) {
@@ -769,10 +884,12 @@ async function addFiles(files, scanNote = '', discovery = null) {
       opened = undefined; // Ownership moved to the cache.
       await pdfCache.trim();
       connected++;
+      run.targets.add(reference.key);
       return reference.key;
     } catch (error) {
       if (signal.aborted) return false;
       failures++;
+      if (sharedActive()) run.reconnectFailures.set(label,'This PDF could not be read or reconnected to the shared review.');
       if (!sharedActive()) {
         excludedLoads.delete(label);
         skippedLoads.set(label, ['TimeoutError','SinglePageRequired'].includes(error.name) || !/\.pdf$/i.test(file.name) ? error.message :
@@ -782,6 +899,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
       return true;
     } finally {
       if (opened) void opened.close().catch(() => {});
+      if (!signal.aborted) run.pendingFiles.delete(file);
       if (!signal.aborted) progressiveIntake?.pending.delete(file);
     }
   };
@@ -794,6 +912,9 @@ async function addFiles(files, scanNote = '', discovery = null) {
     let unpublished = 0;
     let firstSuccess = false, lastPaint = -Infinity;
     const showProgress = (force = false) => {
+      Object.assign(run,{checked:checkedTotal,connected,duplicates,loadFailures:failures,lanes:extractionState,
+        extracted:progressiveIntake?.extracted ?? 0,extractFailures:extractSkipped});
+      drawDrawingProgress(force);
       const now = performance.now();
       if (!force && now - lastPaint < 120) return;
       lastPaint = now;
@@ -802,7 +923,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
       const {text, ocrActive, ocrWaiting} = extractionState;
       const activeExtraction = candidates ? ' · Text ' + text + ' active · OCR ' + ocrActive + ' active / ' + ocrWaiting + ' waiting' : '';
       const review = progressiveIntake ? ' · ' + progressiveIntake.extracted + ' sheets ready for Review' : '';
-      message('Loading PDFs · ' + checkedTotal + ' of ' + files.length + ' checked · ' + connected + ' connected · ' + failures + ' skipped · ' + elapsed + 's' + reading + activeExtraction + review);
+      message((checkedTotal === files.length && candidates ? 'PDF loading finished · Extracting drawing data · ' : 'Loading PDFs · ') + checkedTotal + ' of ' + files.length + ' checked · ' + connected + ' connected · ' + failures + ' skipped · ' + elapsed + 's' + reading + activeExtraction + review);
     };
     const publish = () => {
       clearTimeout(publishTimer);
@@ -830,7 +951,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
       if (!row.packageScanIssue) packageProblems.delete(row);
       unpublished++;
       publishTimer ??= setTimeout(publish,700);
-    },changed(state) {
+    },run,changed(state) {
       extractionState = state;
       showProgress();
     }});
@@ -880,6 +1001,9 @@ async function addFiles(files, scanNote = '', discovery = null) {
     clearTimeout(publishTimer);
     activePdfIntake = undefined;
     const finishedBatches = progressiveIntake;
+    recentIntake = {inputs,counts:{total:run.total,checked:run.checked,connected,duplicates,loadFailures:failures}};
+    if (run.reconnectFailures.size) recentReconnectSkips = {inputs,files:run.reconnectFailures};
+    progressRun = undefined;
     progressiveIntake = undefined;
     busy = false;
     intakeStop();
@@ -902,7 +1026,7 @@ ui['open-drawing-manager'].addEventListener('click', () => {
   if (busy || drawingManager) return;
   drawingManager = openDrawingManager({
     pickers:ui['drawing-intake-pickers'],
-    feedback:{ status:ui.status, progress:ui.progress, stop:ui['stop-folder-scan'], stopIntake:ui['stop-pdf-intake'] },
+    feedback:{ status:ui.status, progress:ui.progress, stop:ui['stop-folder-scan'], stopIntake:ui['stop-pdf-intake'], checklist:ui['drawing-run-checklist'] },
     read:{
       busy:() => busy,
       pickerPending:() => Boolean(pendingFolderPicker),
@@ -1867,7 +1991,7 @@ async function groupDrawing(row, entry, batch, { signal, probe = false } = {}) {
   } finally { packageEvidence.delete(row); }
 }
 
-function makeSheetPipeline(candidates, chosen, {signal, timings, complete, changed, updated = () => {}}) {
+function makeSheetPipeline(candidates, chosen, {signal, timings, complete, changed, run, updated = () => {}}) {
   const worker = label => createBatchOcr(async () => {
     const engine = await createOcr();
     return {
@@ -1890,17 +2014,23 @@ function makeSheetPipeline(candidates, chosen, {signal, timings, complete, chang
     return row;
   }
   const pipeline = createDrawingPipeline({
-    signal, complete, changed,
+    signal, changed,
+    complete(row) { if (run) run.pageStates.delete(progressPageKey(row.input,row.number)); complete(row); },
     async probe(job) {
+      const key = progressPageKey(job.target.input,job.target.number);
+      if (run) run.pageStates.set(key,'text');
       let row;
       // On explicit retry of a timed-out PDF, do not reuse its shared PDF worker instance.
-      if (job.target.extractionTimedOut || /after 60 seconds/.test(job.target.error ?? '')) return {next:job};
+      if (job.target.extractionTimedOut || /after 60 seconds/.test(job.target.error ?? '')) {
+        if (run) run.pageStates.set(key,'waitingOcr');
+        return {next:job};
+      }
       try {
         row = await read(job,true);
         return { row:await classify(row,job,true) };
       } catch (error) {
         if (error !== deferDrawingOcr) throw error;
-        if (!row) return {next:job};
+        if (!row) { if (run) run.pageStates.set(key,'waitingOcr'); return {next:job}; }
         // Grouping is optional. Publish verified fields and manual packages now,
         // then patch only grouping metadata when the slower read finishes.
         row.packageScanIssue = 'pending';
@@ -1909,7 +2039,10 @@ function makeSheetPipeline(candidates, chosen, {signal, timings, complete, chang
       }
     },
     async recognise(job) {
-      if (!job.row) return classify(await read(job,false),job,false);
+      if (!job.row) {
+        if (run) run.pageStates.set(progressPageKey(job.target.input,job.target.number),'ocr');
+        return classify(await read(job,false),job,false);
+      }
       const updatedRow = await classify({...job.row},job,false);
       if (!signal?.aborted) {
         job.row.packageScanIssue = updatedRow.packageScanIssue;
@@ -1973,6 +2106,7 @@ async function refreshPackageGroups(retryOnly = false) {
 async function runExtraction(queue, candidates, chosen) {
   if (busy || !queue.length || sharedActive()) return;
   busy = true;
+  const run = progressRun = newProgressRun({kind:'extract',extract:true,queued:new Set(queue.map(row=>progressPageKey(row.input,row.number)))});
   const existing = new Map(results.map((row,index) => [row,index]));
   // Never let edits made during re-extraction disappear when an old row is replaced.
   const progressive = !queue.some(row => existing.has(row));
@@ -1997,8 +2131,10 @@ async function runExtraction(queue, candidates, chosen) {
     timings.review(() => refresh(false,true));
     if (progressiveIntake.extracted) timings.firstShown();
   }
-  const pipeline = makeSheetPipeline(candidates,chosen,{signal,timings,
+  const pipeline = makeSheetPipeline(candidates,chosen,{signal,timings,run,
     changed({text,ocrActive,ocrWaiting}) {
+      Object.assign(run,{extracted:processed-skipped,extractFailures:skipped,lanes:{text,ocrActive,ocrWaiting}});
+      drawDrawingProgress();
       const now = performance.now();
       if (now - lastStatus < 120) return;
       lastStatus = now;
@@ -2013,6 +2149,7 @@ async function runExtraction(queue, candidates, chosen) {
     },
     complete(row) {
       const target = jobs.get(row.input.key)?.get(row.number);
+      run.queued.delete(progressPageKey(row.input,row.number));
       if (row.error) skipped++;
       else {
         timings.firstReady();
@@ -2055,6 +2192,7 @@ async function runExtraction(queue, candidates, chosen) {
       activePdfIntake = undefined;
       intakeStop();
     }
+    progressRun = undefined;
     busy = false;
     ui.progress.hidden = true;
     timings.review(() => refresh());

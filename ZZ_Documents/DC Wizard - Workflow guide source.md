@@ -73,6 +73,15 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 
 > **If intake stalls:** **Waiting for the browser** means DC Wizard has not received the files yet. Use **Stop waiting for folder**, then use **Choose PDFs** in smaller selections, or **Scan folder in app** where available. If that scan stalls, **Stop scan and load PDFs found**. **Stop loading PDFs** keeps connected drawings and flags unchecked files. **Retry skipped extraction** retries connected sheets. **Download last run timings** saves a diagnostic summary without filenames or drawing values.
 
+# Track drawing progress
+
+1. **Read the checklist from top to bottom.** PDF loading counts files. Extraction counts sheets. A green tick on loading can still have a separate skipped-files count. If loading is finished but OCR is running, leave DC Wizard to process the queue.
+2. **Open View drawing progress.** Search by filename or page, or filter to items still processing or skipped/failed. Expand a row to see the reason. **Checked** means the rules ran; the separate **QA result** tells you if the sheet passed or needs review.
+3. **Review while batches run.** Available sheets can be reviewed, but results are provisional until the batch finishes. The submission step is separate. Use **Retry skipped extraction** for a connected PDF, or select an unreadable/unconnected PDF again after fixing it.
+
+{img progress-checklist|The live checklist separates loading, extraction, drawing checks and submission.}
+{img progress-details|Per-drawing progress separates the completion of a check from its QA result.}
+
 # Review
 Quick review uses your selection or filters, not just the current page.
 

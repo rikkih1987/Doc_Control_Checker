@@ -55,6 +55,15 @@
         <button id="download-drawing-timings" type="button" hidden>Download last run timings</button>
         <button id="stop-folder-scan" type="button" hidden>Stop scan and load PDFs found</button>
       </div>
+      <details id="drawing-run-checklist" class="drawing-run-checklist" open hidden>
+        <summary>Drawing progress <span id="drawing-run-caption" class="hint"></span></summary>
+        <ul id="drawing-run-stages" aria-label="Drawing processing stages"></ul>
+        <div class="actions">
+          <button id="open-drawing-progress" type="button">View drawing progress</button>
+          <button id="open-drawing-progress-failed" type="button" hidden>See skipped or failed</button>
+        </div>
+      </details>
+      <dialog id="drawing-progress-dialog" class="drawing-progress-dialog"></dialog>
       <details id="skipped-drawings" class="register-note" hidden>
         <summary id="skipped-drawings-title">Skipped drawings</summary>
         <p id="folder-scan-recovery" class="hint" hidden>For a network folder, use Pick folder or Choose PDFs directly in a folder that contains the single-sheet drawings. Do not exclude folders that contain required drawings.</p>

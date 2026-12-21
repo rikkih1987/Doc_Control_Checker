@@ -71,7 +71,10 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
   const progressRow = el('div','','drawing-manager-progress');
   progressRow.append(activity,progress,stopIntake,stop);
   const list = el('div','','drawing-manager-list');
-  body.append(pickers, progressRow, notice, tools, batch, resetIntake, list);
+  const checklist = feedback.checklist;
+  const home = checklist ? document.createComment('Drawing progress location') : null;
+  checklist?.before(home);
+  body.append(pickers, progressRow, ...(checklist ? [checklist] : []), notice, tools, batch, resetIntake, list);
   function updateProgress() {
     review.hidden = !read.canReview();
     activity.textContent = /^(Choose or create a project profile|Choose a profile)/.test(feedback.status.textContent) ? '' : feedback.status.textContent;
@@ -91,7 +94,7 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
   observer.observe(feedback.stop,{attributes:true});
   observer.observe(feedback.stopIntake,{attributes:true,childList:true});
   dialog.addEventListener('cancel', event => { event.preventDefault(); dialog.close(); });
-  dialog.addEventListener('close', () => { observer.disconnect(); original.append(pickers); }, {once:true});
+  dialog.addEventListener('close', () => { observer.disconnect(); original.append(pickers); if (home) home.replaceWith(checklist); }, {once:true});
   function changePackage(removeName) {
     try {
       const affected = edit(selection,names.value,removeName);
