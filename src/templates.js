@@ -1,4 +1,5 @@
 import { presenceFields } from './presence-fields.js';
+import { parseLayoutRecognition } from './layout-recognition.js';
 import { paperSizes, pdfPaperSize, pdfSizeLabel, sheetSizeField } from './sheet-size.js';
 import { canonical, captureFields } from './checks.js';
 import { colours, fieldColour, isCustomField, isKeyPlan, normaliseReadMode, titleBlockField } from './layout-fields.js';
@@ -92,8 +93,10 @@ export function parseTemplate(value, { draft = false } = {}) {
   delete boxes.keyOutline;
   for (const plan of keyPlans) delete boxes[plan.id];
   const size = value.size;
+  const recognition=parseLayoutRecognition(value.recognition);
   return {
     version: 4, name: value.name.trim(), boxes, fields, presenceReferences, criteria,
+    ...(recognition.length?{recognition}:{}),
     size: size && Number.isFinite(size.width) && Number.isFinite(size.height) &&
       size.width > 0 && size.height > 0 ? { width: size.width, height: size.height } : null,
     sheetSizeReadMode: normaliseReadMode(value.sheetSizeReadMode),

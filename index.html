@@ -98,6 +98,7 @@
             <div class="section-card">
               <p id="drawing-intake-summary" class="hint"></p>
               <button id="open-drawing-manager" class="selection-action" type="button">Manage drawings</button>
+              <button type="button" id="intake-profile-preflight">Profile preflight</button>
             </div>
             <div hidden><div id="drawing-intake-pickers">
             <label class="drop-zone" id="drop-zone">
@@ -174,6 +175,11 @@
                 <button type="button" id="clear-sheet-size" class="destructive-action">Any size</button>
               </div>
               <p class="hint" id="template-size"></p>
+              <div class="actions">
+                <button type="button" id="edit-layout-recognition" class="selection-action">Identify this layout</button>
+                <button type="button" id="open-profile-preflight">Profile preflight</button>
+              </div>
+              <p id="layout-recognition-status" class="hint"></p>
               <label class="stack">Expected printed sheet size<select id="sheet-format">
                 <option value="">Infer from layout dimensions</option>
               </select></label>

@@ -59,6 +59,12 @@ Use **Export draft QA report** to share results and evidence. **Export data CSV*
 
 Password-protected PDFs require an unlocked copy. Scans and layouts with ambiguous matches can require manual layout selection or field correction.
 
+### Recognise different title blocks in one project
+
+Save A0/A1 or discipline-specific layouts only where their capture areas differ. Select **Use preview sheet size** on each representative setup PDF. For multiple layouts of the same size, use **Identify this layout** to save an exact label in an independently mapped PDF area, a filename prefix, or both. You can copy the current layout's mapped field box or a saved recognition area. The label is read before choosing a layout, using PDF text/SHX first and a bounded OCR read if needed. All clues must agree and a single layout must match. Failed, tied or unreadable recognition results require a manual assignment rather than silently falling back. Profiles without recognition rules keep their existing matching behaviour.
+
+**Profile preflight** checks missing mapped dependencies and potential overlapping recognition rules. It can also test page one of up to 12 sample PDFs without loading them into the submission. It reports which layout was chosen, which clues matched and the outcome of applicable sheet-level checks. In Review, expand **Needs layout** to inspect recognition evidence, then select a layout and **Assign and re-extract**.
+
 ## Open-source references
 
 The drawing register and layout workflow were implemented for this project. [Solvey Image to Text](https://github.com/SolveyOfficial/image-to-text) and [pdfextract](https://github.com/tobilg/pdfextract) informed the browser PDF and OCR approach. [PDF Text Extraction Tool](https://github.com/qsmaincontractor-tech/pdf-indetification) was a reference for capture boxes and batch review.

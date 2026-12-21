@@ -101,7 +101,7 @@ button(L,H-286,'Download a build', 'https://github.com/rikkih1987/Doc_Control_Ch
 y=para(L,H-333,'Choose the latest successful run on <b>main</b>, download the <b>DC Wizard</b> artifact, unzip it and open <b>DC_Wizard.html</b> in desktop Edge. For a team pilot, give everyone the same verified build.'.replace('<b>','**').replace('</b>','**'),usable,10.2,15)
 word(L,y-30,'JUMP TO A STAGE',9,'Bold',accent)
 y-=53
-workflow_tags=['1','2','2a','2b','2c','3','3a','3b','3c','4','4a','5','A','B','C','D','E','F']
+workflow_tags=['1','1a','2','2a','2b','2c','3','3a','3b','3c','4','4a','5','A','B','C','D','E','F']
 for i,(heading,_) in enumerate(pages,1):
  word(L,y,workflow_tags[i-1],9,'Bold',accent)
  word(L+34,y,heading,10,'Bold')
@@ -115,7 +115,7 @@ today=datetime.now(UTC)
 date=f'{today.day} {today.strftime("%B %Y")}'
 word(L,61,f'Workflow build {commit} · {date} · Fictional sample data',8.2,'Body',muted)
 chrome(1,total);c.showPage()
-caps={'qa-report':270,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'ocr-workers':120,'ocr-live':205,'manual-ocr':290,'progress-checklist':190,'progress-details':210,'intake':124,'timing-download':23,'review':140,'review-filter-empty':107,'review-status':50,'review-signoff':82,'drawing-grid':120,'quick-review':120,'exports':90,'compare':250,'saved-reference':125,'directory':165,'team':183,'assign':195,'publish':95,'queue':165,'project-launch':175,'complete-submission':185,'issue-register':235}
+caps={'layout-recognition':142,'layout-preflight':165,'qa-report':270,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'ocr-workers':120,'ocr-live':205,'manual-ocr':290,'progress-checklist':190,'progress-details':210,'intake':124,'timing-download':23,'review':140,'review-filter-empty':107,'review-status':50,'review-signoff':82,'drawing-grid':120,'quick-review':120,'exports':90,'compare':250,'saved-reference':125,'directory':165,'team':183,'assign':195,'publish':95,'queue':165,'project-launch':175,'complete-submission':185,'issue-register':235}
 for i,(heading,body) in enumerate(pages,1):
  c.bookmarkPage(f'p{i}');c.addOutlineEntry(heading,f'p{i}')
  word(L,H-44,('CORE WORKFLOW  /  STEP ' if workflow_tags[i-1][0].isdigit() else 'SHARED REVIEW  /  ')+workflow_tags[i-1],9,'Bold',accent)

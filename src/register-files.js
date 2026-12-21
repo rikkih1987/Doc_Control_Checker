@@ -14,6 +14,7 @@ import { expectedPdfNames } from './issue-pack.js';
 import { isCustomField } from './layout-fields.js';
 
 import { blockingIssues, decisionFor, openIssues } from './review-decisions.js';
+import { parseRecognitionEvidence } from './layout-recognition.js';
 
 const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const metadata = ['Source PDF', 'Page', 'Template', 'Review outcome', 'Confirmed at', 'Issue comparison',
@@ -300,11 +301,12 @@ export function saveSession({ inputs, rows, rules, templates, baseline, expected
   };
   return {
     version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected, snapshots,
-    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize, matchingText, packages, automaticPackages, packageDiscoveries, packageScanIssue, pendingOcr, ocrError }) => ({
+    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize, matchingText, packages, automaticPackages, packageDiscoveries, packageScanIssue, pendingOcr, ocrError, layoutRecognition }) => ({
       inputKey: input.key, number, templateIndex: indexTemplate(template), values, history, confirmed,
       error, templateWarning, presence, decisions, sheetSize, matchingText, packages, automaticPackages,
       ...(packageDiscoveries?.length ? { packageDiscoveries } : {}),
       ...(packageScanIssue ? {packageScanIssue} : {}),
+      ...(layoutRecognition ? {layoutRecognition} : {}),
       ...(pendingOcr?.length ? {pendingOcr,ocrError} : {}),
     })),
   };
@@ -383,6 +385,7 @@ export function parseSession(data) {
         .map(result => ({ index: result.index, field: short(result.field, 40), status: result.status, source: short(result.source, 120) })),
       confirmed: item.confirmed && !pendingOcr.length ? { at: short(item.confirmed.at), issueKey: short(item.confirmed.issueKey, 40_000), actor: short(item.confirmed.actor, 90) } : null,
       error: short(item.error), templateWarning: short(item.templateWarning),
+      layoutRecognition: parseRecognitionEvidence(item.layoutRecognition),
     };
   });
   const baseline = Array.isArray(data.baseline) ? data.baseline.map(row => ({

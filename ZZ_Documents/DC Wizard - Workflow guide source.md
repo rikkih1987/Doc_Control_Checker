@@ -10,6 +10,18 @@ Start with a reusable profile and a representative PDF. This is where you manage
 
 > **Vandelay starter:** Import the base profile or just the milestone variant you need from [Vandelay profiles](https://github.com/rikkih1987/Doc_Control_Checker/tree/main/ZZ_Documents/Vandelay). Its capture boxes are intentionally blank. Map the phase/status and revision history as well as number, title and revision.
 
+# Layout recognition and preflight
+Keep one project profile. Save a separate layout for each title block whose capture areas differ.
+
+1. **Separate by sheet size first.** Open an A1 setup PDF, select **Use preview sheet size**, map it and **Save layout**. Repeat for A0. If Structural and Mechanical have the same field positions on a size, you can use one layout.
+2. **Identify same-size layouts.** In **Identify this layout**, add **Text in a mapped PDF area** and the exact printed label, such as STRUCTURAL or MECHANICAL. Use **Map an area** or copy a mapped field or another layout’s recognition area. You can also add a reliable filename prefix. All rules on that layout must match. Save the recognition rules, layout and profile.
+3. **Run Profile preflight.** Check for missing capture areas and competing rules. Add up to 12 sample PDFs and choose their expected layouts. Optionally test a known pass and fail. Samples use page 1 and do not change the drawing set. Full-set and sequence checks still run on the actual submission.
+4. **Handle uncertain sheets.** Review → Drawings shows **Needs layout** when the clues are unreadable, do not match or point to more than one layout. Expand the row for the expected/read values and recognition crop. Filter or select the sheets, choose a layout and **Assign and re-extract**.
+
+{img layout-recognition|Recognition uses an independent mapped label area, read before selecting the title block. The same-sized layouts can reuse one box.}
+
+{img layout-preflight|Sample results explain the selected layout and show a known format failure and a no-match case.}
+
 # Drawing checks
 Checks determine which issues reviewers see. A new profile starts without checks unless you import a profile that already has them.
 

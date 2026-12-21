@@ -638,3 +638,16 @@ button.drawing-run-badge { background:#fceced; color:#922a3a; }
 /* Manual verification uses the same PDF crop as other drawing evidence. */
 .manual-ocr-action { margin:.2rem .25rem .12rem 0; }
 .manual-ocr-crop { display:block; max-width:100%; max-height:15rem; object-fit:contain; border:1px solid var(--border); border-radius:.3rem; background:#fff; }
+
+/* Title-block recognition and read-only profile preflight. */
+.recognition-rule-list,.preflight-sample-list,.preflight-sample-results,.preflight-mappings { display:grid; gap:.5rem; }
+.recognition-rule-card { display:grid; gap:.42rem; padding:.6rem; overflow-wrap:anywhere; }
+.recognition-rule-card h3 { margin:0; }
+.recognition-rule-card > button { justify-self:start; }
+.preflight-mappings h3,.preflight-sample-settings h3 { margin:.1rem 0; }
+.preflight-sample-settings { display:grid; gap:.45rem; margin-top:.6rem; }
+.preflight-sample-settings > button { justify-self:start; }
+.recognition-evidence { max-width:min(55rem,calc(100cqw - 2rem)); margin:.55rem 0; }
+.recognition-evidence-line { border-inline-start:2px solid #9dbab3; padding:.28rem .5rem; overflow-wrap:anywhere; }
+.recognition-evidence-line img { display:block; max-width:100%; max-height:7rem; margin:.3rem 0; }
+.recognition-evidence-line p { margin:.15rem 0; }

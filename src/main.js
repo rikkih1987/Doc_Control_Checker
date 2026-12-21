@@ -1,5 +1,8 @@
 import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings } from './project-register.js';
 import { drawingNumberKey } from './drawing-identity.js';
+import { recogniseLayout } from './layout-recognition.js';
+import { profilePreflight } from './profile-preflight.js';
+import { openLayoutRecognition, openProfilePreflight } from './layout-recognition-controls.js';
 import { captureQaEvidence, exportQaReport } from './qa-report-export.js';
 import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
@@ -29,12 +32,12 @@ import { makeManageExports } from './manage-exports.js';
 import { makePackageControls } from './package-controls.js';
 import { openPackageAreaDialog } from './package-area-dialog.js';
 import { packageAreaOptions, packageLayoutKey, packageLookalikes } from './drawing-packages.js';
-import { checkEvaluationBlocker } from './check-builder-model.js';
+import { checkEvaluationBlocker, checkRuleSummary } from './check-builder-model.js';
 import { makeDrawingCheckBuilder } from './check-builder.js';
 import { compareAgainstReference, comparisonFieldDisplay, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
-import { createOcr, extractPage, openPdf, previewViewport, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
-import { canonical, captureFields, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
+import { createOcr, extractPage, openPdf, previewViewport, readLayoutLabelText, readLayoutLabelOcr, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
+import { canonical, captureFields, checkConfiguredDrawings, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, toCsv, workspaceKey } from './templates.js';
 import { addCoverageColumns, exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
 
@@ -354,6 +357,8 @@ function updateControls() {
   ui['save-profile'].disabled = busy || !profileName || Boolean(projectPin) || isActiveProfileArchived();
   ui['open-expected-pdfs'].disabled = busy;
   ui['open-drawing-manager'].disabled = busy;
+  ui['edit-layout-recognition'].disabled=busy || sharedActive();
+  ui['open-profile-preflight'].disabled=ui['intake-profile-preflight'].disabled=busy || sharedActive();
   if (drawingManager?.dialog.open) {
     for (const control of ui['drawing-intake-pickers'].querySelectorAll('button,input')) control.disabled = busy;
   }
@@ -408,6 +413,10 @@ function drawSetup() {
   ui['setup-pdf-status'].textContent = setupDocument
     ? `${setupDocument.file.name} · included when you save this profile`
     : 'No setup PDF selected.';
+  const recognitionCount=template.recognition?.length ?? 0;
+  ui['layout-recognition-status'].textContent=recognitionCount
+    ? `${recognitionCount} rule${recognitionCount===1?'':'s'} to identify this layout before extraction. Save layout and profile to keep edits.`
+    : 'Optional: add a label or filename prefix to distinguish layouts that use the same paper size.';
   const failures = currentCoverage().failed;
   ui['drawing-intake-summary'].textContent =
     `${documents.size} PDFs connected${inputs.length > documents.size ? ` · ${inputs.length - documents.size} to reconnect` : ''}${failures ? ` · ${failures} skipped` : ''}`;
@@ -624,7 +633,7 @@ function drawDrawingProgress(force = false) {
   board.hidden = !visible || (step === 'review' && !board.closest('dialog'));
   ui['review-progress-history'].hidden = step !== 'review' || !visible || Boolean(progressRun);
   if (!visible) return;
-  ui['prioritise-ocr'].hidden = !progressRun?.extract || !progressRun.prioritize;
+  ui['prioritise-ocr'].hidden = step==='review' || !progressRun?.extract || !progressRun.prioritize;
   const now = performance.now();
   if (!force && progressRun && now - lastProgressPaint < 230) return;
   lastProgressPaint = now;
@@ -733,9 +742,8 @@ function openDrawingProgress(filter) {
 ui['open-drawing-progress'].addEventListener('click',()=>openDrawingProgress('all'));
 ui['review-progress-open'].addEventListener('click',()=>openDrawingProgress('all'));
 ui['review-progress-history'].addEventListener('click',()=>openDrawingProgress('all'));
-ui['review-prioritise-ocr'].addEventListener('click',()=>ui['prioritise-ocr'].click());
 ui['open-drawing-progress-failed'].addEventListener('click',()=>openDrawingProgress('failed'));
-ui['prioritise-ocr'].addEventListener('click',()=>{
+function openOcrPriority(){
   const run=progressRun;
   if (!run?.prioritize) return;
   const {dialog,body,footer,show}=createManagementDialog('Prioritise OCR',
@@ -764,7 +772,9 @@ ui['prioritise-ocr'].addEventListener('click',()=>{
   },'primary'));
   dialog.addEventListener('cancel',event=>{event.preventDefault();dialog.close();});
   show();
-});
+}
+ui['prioritise-ocr'].addEventListener('click',openOcrPriority);
+ui['review-prioritise-ocr'].addEventListener('click',openOcrPriority);
 
 function beginDrawingProgress(label, total) {
   ui.progress.hidden = false;
@@ -1736,6 +1746,98 @@ const drawingCheckBuilder = makeDrawingCheckBuilder({
     ui['presence-controls'].querySelector(`[data-presence="${field}"]`)?.focus();
   },
 });
+function recognitionReason(row) {
+  if(!row.template)return row.templateWarning || row.error || 'No layout could be assigned.';
+  if(row.layoutRecognition?.why==='manual')return 'A layout was explicitly assigned; automatic recognition was not used.';
+  if(row.layoutRecognition?.why==='matched'){
+    const clues=row.layoutRecognition.evidence.filter(item=>item.layout===row.template.name && item.state==='match');
+    return [pdfSizeLabel(row.sheetSize?.pdf),...clues.map(item=>item.source==='filename'
+      ? `filename starts with “${item.expected}”`
+      : `“${item.value}” in mapped area (${item.method==='ocr'?'OCR':'PDF text or SHX'})`)].filter(Boolean).join(' · ');
+  }
+  return row.templateWarning || `Existing layout matcher selected this layout using available sheet size and field evidence (${pdfSizeLabel(row.sheetSize?.pdf)}).`;
+}
+
+ui['edit-layout-recognition'].addEventListener('click',()=>{
+  if(busy || sharedActive())return;
+  try {
+    const layout=currentTemplate(true), original=template, sample=setupDocument, number=setupPage;
+    openLayoutRecognition({layout,layouts:templates,hasSetup:Boolean(sample),
+      async loadPreview(canvas,signal) {
+        const page=await sample.pdf.getPage(number);
+        signal.throwIfAborted();
+        return renderRegionPreview(page,canvas,wholeSheet,2000);
+      },
+      save(recognition){
+        if(busy || sharedActive() || template!==original)return false;
+        if(recognition.length)template.recognition=recognition;
+        else delete template.recognition;
+        storeSettings();
+        scheduleCheckpoint();
+        drawSetup();
+        message('Layout recognition updated. Save the layout and profile to reuse these rules.');
+        return true;
+      }
+    });
+  } catch(error) { message(error.message); }
+});
+
+function startProfilePreflight() {
+  if(busy || sharedActive())return;
+  try{
+    const layouts=availableTemplates(), applied=rules;
+    const fieldLabels=checkableFields();
+    openProfilePreflight({layouts,rules:applied,report:profilePreflight(layouts,applied),
+      checkLabel:index=>{
+        const check=applied.drawingChecks[index];
+        return [fieldLabels.get(check.field)||check.field,checkRuleSummary(check)].filter(Boolean).join(' · ');
+      },
+      async withSamples(list,signal,progress) {
+        const batch=createBatchOcr(createOcr), out=[];
+        const selected=applied.drawingChecks.filter(check=>!['revisionSequence','unique'].includes(check.kind));
+        const sampleRules={...applied,drawingChecks:selected};
+        try {
+          for(const [index,{file,layout,qa}] of list.entries()){
+            signal.throwIfAborted();
+            progress(index+1,list.length);
+            const item={name:file.name,layout:'',reason:'',checked:false,ok:false,explicit:Boolean(layout || qa!=='layout'),findings:[]};
+            out.push(item);
+            let doc;
+            try {
+              doc=await withDrawingDeadline(inner=>openDrawingPdf(file,{signal:inner,isolated:true}),15000,{signal});
+              const row=await readTimedSheet(doc,{input:{name:file.name,pages:doc.pdf.numPages},number:1},layouts,null,batch,{signal});
+              item.layout=row.template?.name ?? '';
+              item.reason=recognitionReason(row);
+              if(!row.template || row.error){
+                item.findings=(row.layoutRecognition?.evidence??[]).slice(0,8).map(clue=>
+                  `${clue.layout} · expected “${clue.expected}”, read “${clue.value||'unreadable'}”`);
+                continue;
+              }
+              item.checked=true;
+              const problems=selected.map(check=>checkEvaluationBlocker(check,row)).filter(Boolean);
+              const findings=checkConfiguredDrawings([row], sampleRules)[0] ?? [];
+              if(qa!=='layout'){
+                item.qa=!selected.length || problems.length?'Not fully checked':findings.some(issue=>issue.blocking!==false)?'Blocking check failed':
+                  findings.length?'Passed with warnings':'Passed';
+                item.findings=[...new Set([...problems,...findings.map(issue=>issue.text)])].slice(0,12);
+              }
+              item.ok=(!layout || layout===item.layout) && !row.templateWarning &&
+                (qa==='layout' || (qa==='fail' ? findings.some(issue=>issue.blocking!==false) : ['Passed','Passed with warnings'].includes(item.qa)));
+              if(layout && layout!==item.layout)item.findings.unshift(`Expected layout: ${layout}`);
+            }catch(error){
+              if(signal.aborted)throw error;
+              item.reason=error.name==='TimeoutError'?'Sample PDF took too long to open.':'Could not open or check this sample PDF.';
+            }finally{if(doc)await doc.close().catch(()=>{});}
+          }
+        }finally{batch.reset();}
+        return out;
+      }
+    });
+  }catch(error){message(error.message);}
+}
+ui['open-profile-preflight'].addEventListener('click',startProfilePreflight);
+ui['intake-profile-preflight'].addEventListener('click',startProfilePreflight);
+
 function mapPackageArea(pkg, updated, isCurrent = () => packageDraft.includes(pkg)) {
   if (busy || sharedActive()) return;
   if (!setupDocument) throw new Error('Set up a representative PDF and select its layout in Project setup before drawing a package area.');
@@ -1935,15 +2037,25 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
       row.template=seed.template;
       row.sheetSize=seed.sheetSize;
       row.templateWarning=seed.templateWarning;
+      row.layoutRecognition=seed.layoutRecognition;
       row.presence=seed.presence;
       return row;
     }
     const evidence = await whileDrawingActive(signal,() => readPageEvidence(page));
     if (rules.drawingPackages?.some(pkg => !pkg.manualOnly)) packageEvidence.set(row, evidence);
     signal?.throwIfAborted();
+    const identification=chosen?null:await recogniseLayout(candidates,{
+      size:evidence.size,name:input.name,readText:box=>readLayoutLabelText(evidence,box),
+      readOcr:options.probe?undefined:box=>readLayoutLabelOcr(page,box,getOcr,signal),
+    });
+    if(identification?.needsOcr)requireDrawingOcr();
+    if(identification?.handled)row.layoutRecognition={why:identification.why,evidence:identification.evidence};
+    else if(chosen&&(target.layoutRecognition||chosen.recognition?.length))row.layoutRecognition={why:'manual',evidence:[]};
+    const eligible=identification?.eligible ?? candidates;
+    const sizeCandidates=chosen?[chosen]:identification?.handled?(identification.template?[identification.template]:[]):eligible;
     const sizes = new Map();
     const crops = new Map();
-    for (const layout of chosen ? [chosen] : candidates) {
+    for (const layout of sizeCandidates) {
       signal?.throwIfAborted();
       const box = layout.boxes.sheetSize;
       if (!box) continue;
@@ -1952,7 +2064,7 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
       sizes.set(layout, crops.get(key));
     }
     signal?.throwIfAborted();
-    const matched = chosen ? { template: chosen } : matchTemplate(candidates, evidence, sizes);
+    const matched = chosen ? { template: chosen } : identification?.handled ? identification : matchTemplate(eligible, evidence, sizes);
     row.template = matched.template ?? null;
     const reliable = [...sizes].filter(([, reading]) => reading?.confidence >= 65);
     const consensus = reliable.length && new Set(reliable.map(([, reading]) => reading.code)).size === 1
@@ -2534,6 +2646,7 @@ function reviewBadge(target,kind,label) {
 }
 function drawingQaStatus(row) {
   const pending=rowAwaitingOcr(row) && !row.ocrError;
+  if(!row.template && row.layoutRecognition && !row.error)return {kind:'blocking',label:'Needs layout',finding:'Title block layout',pending};
   const blocked=blockingIssues(row);
   const open=openIssues(row);
   if (row.error || row.ocrError) return {kind:'skipped',label:row.ocrError?'OCR needs retry':'Extraction skipped',finding:open[0]?.group,pending:false};
@@ -2571,6 +2684,33 @@ function reviewEvidencePreview(row,issue) {
   });
   return panel;
 }
+function recognitionEvidencePanel(row) {
+  if(!row.layoutRecognition)return null;
+  const section=cell('section','','recognition-evidence');
+  section.append(cell('h4','Layout recognition'));
+  section.append(cell('p',recognitionReason(row),'hint'));
+  const entry=documents.get(row.input.key);
+  const items=row.layoutRecognition.evidence.slice(0,row.template?4:8);
+  for(const item of items) {
+    const card=cell('div','','recognition-evidence-line');
+    const resultLabel=item.state==='match'?'Matched':item.state==='unreadable'?'Unreadable':'Different';
+    card.append(cell('strong',item.layout+' · '+resultLabel),cell('p',`Expected: ${item.expected} · Read: ${item.value||'No reliable reading'}`,'hint'));
+    if(item.box && entry) {
+      const open=button('Show recognition crop',async()=>{
+        open.disabled=true;
+        const jpeg=await captureQaEvidence(row,item.box,signal=>acquirePdf(entry,signal)).catch(()=>null);
+        if(!card.isConnected)return;
+        if(!jpeg){open.replaceWith(cell('p','Crop unavailable. Open the source PDF to inspect the label.','hint'));return;}
+        const im=document.createElement('img');im.src=jpeg;im.alt=`Recognition crop for ${item.layout}`;
+        open.replaceWith(im);
+      },{class:'selection-action'});
+      card.append(open);
+    }
+    section.append(card);
+  }
+  return section;
+}
+
 function drawingDetailRow(row, span, detailId) {
   const mark = cell('tr', '', 'drawing-detail-row');
   mark.id = detailId;
@@ -2635,7 +2775,8 @@ function drawingDetailRow(row, span, detailId) {
     }
     checks.append(list);
   }
-  detail.append(heading, fields, checks);
+  const identification=recognitionEvidencePanel(row);
+  detail.append(heading, ...(identification?[identification]:[]), fields, checks);
   mark.append(detail);
   return mark;
 }
@@ -5452,10 +5593,12 @@ function drawCheckReview(keepDraft = false) {
     }));
   }
   actions.append(...(row.error ? [retrySheet] : [approve, reject, similar, ...(sharedActive() && !sharedReview.isLead ? [returnToLead] : [])]), ...(decision && !row.error ? [reopen] : []), ...(quick && reviewControls.mode === 'quick' ? [next] : []), close);
+  const layoutEvidence=issue.group==='Title block layout'?recognitionEvidencePanel(row):null;
   panel.replaceChildren(header, location, cell('p', issue.group || 'Check', 'hint'), description,
     ...(details.textContent ? [details] : []),
     ...(decision ? [cell('p', `Decision · ${decisionLabels[decision.outcome]}${decision.actor ? ` · ${decision.actor} (self-declared)` : ''}`, 'hint')] : []),
     ...(!connected ? [cell('p', 'Reconnect the PDF before recording a check decision.', 'hint')] : []),
+    ...(layoutEvidence ? [layoutEvidence] : []),
     references, ...(actionable && field ? [correction, correct] : []), ...(row.error ? [] : [label]), actions);
 }
 function safeReferenceLink() {

@@ -307,6 +307,16 @@ export async function classifyDrawingPackages(page, evidence, template, drawingP
   }
 }
 
+export function readLayoutLabelText(evidence,box) {
+  const pdf=readRegion(evidence.items,box);
+  const shx=readRegion(evidence.shxItems,box);
+  const stable=value=>value.normalize('NFKC').trim().replace(/\s+/g,' ').toUpperCase();
+  return pdf && shx && stable(pdf)!==stable(shx) ? '' : pdf || shx;
+}
+export function readLayoutLabelOcr(page,box,getOcr,signal) {
+  return readPackageText(page,box,getOcr,signal);
+}
+
 async function readPackageText(page, box, getOcr, signal) {
   const worker = await whileDrawingActive(signal,getOcr);
   signal.throwIfAborted();

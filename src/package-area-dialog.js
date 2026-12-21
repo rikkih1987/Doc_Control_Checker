@@ -6,15 +6,16 @@ function node(tag, text) {
   return element;
 }
 
-export function openPackageAreaDialog({ layout, packageName, initial, loadPreview, save }) {
+export function openPackageAreaDialog({ layout, packageName, initial, loadPreview, save, purpose = 'package' }) {
+  const recognition=purpose==='recognition';
   const dlg = node('dialog');
   dlg.className = 'package-area-dialog';
   dlg.setAttribute('aria-labelledby', 'package-area-title');
-  const title = node('h2', 'Map package area');
+  const title = node('h2', recognition ? 'Map layout recognition area' : 'Map package area');
   title.id = 'package-area-title';
-  const intro = node('p', `${packageName || 'Drawing package'} · ${layout}. Draw around the text to match. This area is only used to group drawings on this layout.`);
+  const intro = node('p', recognition ? `${layout}. Draw tightly around the distinctive label, excluding headings and adjoining fields. This area is read before choosing the layout.` : `${packageName || 'Drawing package'} · ${layout}. Draw around the text to match. This area is only used to group drawings on this layout.`);
   const tools = node('div'); tools.className = 'actions';
-  const zoom = node('select'); zoom.setAttribute('aria-label', 'Package preview zoom');
+  const zoom = node('select'); zoom.setAttribute('aria-label', recognition ? 'Recognition preview zoom' : 'Package preview zoom');
   for (const level of [100, 150, 200, 300, 400]) zoom.add(new Option(`${level}%`, level));
   const pan = node('input'); pan.type = 'checkbox';
   const panLabel = node('label', 'Pan / scroll '); panLabel.append(pan);
@@ -34,7 +35,7 @@ export function openPackageAreaDialog({ layout, packageName, initial, loadPrevie
   status.className = 'hint'; status.setAttribute('role', 'status');
   const footer = node('div'); footer.className = 'actions';
   const cancel = node('button', 'Cancel'); cancel.type = 'button';
-  const commit = node('button', 'Save package area'); commit.type = 'button'; commit.disabled = true; commit.className = 'primary';
+  const commit = node('button', recognition ? 'Save recognition area' : 'Save package area'); commit.type = 'button'; commit.disabled = true; commit.className = 'primary';
   footer.append(cancel, commit);
   tools.append(node('span', 'Zoom'), zoom, panLabel);
   dlg.append(title, intro, tools, frame, coordinates, status, footer);
