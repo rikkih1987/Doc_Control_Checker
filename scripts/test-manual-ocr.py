@@ -87,7 +87,9 @@ with sync_playwright() as p:
         if capture and os.environ.get('DCW_GUIDE_WORK'):
             images=Path(os.environ['DCW_GUIDE_WORK'])/'img'
             images.mkdir(parents=True,exist_ok=True)
+            dlg.get_by_label('Value read from PDF').fill('GROUND FLOOR')
             dlg.screenshot(path=str(images/'manual-ocr.jpg'),type='jpeg',quality=85)
+            dlg.get_by_label('Value read from PDF').fill(value)
         dlg.get_by_role('button',name='Verify value',exact=True).click()
         expect(dlg).to_be_hidden()
     verify('A-0003','WRONG TITLE',capture=True)
