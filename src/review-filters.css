@@ -93,3 +93,20 @@
 .review-filter-empty-title { font-size: 1.12rem; }
 .review-filter-empty p { margin: .25rem 0 .7rem; }
 .review-filter-empty .actions { justify-content: center; }
+
+#quick-review[aria-pressed="true"] {
+  color: #fff;
+  background: #204f65;
+  border-color: #123f50;
+  font-weight: 750;
+}
+.review-quick-banner:not([hidden]) {
+  margin: .55rem .7rem .3rem;
+  padding: .55rem .65rem;
+  border: 1px solid #7d9fae;
+  border-inline-start: .25rem solid #215f78;
+  border-radius: .4rem;
+  background: #ecf5f8;
+  color: #123f50;
+}
+.review-quick-banner p { margin: .2rem 0 0; }

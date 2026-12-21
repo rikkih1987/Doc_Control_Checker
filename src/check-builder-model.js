@@ -1,4 +1,5 @@
-import { checkConfiguredDrawings, checkKinds, fields, filenameComposition, parseDrawingCheck, reviewFields, ruleFieldKey, valueOf } from './checks.js';
+import { checkConfiguredDrawings, checkKinds, drawingRevisionSequence, fields, filenameComposition, parseDrawingCheck, reviewFields, ruleFieldKey, valueOf } from './checks.js';
+import { revisionFormats } from './revision-rules.js';
 import { presenceFields } from './presence-fields.js';
 
 export const newDrawingCheck = () => ({ field: '', kind: 'required', values: [], segments: [] });
@@ -16,6 +17,8 @@ export function checkFormatPreview(segments = []) {
   }).join('');
 }
 export function checkRuleSummary(check) {
+  if (check.kind === 'revisionFormat') return check.revisionFormat.mode === 'fixed' ? revisionFormats[check.revisionFormat.format].label + ' revision format' : 'Revision format by milestone or status';
+  if (check.kind === 'revisionSequence') return 'No skipped revisions (warning only)';
   if (check.kind === 'allowed') return `One of ${check.values.join(', ')}`;
   if (check.kind === 'filenameComposition') return check.filenameParts.map(({field, separator}) =>
     separator + '[' + (fields.find(item => item.id === field)?.label ?? field.slice(7)) + ']').join('') + '.pdf';
@@ -38,6 +41,7 @@ export function checkEvaluationBlocker(check, row) {
   if (check.field === 'pdfPages') return Number.isSafeInteger(row.input?.pages) && row.input.pages > 0 ? '' : 'The PDF page count is unavailable.';
   const filenameProperty = check.field === 'filename' && !check.kind.startsWith('filename');
   if (row.error && !filenameProperty) return 'Extraction failed. Retry this sheet in Review.';
+  if (check.kind === 'revisionSequence') return drawingRevisionSequence(row).reason ?? '';
   if (check.kind.startsWith('filename')) {
     if (row.input.pages !== 1) return 'This check only applies to single-sheet PDFs.';
     if (check.kind === 'filenameComposition') {

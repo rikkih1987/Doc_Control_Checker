@@ -22,7 +22,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   const selection = new Set();
   let applyingBatch = false, deferredWarningCount = 0;
   let quickOrigin = 'issues', quickScopeText = '', drawingQueue = [], drawingIndex = -1;
-  let drawingQueueReady = false;
+  let drawingQueueReady = false, quickFilters = [];
+  const deferControl = ui['review-defer-warnings'];
   const quickButton = ui['quick-review'];
   const countLabel = (n, singular) => `${n} ${singular}${n === 1 ? '' : 's'}`;
   function setQuickButton(count, description) {
@@ -62,7 +63,14 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   filterBar.id = 'review-active-filters';
   filterBar.hidden = true;
   filterBar.append(filterTitle, filterChips, filterSummary, clearFilterBar);
-  byId('search').closest('.review-tools').after(filterBar);
+  const filterTools = byId('search').closest('.review-tools');
+  filterTools.after(filterBar);
+  const quickBanner = cell('div', '', 'review-quick-banner');
+  quickBanner.hidden = true;
+  const quickBannerTitle = cell('strong', 'Quick review is active');
+  const quickBannerText = cell('p', '', 'hint');
+  quickBanner.append(quickBannerTitle, quickBannerText);
+  quickButton.closest('nav').after(quickBanner);
   const filterEmpty = cell('div', '', 'review-filter-empty');
   filterEmpty.id = 'review-filter-empty';
   filterEmpty.hidden = true;
@@ -199,15 +207,16 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     return entries;
   }
   function updateFilterBar(matching, total, unit, groupName) {
-    const entries = mode === 'quick' ? [] : activeFilters();
+    const isQuick = mode === 'quick';
+    const entries = isQuick ? quickFilters : activeFilters();
     if (groupName) entries.push(['issueGroup', groupName]);
     const active = new Set(entries.map(([id]) => id));
     for (const id of Object.keys(reviewFilterLabels)) {
       byId(id === 'query' ? 'search' : id)?.closest('label')?.classList.toggle('review-filter-active', active.has(id));
     }
-    filterBar.hidden = mode === 'quick' || (!entries.length && !total);
-    filterTitle.textContent = entries.length ? 'Active filters' : 'No active filters';
-    clearFilterBar.hidden = !entries.length;
+    filterBar.hidden = !isQuick && !entries.length && !total;
+    filterTitle.textContent = isQuick ? 'Queue filters (locked)' : entries.length ? 'Active filters' : 'No active filters';
+    clearFilterBar.hidden = isQuick || !entries.length;
     filterEmpty.hidden = mode === 'quick' || Boolean(matching) || !entries.length || !total || getBusy();
     if (!filterEmpty.hidden) {
       emptyHeading.textContent = unit.startsWith('issue') ? 'No issues match these filters' : 'No drawings match these filters';
@@ -218,17 +227,17 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       showAll.textContent = unit.startsWith('issue') ? 'Clear filters' : 'Show all drawings';
     }
     if (filterBar.hidden) return;
-    const signature = JSON.stringify(entries);
+    const signature = JSON.stringify([isQuick, entries]);
     if (filterChips.dataset.filters !== signature) {
       filterChips.dataset.filters = signature;
-      filterChips.replaceChildren(...entries.map(([id, value]) => button(`${reviewFilterLabels[id] || 'Group'}: ${value} ×`, () => {
+      filterChips.replaceChildren(...entries.map(([id, value]) => isQuick ? cell('span', `${reviewFilterLabels[id] || 'Group'}: ${value}`, 'review-filter-chip') : button(`${reviewFilterLabels[id] || 'Group'}: ${value} ×`, () => {
         if (id === 'drawingStatus') resetDrawingStatus();
         else if (id !== 'issueGroup') byId(id === 'query' ? 'search' : id).value = filters[id] = defaults[id];
         resetPages(); persist(); repaint();
         (filterBar.hidden ? byId('search') : filterChips.querySelector('button')).focus();
       }, { class: 'review-filter-chip', 'aria-label': `Remove filter: ${reviewFilterLabels[id] || 'Group'}: ${value}` })));
     }
-    const text = `Showing ${matching} of ${total} ${unit}.`;
+    const text = isQuick ? (entries.length ? '' : 'No filters when started.') : `Showing ${matching} of ${total} ${unit}.`;
     if (filterSummary.textContent !== text) filterSummary.textContent = text;
   }
   function showDrawingFilterResults(matching, total) { updateFilterBar(matching, total, total === 1 ? 'drawing' : 'drawings'); }
@@ -305,24 +314,25 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     updatePackageFacet();
     const attention = lastEntries.filter(unresolved);
     const severityCounts = { blocking: 0, warning: 0, skipped: 0 };
-    if (mode === 'drawings') {
+    const view = mode === 'quick' ? quickOrigin : mode;
+    if (view === 'drawings') {
       for (const info of lastMeta.values()) for (const severity of info.severities) severityCounts[severity]++;
     } else {
       for (const entry of attention) severityCounts[entry.severity]++;
     }
-    const summaryButtons = [['', mode === 'drawings' ? 'All drawings' : 'All severities'], ['blocking', 'Blocking'], ['warning', 'Warnings'], ['skipped', 'Skipped']].map(([kind, text]) => {
+    const summaryButtons = [['', view === 'drawings' ? 'All drawings' : 'All severities'], ['blocking', 'Blocking'], ['warning', 'Warnings'], ['skipped', 'Skipped']].map(([kind, text]) => {
       const active = filters.severity === kind;
-      const count = kind ? severityCounts[kind] : mode === 'drawings' ? lastMeta.size : attention.length;
+      const count = kind ? severityCounts[kind] : view === 'drawings' ? lastMeta.size : attention.length;
       const control = button(`${active ? '✓ ' : ''}${text} · ${count}`, () => {
         filters.severity = byId('severity').value = filters.severity === kind ? '' : kind;
         if (mode === 'issues') filters.state = byId('state').value = 'attention';
         resetPages(); persist(); repaint();
         byId('counts').querySelector(`[data-kind="${kind || 'all'}"]`)?.focus();
       }, { 'aria-pressed': String(filters.severity === kind) });
+      control.disabled = mode === 'quick';
       control.dataset.kind = kind || 'all';
       return control;
     });
-    byId('counts').hidden = mode === 'quick';
     byId('counts').replaceChildren(...summaryButtons);
     updateVisibility();
     if (mode === 'issues') renderInbox();
@@ -349,7 +359,9 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       byId('quick-next').textContent = byDrawing ? 'Next drawing' : 'Skip to next issue';
       byId('quick-prev').disabled = getBusy() || (byDrawing ? drawingIndex <= 0 : position.index <= 0);
       byId('quick-next').disabled = getBusy() || (byDrawing ? drawingIndex >= drawingQueue.length : position.index >= position.length);
-      quickButton.disabled = true;
+      quickButton.textContent = '✓ Quick review active · Exit';
+      quickButton.disabled = false;
+      quickBannerText.textContent = `${quickScopeText}. The queue is fixed; exit Quick review to change filters or selections.`;
     }
   }
   function updateVisibility() {
@@ -358,8 +370,12 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       control.setAttribute('aria-pressed', String(id === mode));
       byId(`${id}-pane`).hidden = mode !== id;
     }
-    for (const id of ['group', 'state']) byId(`${id}-label`).hidden = mode === 'drawings';
-    byId('search').closest('.review-tools').hidden = mode === 'quick';
+    const isQuick = mode === 'quick';
+    const view = isQuick ? quickOrigin : mode;
+    for (const id of ['group', 'state']) byId(`${id}-label`).hidden = view === 'drawings';
+    for (const control of filterTools.querySelectorAll('input, select, button')) control.disabled = isQuick;
+    deferControl.disabled = isQuick;
+    quickBanner.hidden = !isQuick;
     ui.workspace.dataset.reviewMode = mode;
   }
   function setMode(next) { if (mode === 'quick' && next !== mode) resetQuickCheck(); mode = next; repaint(); }
@@ -440,8 +456,15 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   byId('drawings-tab').addEventListener('click', () => setMode('drawings'));
   byId('defer-warnings').addEventListener('change', () => repaint());
   quickButton.addEventListener('click', () => {
-    if (mode === 'quick' || getBusy()) return;
+    if (mode === 'quick') { exitQuickReview(); return; }
+    if (getBusy()) return;
     quickOrigin = mode;
+    quickFilters = activeFilters();
+    if (mode === 'issues' && group !== null) {
+      const groupName = byId('groups').querySelector('[aria-pressed="true"]')?.textContent
+        .replace(/ · \d+$/, '');
+      if (groupName) quickFilters.push(['issueGroup', groupName]);
+    }
     deferredWarningCount = 0;
     if (mode === 'drawings') {
       const scope = quickReviewScope(getQuickDrawings(), item => item.selected, item => item.available, item => item.key);
@@ -463,10 +486,11 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     byId('quick-note').tabIndex = -1;
     byId('quick-note').focus({ preventScroll: true });
   });
-  byId('quick-back').addEventListener('click', () => {
+  function exitQuickReview() {
     setMode(quickOrigin);
-    quickButton.focus();
-  });
+    (quickButton.disabled ? byId(quickOrigin + '-tab') : quickButton).focus();
+  }
+  byId('quick-back').addEventListener('click', exitQuickReview);
   byId('quick-prev').addEventListener('click', () => quickOrigin === 'drawings' ? changeQuickDrawing(-1) : moveQueue(-1));
   byId('quick-next').addEventListener('click', () => quickOrigin === 'drawings' ? changeQuickDrawing(1) : moveQueue(1));
   byId('issue-prev').addEventListener('click', () => { issuePage--; renderInbox(); });

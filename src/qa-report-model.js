@@ -137,7 +137,9 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], prio
       });
     }
     if (byIndex.has('other')) model.cells.other=best(byIndex.get('other').map(issue => include('other',issue)));
-    model.status=row.error ? 'unchecked' : best([...Object.values(model.cells),...(configured.length ? [] : ['unchecked'])]);
+    const requiredView = Object.entries(model.cells).flatMap(([key,state]) =>
+      state === 'unchecked' && configured[key]?.kind === 'revisionSequence' ? [] : [state]);
+    model.status=row.error ? 'unchecked' : best(requiredView);
     stats[model.status]++;
     return model;
   });

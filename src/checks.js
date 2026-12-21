@@ -4,6 +4,7 @@ import { numberSegmentIssue, parseNumberSegments } from './number-format.js';
 import { presenceFields } from './presence-fields.js';
 import { parseReferenceMapping } from './reference-mapping.js';
 import { pdfPaperSize, pdfSizeLabel, sizeCheck } from './sheet-size.js';
+import { parseRevisionFormat, revisionFormatResult, revisionSequenceResult } from './revision-rules.js';
 import { fieldColour, isCustomField } from './layout-fields.js';
 
 export const fields = [
@@ -36,6 +37,7 @@ export const metadataFields = [
   ...presenceFields,
 ];
 export const checkKinds = {
+  revisionFormat: 'Revision format', revisionSequence: 'Warn if a revision was skipped',
   exists: 'Exists', required: 'Has a value', allowed: 'Equals an allowed value', mask: 'Matches a format mask',
   segments: 'Matches a segmented format', titlePattern: 'Matches a title pattern', unique: 'Is unique in the drawing set',
   filenameNumber: 'Matches the drawing number in the title block',
@@ -52,7 +54,8 @@ const fileStem = value => canonical(value).replace(/\.PDF$/, '');
 export function checkOptions(field) {
   if (field === 'pdfPages') return [['singlePage', checkKinds.singlePage]];
   return Object.entries(checkKinds).filter(([kind]) =>
-    !['singlePage','exists', 'unique', 'titlePattern', 'filenameNumber', 'filenameRevision', 'filenameComposition', 'printedSize', 'historyRevision'].includes(kind) ||
+    !['revisionFormat','revisionSequence','singlePage','exists', 'unique', 'titlePattern', 'filenameNumber', 'filenameRevision', 'filenameComposition', 'printedSize', 'historyRevision'].includes(kind) ||
+    ['revisionFormat','revisionSequence'].includes(kind) && field === 'revision' ||
     kind === 'exists' && presenceFields.some(item => item.id === field) ||
     kind === 'unique' && field === 'number' || kind === 'titlePattern' && field === 'title' ||
     ['filenameNumber', 'filenameRevision', 'filenameComposition'].includes(kind) && field === 'filename' ||
@@ -79,6 +82,7 @@ export function parseDrawingCheck(check) {
   }
   const segments = kind === 'segments' ? parseNumberSegments(check.segments) : [];
   if (kind === 'segments' && !segments.length) throw new Error('Add at least one segment to build the format.');
+  if (kind === 'revisionFormat') return { field, kind, values, segments, revisionFormat:parseRevisionFormat(check.revisionFormat, isRuleField) };
   if (kind === 'filenameComposition') {
     if (!Array.isArray(check.filenameParts) || check.filenameParts.length < 2 || check.filenameParts.length > 12) {
       throw new Error('Choose between 2 and 12 drawing fields for the filename.');
@@ -154,6 +158,7 @@ export function singlePageIssue(pageCount) {
 
 export function testDrawingCheck(check, value) {
   if (check.kind === 'singlePage') return singlePageIssue(Number(value));
+  if (check.kind === 'revisionFormat' || check.kind === 'revisionSequence') return 'Use the revision-specific sample controls or test extracted drawings.';
   const text = check.field === 'filename' ? fileStem(value) : canonical(value);
   if (['exists', 'unique', 'filenameNumber', 'filenameRevision', 'filenameComposition', 'printedSize', 'historyRevision'].includes(check.kind)) {
     return 'Run this check on a PDF or drawing set to test it against the other drawing values.';
@@ -193,16 +198,18 @@ export function ocrSuggestion(text, id, rules) {
   return candidates.size === 1 ? [...candidates][0] : '';
 }
 
-export function parseRevisionHistory(text, order) {
+export function parseRevisionHistory(text, order, includePrevious = false) {
   const rows = String(text ?? '').split(/\r?\n/).flatMap(line => {
     const match = line.trim().match(/^([A-Z0-9][A-Z0-9.-]{0,11})(?:\s+|$)(.*)$/i);
     if (!match || /^(REV|REVISION|DATE|DESCRIPTION|ISSUED|FOR)$/i.test(match[1])) return [];
     // Require a digit in a code or a single-letter code to avoid treating table headings as revisions.
-    if (!/\d/.test(match[1]) && match[1].length !== 1) return [];
+    if (!/\d/.test(match[1]) && match[1].length !== 1 && !/^RL$/i.test(match[1])) return [];
     const date = match[2].match(/\b(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})\b/)?.[0] ?? '';
     return [{ revision: match[1], date, description: match[2].replace(date || /^$/, '').trim() }];
   });
-  return order === 'bottom' ? rows.at(-1) : rows[0];
+  const latest = order === 'bottom' ? rows.at(-1) : rows[0];
+  const earlier = order === 'bottom' ? rows.at(-2) : rows[1];
+  return includePrevious && latest && earlier ? { ...latest, previousRevision:earlier.revision } : latest;
 }
 
 export function filenameCheck(name, rules) {
@@ -249,8 +256,14 @@ export function filenameComposition(row, check) {
   };
 }
 
+export function drawingRevisionSequence(row, previous = row.previous) {
+  const current = valueOf(row, 'revision'), history = row.history;
+  const previousRevision = previous?.revision || (canonical(history?.revision) === canonical(current) ? history?.previousRevision : '');
+  return revisionSequenceResult(current, previousRevision);
+}
+
 const drawingCheckSources = ['filenameNumber', 'filenameRevision', 'filenameComposition'];
-export function checkConfiguredDrawings(rows, rules, { only, annotate = false } = {}) {
+export function checkConfiguredDrawings(rows, rules, { only, annotate = false, previousByNumber } = {}) {
   const checks = only ? [only] : rules.drawingChecks ?? [];
   const counts = new Map();
   if (checks.some(check => check.kind === 'unique')) {
@@ -285,6 +298,13 @@ export function checkConfiguredDrawings(rows, rules, { only, annotate = false } 
         return result.matches ? [] : [stamp({ field: id, text, group, blocking: true, observed: result.observed, expected: result.expected })];
       }
       if (drawingCheckSources.includes(check.kind)) return filenameIssues(row, rules, check.kind === 'filenameRevision').map(stamp);
+      if (check.kind === 'revisionFormat' || check.kind === 'revisionSequence') {
+        const format = check.kind === 'revisionFormat';
+        const previous = previousByNumber ? previousByNumber.get(canonical(valueOf(row, 'number'))) ?? null : row.previous;
+        const result = format ? revisionFormatResult(check.revisionFormat, value, sources.get(check.revisionFormat.source)?.value) :
+          drawingRevisionSequence(row, previous);
+        return result.issue ? [stamp({ field:id, group, text:result.issue, blocking:format, observed:value, expected:result.expected })] : [];
+      }
       let failure = '';
       let blocking = true;
       if (check.kind === 'exists') {
@@ -313,8 +333,8 @@ export function checkConfiguredDrawings(rows, rules, { only, annotate = false } 
 }
 
 export function checkRegister(rows, rules, baseline, previousPack) {
-  const configured = checkConfiguredDrawings(rows, rules, {annotate:true});
   const prior = new Map((baseline ?? []).map(row => [canonical(row.number), row]));
+  const configured = checkConfiguredDrawings(rows, rules, {annotate:true, previousByNumber:prior});
   const seen = new Set();
   for (const [index, row] of rows.entries()) {
     const issues = [...configured[index]];

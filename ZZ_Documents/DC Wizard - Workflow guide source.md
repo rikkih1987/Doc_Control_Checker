@@ -23,6 +23,15 @@ Checks determine which issues reviewers see. A new profile starts without checks
 > **Worked examples:** Paste `S-2000-A100.5.0` to draft the number format. Manually add the optional A suffix or the S-specific 1000–2000 range if your project requires it. Paste `Level 02 – General Arrangement` to draft a title prefix. Keep the proposed description, edit the list, or choose **Any non-empty description**.
 
 
+# Check revisions
+
+1. **Set the format.** In **Drawing checks → Add check → Revision → Revision format**, choose a fixed format or the field that holds the milestone or status. Enter the exact printed values that select each format.
+2. **Test a valid and invalid revision.** Pre-Final IFC: `0.1`, `0.10`; Final IFC onwards: `1`, `10`; Redline: `RL`, `RL1`. Values such as `0.01`, `01` and `RL01` fail. A blank or unrecognised stage is flagged, not guessed.
+3. **Add a sequence warning separately.** Choose **Warn if a revision was skipped**. A previous `0.1` and current `0.3` warn about `0.2`. It uses the previous drawing set or the previous row in mapped revision history. Without a reliable previous revision in the same format it is not checked, not a blocker.
+4. **Save check**, then **Apply project rules**. Save or publish the profile to reuse the rules.
+
+{img revision-format|The actual Revision format editor, with the stage field and exact values that choose each scheme.}
+
 # Build a PDF filename check
 
 Check the filename against the actual values DC Wizard reads from that PDF, not just a pattern that could match the wrong drawing.
@@ -68,7 +77,7 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 Quick review uses your selection or filters, not just the current page.
 
 1. **Find the right work.** Select **Blocking** or **Warnings** to filter the current **Issues** or **Drawings** view. The tick, **Active filters** bar and result count show what’s in view. Remove one filter with **×**, or use **Clear filters**. In **Drawings**, expand a row or customise the grid with **Columns**.
-2. **Start Quick review.** Tick rows to review the selection in this view, or leave them unticked to review all filtered results. The button shows the count. **Issues** steps through checks; **Drawings** steps through PDFs, including clean sheets. **Skip open warnings** leaves them unchanged. **Back to Issues / Drawings** returns to the list.
+2. **Start Quick review.** Tick rows to review the selection in this view, or leave them unticked to review all filtered results. The button shows the count. While active, filters stay visible but locked. Select **Quick review active · Exit** to change them. **Issues** steps through checks; **Drawings** steps through PDFs, including clean sheets. **Skip open warnings** leaves them unchanged. **Back to Issues / Drawings** returns to the list.
 3. **Inspect and decide.** Correct the PDF value, reject, or **Approve exception** with a reason. **Review all similar…** previews equivalent issues before a batch decision.
 4. **Confirm separately.** Use **Mark drawing reviewed** on a clean sheet. Resolve skips and check **Drawing set readiness** before export. Use **Retry package scans** for grouping failures; drawing decisions stay unchanged.
 5. **Save or export.** Use **Export QA report** to send findings; use **Export failed or rejected CSV** in Issues when a data import needs them. **Manage exports** changes export columns only. Use **Save review backup** to reopen your work.

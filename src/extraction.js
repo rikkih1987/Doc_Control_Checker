@@ -366,8 +366,8 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
   let history = null;
   if (boxes.history) {
     const mode = template.fields?.find(field => field.id === 'history')?.readMode;
-    const native = mode === 'ocr' ? null : parseRevisionHistory(readRegion(items, boxes.history), historyOrder);
-    const shx = ['ocr', 'text'].includes(mode) ? null : parseRevisionHistory(readRegion(shxItems, boxes.history), historyOrder);
+    const native = mode === 'ocr' ? null : parseRevisionHistory(readRegion(items, boxes.history), historyOrder, true);
+    const shx = ['ocr', 'text'].includes(mode) ? null : parseRevisionHistory(readRegion(shxItems, boxes.history), historyOrder, true);
     if (native || shx) {
       history = { ...(native ?? shx), source: native ? 'PDF text' : 'SHX comment' };
     } else if (mode === 'text') {
@@ -375,8 +375,8 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
     } else {
       try {
         const ocr = await readCrop(page, boxes.history, 'history', await whileDrawingActive(signal,getOcr),
-          text => Boolean(parseRevisionHistory(text, historyOrder)), undefined, signal);
-        const parsed = parseRevisionHistory(ocr.text, historyOrder);
+          text => Boolean(parseRevisionHistory(text, historyOrder, true)), undefined, signal);
+        const parsed = parseRevisionHistory(ocr.text, historyOrder, true);
         history = parsed ? { ...parsed, source: `OCR · ${Math.round(ocr.confidence)}%`, ocrAgreement: ocr.ocrAgreement } :
           { source: 'OCR could not read a revision row' };
       } catch (error) {

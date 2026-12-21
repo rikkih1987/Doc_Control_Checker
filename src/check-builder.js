@@ -1,6 +1,7 @@
 import { canonical, checkOptions, isRuleField, metadataFields, parseDrawingCheck, testDrawingCheck, valueOf } from './checks.js';
 import { checkFormatPreview, checkRuleSummary, drawingCheckKey, drawingCheckSetup, evaluateDraftCheck, newDrawingCheck, sampleCheckKinds } from './check-builder-model.js';
 import { draftFromExamples, exampleFields, exampleLines, maxExampleCount } from './check-examples.js';
+import { revisionFormats, revisionFormatResult, revisionSequenceResult } from './revision-rules.js';
 import { editNumberSegments } from './number-format-editor.js';
 
 export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields, getRows, getLayouts, isBusy, changed, openMapping, canTestSetup, readSetup }) {
@@ -102,9 +103,10 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     const root = byId('pack-result');
     root.hidden = !pack;
     if (!pack) { root.replaceChildren(); return; }
-    const counts = cell('p', `${pack.passed} passed · ${pack.failed.length} failed · ${pack.notEvaluated.length} not evaluated`, 'check-pack-counts');
+    const warnings = draft.kind === 'revisionSequence';
+    const counts = cell('p', `${pack.passed} passed · ${pack.failed.length} ${warnings ? 'warnings' : 'failed'} · ${pack.notEvaluated.length} not evaluated`, 'check-pack-counts');
     counts.setAttribute('role', 'status');
-    const failures = button(`Failed (${pack.failed.length})`, () => choose('failed'), { 'aria-pressed': String(packType === 'failed') });
+    const failures = button(`${warnings ? 'Warnings' : 'Failed'} (${pack.failed.length})`, () => choose('failed'), { 'aria-pressed': String(packType === 'failed') });
     const skipped = button(`Not evaluated (${pack.notEvaluated.length})`, () => choose('notEvaluated'),
       { 'aria-pressed': String(packType === 'notEvaluated') });
     failures.disabled = !pack.failed.length;
@@ -281,6 +283,81 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     return panel;
   }
 
+  function renderRevisionFormat() {
+    const panel = cell('div', '', 'stack');
+    const config = draft.revisionFormat ??= { mode:'field', source:'status', stages:{} };
+    const heading = cell('label', 'How to choose the revision format', 'stack');
+    const mode = document.createElement('select');
+    mode.add(new Option('Use a mapped milestone or issue status', 'field'));
+    mode.add(new Option('Use one format for every drawing in this profile', 'fixed'));
+    mode.value = config.mode;
+    mode.addEventListener('change', () => {
+      draft.revisionFormat = mode.value === 'fixed' ? { mode:'fixed', format:'decimal' } :
+        { mode:'field', source:'status', stages:{} };
+      stale(); drawEditor();
+      byId('inputs').querySelector('[data-revision-mode]')?.focus();
+    });
+    mode.dataset.revisionMode = '';
+    heading.append(mode); panel.append(heading);
+    if (config.mode === 'fixed') {
+      const label = cell('label', 'Revision format to require', 'stack');
+      const input = document.createElement('select');
+      for (const [id, style] of Object.entries(revisionFormats)) input.add(new Option(style.label + ' (' + style.example + ')', id));
+      input.value = config.format;
+      input.addEventListener('change', () => { config.format = input.value; stale(); });
+      label.append(input); panel.append(label);
+    } else {
+      const label = cell('label', 'Mapped milestone or issue-status field', 'stack');
+      const source = document.createElement('select');
+      const entries = [...labels()].filter(([id]) => isRuleField(id) && id !== 'revision');
+      source.add(new Option('Choose a drawing field', ''));
+      for (const [id, label] of entries) source.add(new Option(label, id));
+      if (config.source && !entries.some(([id]) => id === config.source)) source.add(new Option('Unavailable: ' + config.source, config.source));
+      source.value = config.source;
+      source.addEventListener('change', () => { config.source = source.value; stale(); });
+      label.append(source); panel.append(label,
+        cell('p', 'Enter the exact values printed on your drawings, separated by commas. A blank or unrecognised stage is flagged, not guessed.', 'hint'));
+      config.stages ??= {};
+      for (const [id, style] of Object.entries(revisionFormats)) {
+        const label = cell('label', style.label + ' stage values', 'stack');
+        const input = document.createElement('input');
+        input.value = (config.stages[id] ?? []).join(', ');
+        input.placeholder = id === 'whole' ? 'e.g. Final IFC, As built' : 'e.g. ' + style.label;
+        input.addEventListener('input', () => { config.stages[id] = input.value.split(','); stale(); });
+        label.append(input, cell('small', 'Allows ' + style.example, 'hint')); panel.append(label);
+      }
+    }
+    panel.append(cell('p', 'No leading zeros in the sequence: 0.01, 01 and RL01 fail. Use a separate sequence check to flag gaps.', 'hint'));
+    return panel;
+  }
+
+  function drawRevisionTestControls(controls) {
+    const addSample = label => {
+      const caption = cell('label', label, 'stack');
+      const input = document.createElement('input');
+      caption.append(input); controls.push(caption);
+      return input;
+    };
+    const current = addSample('Sample revision');
+    const sequence = draft.kind === 'revisionSequence';
+    const context = sequence ? addSample('Previous revision') :
+      draft.revisionFormat.mode === 'field' ? addSample('Sample milestone or status') : null;
+    const run = () => {
+      try {
+        const rule = parseDrawingCheck(draft);
+        const result = sequence ? revisionSequenceResult(current.value, context.value) :
+          revisionFormatResult(rule.revisionFormat, current.value, context?.value);
+        byId('feedback').textContent = result.reason ? 'Not checked. ' + result.reason :
+          result.issue ? (sequence ? 'Warning. ' : 'Fail. ') + result.issue : 'Pass.';
+        if (!result.reason) sessionTest ||= 'Sample tested';
+      } catch (err) { byId('feedback').textContent = err.message; }
+    };
+    for (const input of [current, context].filter(Boolean)) {
+      input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); run(); } });
+    }
+    controls.push(button('Run sample test', run));
+  }
+
   function drawEditor() {
     const options = checkOptions(draft.field);
     byId('kind').replaceChildren(...options.map(([id, label]) => new Option(label, id)));
@@ -291,6 +368,8 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     if (exampleFields.has(draft.field)) parts.push(renderExampleControls());
     if (draft.kind === 'filenameComposition') parts.push(renderFilenameComposition());
     if (draft.kind === 'titlePattern') parts.push(renderTitlePattern());
+    if (draft.kind === 'revisionFormat') parts.push(renderRevisionFormat());
+    if (draft.kind === 'revisionSequence') parts.push(cell('p', 'Compares against the matching drawing from the previous drawing set, or the previous row in mapped revision history if the latest row agrees with the title block. A gap within the same format warns; it does not block. If no comparison is possible, the check is not evaluated.', 'hint'));
     const setup = drawingCheckSetup(draft, getLayouts());
     if (setup) {
       const hint = cell('div', '', 'check-mapping-note');
@@ -322,7 +401,8 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     }
     byId('inputs').replaceChildren(...parts);
     const testControls = [];
-    if (draft.field && sampleCheckKinds.has(draft.kind)) {
+    if (['revisionFormat','revisionSequence'].includes(draft.kind)) drawRevisionTestControls(testControls);
+    else if (draft.field && sampleCheckKinds.has(draft.kind)) {
       const input = document.createElement('input');
       input.type = 'text';
       const caption = cell('label', 'Sample value', 'stack');
@@ -425,6 +505,9 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
       const rule = parseDrawingCheck(draft);
       if (rule.kind === 'filenameComposition' && rule.filenameParts.some(part => !labels().has(part.field))) {
         throw new Error('Choose drawing fields that are available in this profile.');
+      }
+      if (rule.kind === 'revisionFormat' && rule.revisionFormat.mode === 'field' && !labels().has(rule.revisionFormat.source)) {
+        throw new Error('Choose a mapped milestone or issue-status field that is available in this profile.');
       }
       if (!labels().has(rule.field)) throw new Error('Choose a field that is available in this profile.');
       const signature = drawingCheckKey(rule);

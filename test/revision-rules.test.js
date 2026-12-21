@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkOptions, checkRegister, parseDrawingCheck, parseRevisionHistory, parseRules } from '../src/checks.js';
+import { checkEvaluationBlocker, evaluateDraftCheck } from '../src/check-builder-model.js';
+import { submissionBlockers } from '../src/project-register.js';
+import { makeQaReport } from '../src/qa-report-model.js';
+import { revisionFormatResult, revisionSequenceResult } from '../src/revision-rules.js';
+
+const seq = {field:'revision',kind:'revisionSequence'};
+const stages = {decimal:['Pre-IFC','Tender'], whole:['Final IFC','As built'], redline:['Redline']};
+const format = {field:'revision',kind:'revisionFormat',revisionFormat:{mode:'field',source:'status',stages}};
+const drawing = (revision,status,history) => ({
+  input:{name:'A-001.pdf',pages:1,hash:'a'.repeat(64)}, number:1, history,
+  values:{number:{value:'A-001'}, revision:{value:revision}, status:{value:status}},
+});
+const rules = parseRules({drawingChecks:[format,seq]});
+const emptyReadiness = { missingPdfs:[], coverage:{failed:0} };
+const blockers = rows => submissionBlockers({rows,rules,readiness:emptyReadiness,expected:['A-001.pdf']});
+
+test('revision-only check kinds, exact format matching, case normalization and no leading zero', () => {
+  assert.ok(checkOptions('revision').some(([id]) => id === 'revisionFormat'));
+  assert.ok(!checkOptions('title').some(([id]) => id === 'revisionFormat'));
+  const test = (value, stage) => revisionFormatResult(rules.drawingChecks[0].revisionFormat,value,stage).issue;
+  for (const [stage, valid, invalid] of [
+    [' pre-ifc ', ['0.1','0.10','0.1000000000000000000'], ['0.0','0.01','0.1ABC','1','0.1.1']],
+    ['FINAL IFC', ['1','20'], ['0','01','1.0','-1','RL1']],
+    ['Redline', ['RL','rl1','RL10'], ['RL0','RL01','RL-1','RL 1','RLA']],
+  ]) {
+    for (const value of valid) assert.equal(test(value, stage), '');
+    for (const value of invalid) assert.ok(test(value, stage));
+  }
+  assert.match(test('0.2','unknown'), /No revision format/);
+  assert.match(test('0.2',''), /blank/);
+  const fixed = parseDrawingCheck({...format,revisionFormat:{mode:'fixed',format:'whole'}});
+  assert.equal(revisionFormatResult(fixed.revisionFormat,'12').issue,'');
+  assert.throws(() => parseDrawingCheck({...format,revisionFormat:{...format.revisionFormat,stages:{...stages,whole:[' tender ']}}}),/more than one/);
+  assert.deepEqual(parseRules(JSON.parse(JSON.stringify(rules))),rules);
+});
+test('uses mapped custom milestones or reviewer corrections, never substitutes an unrecognised status', () => {
+  const customRules = parseRules({drawingChecks:[{...format,revisionFormat:{...format.revisionFormat,source:'custom:MILESTONE'}}]});
+  const row=drawing('01','IFC');
+  row.template={fields:[{id:'field-11111111-1111-4111-8111-111111111111',label:'Milestone'}]};
+  row.values['field-11111111-1111-4111-8111-111111111111']={value:'Pre-IFC',override:'Final IFC'};
+  checkRegister([row],customRules);
+  assert.equal(row.issues[0].blocking,true);
+  assert.match(row.issues[0].expected,/Final IFC/);
+});
+test('makes a gap a nonblocking warning and uses integer ordinals inside the same series', () => {
+  const row=drawing('0.3','Pre-IFC');
+  checkRegister([row],rules,[{number:'A-001',revision:'0.1'}]);
+  assert.deepEqual(row.issues.map(({blocking,expected,qaCheck})=>[blocking,expected,qaCheck]), [[false,'0.2',1]]);
+  assert.deepEqual(blockers([row]),[]);
+  assert.equal(revisionSequenceResult('0.10','0.9').issue,undefined);
+  assert.equal(revisionSequenceResult('0.11','0.9').expected,'0.10');
+  assert.equal(revisionSequenceResult('RL3','RL').expected,'RL1');
+  assert.equal(revisionSequenceResult('10000000000000000003','10000000000000000001').expected,'10000000000000000002');
+  assert.ok(revisionSequenceResult('1','0.10').reason);
+  assert.equal(evaluateDraftCheck(seq,[row]).failed.length,1);
+});
+test('reads bare RL and supports both history orders without guessing when latest does not match', () => {
+  const a='REV DATE DESCRIPTION\nRL 2026-12-21 Redline\n2 2026-12-20 IFC';
+  assert.equal(parseRevisionHistory(a,'top').revision,'RL');
+  assert.equal(parseRevisionHistory(a,'top',true).previousRevision,'2');
+  assert.equal(parseRevisionHistory(a.split('\n').reverse().join('\n'),'bottom',true).revision,'RL');
+  const row = drawing('0.3','Tender',parseRevisionHistory('0.3 2026-12-21 Issue C\n0.1 2026-12-20 Issue A','top',true));
+  checkRegister([row],rules);
+  assert.equal(row.issues[0].expected,'0.2');
+  checkRegister([row],rules,[{number:'A-001',revision:'0.2'}]);
+  assert.equal(row.issues.length,0);
+  row.history.revision='0.4'; checkRegister([row],rules);
+  assert.ok(checkEvaluationBlocker(seq,row));
+  assert.equal(row.issues.length,0);
+  assert.equal(evaluateDraftCheck(seq,[row]).notEvaluated.length,1);
+  assert.deepEqual(blockers([row]),[]);
+  const {report}=makeQaReport({rows:[row],rules,coverage:{},getEvidence:()=>({})});
+  assert.equal(report.rows[0].cells[1],'unchecked');
+  assert.equal(report.rows[0].status,'pass');
+});

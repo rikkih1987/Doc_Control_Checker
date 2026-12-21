@@ -173,7 +173,7 @@ const stepHelp = {
     'Use Export QA report to share an offline Action list and Drawing register with highlighted PDF crops. Export data CSV is optional for importing results elsewhere.',
     'Select a value or a flagged check to see its evidence. Printed size comes from the mapped title block. PDF size comes from the page dimensions.',
     'If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract.',
-    'Group by check or use Quick review for repeated issues. Approve exception records why one issue is acceptable; Mark drawing reviewed records completion for the whole drawing.',
+    'Group by check or use Quick review for repeated issues. Quick review locks the starting queue; the filter controls stay visible but cannot be changed until you exit. Approve exception records why one issue is acceptable; Mark drawing reviewed records completion for the whole drawing.',
     'Active filters appear as removable labels. In Drawings, expand the arrow beside the drawing number to see the full fields, source PDF and checks.',
     'In Drawings, use Columns to show, hide or reorder on-screen fields. Manage exports controls register exports separately.',
     'OCR confidence comes from the text reader. A reference-match percentage describes visual similarity for a key plan or north arrow.',
