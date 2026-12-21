@@ -1,3 +1,4 @@
+import { checkDependencies, ocrDependencyState } from './ocr-review.js';
 import { parseDrawingPackages } from './drawing-packages.js';
 import { canonical, drawingNumberKey } from './drawing-identity.js';
 import { numberSegmentIssue, parseNumberSegments } from './number-format.js';
@@ -263,6 +264,13 @@ export function drawingRevisionSequence(row, previous = row.previous) {
 }
 
 const drawingCheckSources = ['filenameNumber', 'filenameRevision', 'filenameComposition'];
+export function drawingCheckReadState(check, row, sources) {
+  if (!row.pendingOcr?.length && !row.template) return null;
+  const fields = sources ? null : reviewFields(row.template);
+  const ids = checkDependencies(check).map(key => sources?.get(key)?.id ?? fields?.find(field=>ruleFieldKey(field) === key)?.id ?? key);
+  return ocrDependencyState(row,ids);
+}
+
 export function checkConfiguredDrawings(rows, rules, { only, annotate = false, previousByNumber } = {}) {
   const checks = only ? [only] : rules.drawingChecks ?? [];
   const counts = new Map();
@@ -290,6 +298,8 @@ export function checkConfiguredDrawings(rows, rules, { only, annotate = false, p
       const { id, label, value } = sources.get(check.field) ??
         { id: check.field, label: check.field.slice(7), value: '' };
       const group = `${label} · ${checkKinds[check.kind]}`;
+      const readState = drawingCheckReadState(check,row,sources);
+      if (readState) return readState.pending ? [] : [stamp({field:readState.id,group,text:'Not checked. '+readState.reason,blocking:false})];
       if (check.kind === 'filenameComposition') {
         if (row.input.pages !== 1) return [];
         const result = filenameComposition(row, check);
@@ -352,7 +362,7 @@ export function checkRegister(rows, rules, baseline, previousPack) {
     const previous = prior.get(number);
     const changes = previous ? ['revision', 'title', 'status'].filter(id => previous[id] !== undefined &&
       canonical(previous[id]) !== canonical(valueOf(row, id))) : [];
-    row.comparison = !baseline || !number ? '' : !previous ? (previousPack?.ambiguous.has(number) || previousPack?.unread ? 'Prior match uncertain' : 'New') : changes.includes('revision') ? 'Revised'
+    row.comparison = !baseline || !number || row.pendingOcr?.length ? '' : !previous ? (previousPack?.ambiguous.has(number) || previousPack?.unread ? 'Prior match uncertain' : 'New') : changes.includes('revision') ? 'Revised'
       : changes.length ? (previous.revision === undefined ? 'Changed' : 'Changed without revision') : 'Unchanged';
     if (number) seen.add(number);
     if (row.comparison === 'Changed without revision') {

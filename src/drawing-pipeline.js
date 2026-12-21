@@ -3,53 +3,127 @@
 export const deferDrawingOcr = new Error('Drawing needs OCR');
 export const requireDrawingOcr = () => { throw deferDrawingOcr; };
 
+function fifo() {
+  let entries = [], head = 0;
+  return {
+    get length() { return entries.length - head; },
+    push(entry) { entries.push(entry); },
+    take() {
+      if (head >= entries.length) return undefined;
+      const entry = entries[head];
+      entries[head++] = undefined;
+      if (head === entries.length) this.clear();
+      return entry;
+    },
+    drain() {
+      const remaining = entries.slice(head);
+      this.clear();
+      return remaining;
+    },
+    clear() { entries = []; head = 0; },
+  };
+}
+
 export function createDrawingPipeline({ signal, probe, recognise, complete, changed = () => {}, slowLimit = 1 }) {
-  const slow = [];
-  const active = new Set();
-  let probeCount = 0, head = 0, fatal, accepting = true;
-  let wake = () => {};
+  const required = [fifo(),fifo()], optional = [fifo(),fifo()];
+  const active = new Map(), waiters = new Set();
+  const limit = slowLimit === 2 ? 2 : 1;
+  let probeCount = 0, activeRequired = 0, sequence = 0;
+  let fatal, hasFatal = false, accepting = true, predicate = null;
+  const stopped = () => hasFatal || Boolean(signal?.aborted);
+  const size = queue => queue[0].length + queue[1].length;
+  const wake = () => {
+    for (const resolve of waiters) resolve();
+    waiters.clear();
+  };
   function status() {
-    changed({ text:probeCount, ocrActive:active.size, ocrWaiting:slow.length - head });
+    changed({ text:probeCount, ocrActive:active.size, ocrWaiting:size(required) + size(optional) });
     wake();
   }
+  function isPriority(job) {
+    return predicate?.(job) === true;
+  }
+  function enqueue(job, isOptional) {
+    (isOptional ? optional : required)[isPriority(job) ? 0 : 1].push({job, isOptional, order:sequence++});
+  }
+  function clear() {
+    for (const queue of [...required,...optional]) queue.clear();
+  }
+  function fail(error) {
+    if (!hasFatal && !signal?.aborted) {
+      hasFatal = true;
+      fatal = error;
+    }
+  }
   function pump() {
-    if (fatal || signal?.aborted) { slow.length = head = 0; }
-    while (!fatal && !signal?.aborted && active.size < slowLimit && head < slow.length) {
-      const job = slow[head++];
-      const task = Promise.resolve().then(() => recognise(job)).then(result => {
-        if (result != null && !signal?.aborted && !fatal) complete(result);
-      }).catch(error => { if (!signal?.aborted) fatal ??= error; }).finally(() => {
-        active.delete(task);
+    if (stopped()) clear();
+    for (let lane = 0; lane < limit && !stopped(); lane++) {
+      if (active.has(lane)) continue;
+      // Do not spend an idle lane on grouping while any text probe can still
+      // discover required OCR, or while title-block OCR is in flight.
+      const entry = required[0].take() ?? required[1].take() ??
+        (!accepting && !probeCount && !activeRequired ? optional[0].take() ?? optional[1].take() : undefined);
+      if (!entry) break;
+      active.set(lane, entry);
+      if (!entry.isOptional) activeRequired++;
+      void Promise.resolve().then(() => {
+        if (!stopped()) return recognise(entry.job, lane);
+      }).then(result => {
+        if (result == null || stopped()) return;
+        if (typeof result === 'object' && Object.hasOwn(result, 'followUp')) {
+          if (result.row != null) complete(result.row);
+          if (!stopped() && result.followUp != null) enqueue(result.followUp, true);
+        } else complete(result);
+      }).catch(fail).finally(() => {
+        active.delete(lane);
+        if (!entry.isOptional) activeRequired--;
         pump();
       });
-      active.add(task);
     }
-    if (head === slow.length) { slow.length = head = 0; }
     status();
   }
+  function prioritize(match) {
+    if (stopped()) return;
+    predicate = typeof match === 'function' ? match : null;
+    for (const [high, normal] of [required,optional]) {
+      const entries = [...high.drain(), ...normal.drain()].sort((a,b) => a.order-b.order);
+      for (const entry of entries) (isPriority(entry.job) ? high : normal).push(entry);
+    }
+    pump();
+  }
   async function submit(job) {
-    if (!accepting || signal?.aborted || fatal) return;
+    if (!accepting || stopped()) return;
     probeCount++;
     status();
     try {
       const result = await probe(job);
-      if (signal?.aborted || fatal) return;
-      if (result.row != null) complete(result.row);
-      if (result.next) { slow.push(result.next); pump(); }
+      if (stopped()) return;
+      if (result?.row != null) complete(result.row);
+      if (!stopped() && result?.next != null) enqueue(result.next, result.next.optional === true);
     } catch (error) {
-      if (!signal?.aborted) { fatal ??= error; pump(); throw error; }
+      if (!signal?.aborted) {
+        fail(error);
+        throw error;
+      }
     } finally {
       probeCount--;
-      status();
+      pump();
     }
   }
   async function finish() {
     accepting = false;
-    pump();
-    while (probeCount || active.size || (!fatal && !signal?.aborted && head < slow.length)) {
-      await new Promise(resolve => { wake = resolve; });
+    try {
+      pump();
+      // After abort/fatal, ignore late probe/worker results even if an
+      // underlying operation never returns. The caller owns worker cleanup.
+      while (!stopped() && (probeCount || active.size || size(required) || size(optional))) {
+        await new Promise(resolve => { waiters.add(resolve); });
+      }
+      if (hasFatal) throw fatal;
+    } finally {
+      signal?.removeEventListener('abort', pump);
     }
-    if (fatal) throw fatal;
   }
-  return { submit, finish };
+  signal?.addEventListener('abort', pump, {once:true});
+  return { submit, finish, prioritize };
 }

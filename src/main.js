@@ -5,6 +5,8 @@ import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
 import { drawingProgressItems, drawingProgressOverview, progressPageKey } from './drawing-progress.js';
 import { renderDrawingProgressDialog } from './drawing-progress-dialog.js';
+import { installOcrWorkerPreference } from './ocr-worker-preference.js';
+import { checkDependencies, mergeOcrFields, rowAwaitingOcr } from './ocr-review.js';
 import { createDrawingTimings } from './drawing-timings.js';
 import { loupeCrop } from './capture-loupe.js';
 import { runPdfIntake } from './pdf-intake.js';
@@ -133,6 +135,7 @@ let previewPage;
 let previewTimer;
 let results = [];
 let busy = false;
+const getOcrWorkers = installOcrWorkerPreference(ui['ocr-worker-count'],{isBusy:()=>busy});
 let progressiveIntake, progressRun, recentReconnectSkips, recentIntake;
 let lastProgressPaint = -Infinity, lastProgressDetailPaint = -Infinity;
 const newProgressRun = options => ({ targets:new Set(), pageStates:new Map(), extracted:0, extractFailures:0, ...options });
@@ -613,6 +616,7 @@ function drawDrawingProgress(force = false) {
     Boolean(inputs.length || skippedLoads.size || excludedLoads.size || progressRun);
   board.hidden = !visible;
   if (!visible) return;
+  ui['prioritise-ocr'].hidden = !progressRun?.extract || !progressRun.prioritize;
   const now = performance.now();
   if (!force && progressRun && now - lastProgressPaint < 230) return;
   lastProgressPaint = now;
@@ -620,15 +624,16 @@ function drawDrawingProgress(force = false) {
   const rows = shared ? results.filter(sharedScope) : results;
   const allowed = shared && !sharedReview.isLead ? new Set(rows.map(row => row.input.key)) : null;
   const scopedInputs = allowed ? inputs.filter(input => allowed.has(input.key)) : inputs;
-  let connected = 0, pages = 0, failed = 0, openChecks = 0, needsReview = 0, blockedSheets = 0;
+  let connected = 0, pages = 0, failed = 0, partial = 0, openChecks = 0, needsReview = 0, blockedSheets = 0;
   for (const input of scopedInputs) { if (documents.has(input.key)) connected++; pages += input.pages; }
   for (const row of rows) {
     if (row.error) failed++;
+    if (rowAwaitingOcr(row)) partial++;
     if (isFlagged(row)) openChecks++;
     if (!row.confirmed) needsReview++;
     if (blockingIssues(row).length) blockedSheets++;
   }
-  const pending = Math.max(0,pages-rows.length);
+  const pending = Math.max(0,pages-rows.length+partial);
   const ruleCount = rules.drawingChecks.length;
   const incompleteCheck = row => rules.drawingChecks.find(check =>
     check.kind !== 'revisionSequence' && checkEvaluationBlocker(check,row));
@@ -637,7 +642,7 @@ function drawDrawingProgress(force = false) {
     !skippedLoads.size && !needsReview && !blockedSheets && !requiredIncomplete && readyToCompleteDrawingSet());
   const reconnectSkips = recentReconnectSkips?.inputs === inputs ? recentReconnectSkips.files : null;
   const specs = drawingProgressOverview({
-    run:progressRun, lastLoad:recentIntake?.inputs === inputs ? recentIntake.counts : null, files:scopedInputs.length, connected, rows:rows.length, openChecks, failed, pending,
+    run:progressRun, lastLoad:recentIntake?.inputs === inputs ? recentIntake.counts : null, files:scopedInputs.length, connected, rows:rows.length, openChecks, failed, pending, partial,
     loadSkips:(allowed ? 0 : skippedLoads.size) + (reconnectSkips?.size ?? 0), rulesCount:ruleCount,
     requiredIncomplete, shared, canComplete, needsReview,
   });
@@ -707,6 +712,36 @@ function openDrawingProgress(filter) {
 }
 ui['open-drawing-progress'].addEventListener('click',()=>openDrawingProgress('all'));
 ui['open-drawing-progress-failed'].addEventListener('click',()=>openDrawingProgress('failed'));
+ui['prioritise-ocr'].addEventListener('click',()=>{
+  const run=progressRun;
+  if (!run?.prioritize) return;
+  const {dialog,body,footer,show}=createManagementDialog('Prioritise OCR',
+    'Move matching drawings ahead of other queued OCR. Jobs already running keep going.','ocr-priority-dialog');
+  const query=el('input'); query.type='search'; query.value=run.priorityQuery??'';
+  query.placeholder='e.g. S-2000 or part of a PDF filename';
+  const packages=el('select'); packages.add(new Option('Any known drawing package',''));
+  const candidates=[...new Set([...inputs.flatMap(input=>input.manualPackages??[]),...results.flatMap(row=>row.packages??[])])];
+  for(const name of candidates.sort((a,b)=>a.localeCompare(b))) packages.add(new Option(name,name));
+  packages.value=run.priorityPackage??'';
+  body.append(field('Drawing number or filename',query),field('Drawing package (already known)',packages),
+    el('p','Leave both blank to restore the normal order. Package priority uses drawings already linked to that package; it does not guess unclassified drawings.','hint'));
+  footer.append(action('Cancel',()=>dialog.close()),action('Apply priority',()=>{
+    if(progressRun!==run) { dialog.close();return; }
+    const term=canonical(query.value), pack=packages.value;
+    const existing=new Map(results.map(row=>[progressPageKey(row.input,row.number),row]));
+    run.priorityQuery=query.value.trim(); run.priorityPackage=pack;
+    run.prioritize(term || pack ? (job=>{
+      const {input,number}=job.target;
+      const row=job.seed ?? existing.get(progressPageKey(input,number));
+      return (!term || [input.name,input.path,row ? valueOf(row,'number') : ''].some(value=>canonical(value).includes(term))) &&
+        (!pack || (input.manualPackages??[]).includes(pack) || row?.packages?.includes(pack));
+    }) : null);
+    dialog.close();
+    message(term || pack ? 'OCR priority updated. Matching queued drawings will go first.' : 'Normal OCR queue order restored.');
+  },'primary'));
+  dialog.addEventListener('cancel',event=>{event.preventDefault();dialog.close();});
+  show();
+});
 
 function beginDrawingProgress(label, total) {
   ui.progress.hidden = false;
@@ -737,7 +772,7 @@ ui['download-drawing-timings'].addEventListener('click', () => {
 ui['retry-skipped-extraction'].addEventListener('click', () => {
   try {
     ensureDrawingChecksApplied(readRuleForm());
-    void runExtraction(results.filter(row => row.error && documents.has(row.input.key)), availableTemplates());
+    void runExtraction(results.filter(row => (row.error || row.ocrError) && documents.has(row.input.key)), availableTemplates());
   } catch (error) { showExtractionBlocker(error); }
 });
 function drawSkippedDrawings() {
@@ -746,7 +781,7 @@ function drawSkippedDrawings() {
   ui['folder-scan-recovery'].hidden = !items.some(item => item.stage === 'Folder scan' && !item.excluded);
   ui['reset-failed-intake'].hidden = !canResetFailedIntake();
   const retry = ui['retry-skipped-extraction'];
-  retry.hidden = sharedActive() || !results.some(row => row.error && documents.has(row.input.key));
+  retry.hidden = sharedActive() || !results.some(row => (row.error || row.ocrError) && documents.has(row.input.key));
   retry.disabled = busy;
   ui['skipped-drawings-title'].textContent = `Skipped drawings (${failed})${excludedLoads.size ? ` · ${excludedLoads.size} excluded` : ''}`;
   ui['skipped-drawings-list'].replaceChildren(...items.map(item => {
@@ -810,7 +845,8 @@ async function addFiles(files, scanNote = '', discovery = null) {
   }
   busy = true;
   recentReconnectSkips = undefined;
-  const run = progressRun = newProgressRun({kind:'load',extract:Boolean(candidates),total:files.length,
+  const ocrWorkers = getOcrWorkers(), existingPartial = new Map(), previews = new Set();
+  const run = progressRun = newProgressRun({kind:'load',extract:Boolean(candidates),ocrWorkers,total:files.length,
     checked:0,connected:0,duplicates:0,loadFailures:0,pendingFiles:new Map(files.map((file,i)=>[file,
       {id:`load:${i}:${sourceLabel(file)}`,name:sourceLabel(file),loaded:'waiting'}])), reconnectFailures:new Map()});
   progressiveIntake = candidates ? { pending: new Set(files), extracted: 0 } : undefined;
@@ -821,6 +857,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
   const intakeStarted = Date.now();
   const extractedPages = new Map();
   if (candidates) for (const row of results) {
+    if (rowAwaitingOcr(row)) { previews.add(row); existingPartial.set(progressPageKey(row.input,row.number),row); continue; }
     if (!extractedPages.has(row.input.key)) extractedPages.set(row.input.key,new Set());
     extractedPages.get(row.input.key).add(row.number);
   }
@@ -934,12 +971,14 @@ async function addFiles(files, scanNote = '', discovery = null) {
       if (firstSuccess) timings.firstShown();
     };
     const complete = row => {
-      results.push(row);
+      const old=existingPartial.get(progressPageKey(row.input,row.number));
+      if (old && old!==row) { Object.assign(old,row); row=old; }
+      if (!previews.delete(row)) results.push(row);
       processed++;
-      if (row.error) extractSkipped++;
+      if (row.error || row.ocrError) extractSkipped++;
       if (row.packageScanIssue) packageProblems.add(row);
       unpublished++;
-      if (!row.error) {
+      if (!row.error && !rowAwaitingOcr(row)) {
         progressiveIntake.extracted++;
         timings.firstReady();
       }
@@ -947,7 +986,13 @@ async function addFiles(files, scanNote = '', discovery = null) {
       else if (unpublished >= 25) publish();
       else publishTimer ??= setTimeout(publish,700);
     };
-    if (candidates) pipeline = makeSheetPipeline(candidates,undefined,{signal,timings,complete,updated(row) {
+    if (candidates) pipeline = makeSheetPipeline(candidates,undefined,{signal,timings,complete,ocrWorkers,
+      preview(row) {
+        if (!previews.has(row)) { previews.add(row); results.push(row); }
+        unpublished++;
+        if (!firstSuccess) { firstSuccess=true; publish(); }
+        else publishTimer ??= setTimeout(publish,700);
+      },updated(row) {
       if (!row.packageScanIssue) packageProblems.delete(row);
       unpublished++;
       publishTimer ??= setTimeout(publish,700);
@@ -962,7 +1007,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
       const done = extractedPages.get(key) ?? new Set();
       for (let number = 1; number <= input.pages && !signal.aborted; ++number) {
         if (done.has(number)) continue;
-        await pipeline.submit({ entry, target:{input,number} });
+        await pipeline.submit({ entry, target:existingPartial.get(progressPageKey(input,number)) ?? {input,number} });
         done.add(number);
       }
     } : undefined;
@@ -1011,7 +1056,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
     if (step === 'files' && !activeDocument && documents.size) void showPage(documents.values().next().value, 1);
     timings.review(() => refresh(!finishedBatches,Boolean(finishedBatches)));
     if (finishedBatches?.extracted) timings.firstShown();
-    finishTimings(timings,{connected, loadSkipped:failures, processed, extractionSkipped:extractSkipped, packageScansSkipped:packageProblems.size, stopped:signal.aborted, interrupted:Boolean(unexpected)});
+    finishTimings(timings,{ocrWorkers:candidates ? ocrWorkers : undefined,connected, loadSkipped:failures, processed, extractionSkipped:extractSkipped, packageScansSkipped:packageProblems.size, stopped:signal.aborted, interrupted:Boolean(unexpected)});
     if (skippedLoads.size || extractSkipped) ui['skipped-drawings'].open = true;
     const outcome = sharedActive() ? `${connected} published PDFs reconnected.${failures ? ` ${failures} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` :
       `${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.`;
@@ -1836,21 +1881,22 @@ function rowsPending(only) {
   const existing = new Map();
   for (const row of results) {
     if (!existing.has(row.input.key)) existing.set(row.input.key, new Set());
-    existing.get(row.input.key).add(row.number);
+    if (!rowAwaitingOcr(row)) existing.get(row.input.key).add(row.number);
   }
-  return [...documents.values()].filter(entry => !only || only.has(entry.input.key)).flatMap(entry => Array.from({ length: entry.input.pages }, (_, index) => ({
-    input: entry.input, number: index + 1,
-  })).filter(row => !existing.get(row.input.key)?.has(row.number)));
+  const partial = new Map(results.filter(rowAwaitingOcr).map(row=>[progressPageKey(row.input,row.number),row]));
+  return [...documents.values()].filter(entry => !only || only.has(entry.input.key)).flatMap(entry => Array.from({ length: entry.input.pages }, (_, index) =>
+    partial.get(progressPageKey(entry.input,index+1)) ?? {input:entry.input,number:index+1}
+  ).filter(row => !existing.get(row.input.key)?.has(row.number)));
 }
 
 function pendingSheets() {
   return [...documents.values()].reduce((count, entry) => count + entry.input.pages, 0) -
-    results.filter(row => documents.has(row.input.key)).length;
+    results.filter(row => documents.has(row.input.key) && !rowAwaitingOcr(row)).length;
 }
 
 const packageEvidence = new WeakMap();
 
-async function readSheet(entry, target, candidates, chosen, getOcr, signal) {
+async function readSheet(entry, target, candidates, chosen, getOcr, signal, options = {}) {
   const { input, number } = target;
   const row = { input, number, template: null, values: {}, history: null, confirmed: null };
   let page, lease;
@@ -1858,6 +1904,16 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal) {
     lease = await acquirePdf(entry,signal);
     page = await whileDrawingActive(signal,() => lease.pdf.getPage(number));
     signal?.throwIfAborted();
+    if (options.seed) {
+      const seed=options.seed;
+      const evidence=packageEvidence.get(seed) ?? {items:[],shxItems:[]};
+      Object.assign(row,await extractPage(page,evidence,seed.template,rules,getOcr,signal,{seed,priority:options.priority}));
+      row.template=seed.template;
+      row.sheetSize=seed.sheetSize;
+      row.templateWarning=seed.templateWarning;
+      row.presence=seed.presence;
+      return row;
+    }
     const evidence = await whileDrawingActive(signal,() => readPageEvidence(page));
     if (rules.drawingPackages?.some(pkg => !pkg.manualOnly)) packageEvidence.set(row, evidence);
     signal?.throwIfAborted();
@@ -1881,7 +1937,7 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal) {
     row.sheetSize = { pdf: evidence.size, box: sizeLayout?.boxes.sheetSize, printed: sizes.get(sizeLayout) };
     row.templateWarning = matched.warning ?? '';
     if (row.template) {
-      Object.assign(row, await extractPage(page, evidence, row.template, rules, getOcr, signal));
+      Object.assign(row, await extractPage(page, evidence, row.template, rules, getOcr, signal, {textFirst:options.probe}));
       row.presence = {};
       for (const { id } of presenceFields) {
         signal?.throwIfAborted();
@@ -1926,7 +1982,7 @@ function availableTemplates() {
 }
 
 async function readTimedSheet(entry, target, candidates, chosen, batch, options = {}) {
-  const { signal, probe = false, isolated = false } = typeof options === 'boolean' ? { isolated:options } : options;
+  const { signal, probe = false, isolated = false, seed, priority } = typeof options === 'boolean' ? { isolated:options } : options;
   let usedOcr = false;
   try {
     if (!entry) throw new Error('The PDF is disconnected.');
@@ -1934,7 +1990,7 @@ async function readTimedSheet(entry, target, candidates, chosen, batch, options 
       const read = source => readSheet(source, target, candidates, chosen, probe ? requireDrawingOcr : () => {
         usedOcr = true;
         return batch.get(inner);
-      }, inner);
+      }, inner, {probe,seed,priority});
       if (!isolated) return read(entry);
       const source = await openDrawingPdf(entry.file, { signal:inner, isolated:true, knownHash:entry.input.hash, ranged:true });
       inner.addEventListener('abort', source.abort, { once:true });
@@ -1991,75 +2047,106 @@ async function groupDrawing(row, entry, batch, { signal, probe = false } = {}) {
   } finally { packageEvidence.delete(row); }
 }
 
-function makeSheetPipeline(candidates, chosen, {signal, timings, complete, changed, run, updated = () => {}}) {
-  const worker = label => createBatchOcr(async () => {
-    const engine = await createOcr();
-    return {
-      setParameters: (...args) => engine.setParameters(...args),
-      recognize: (...args) => timings.measure(label, () => engine.recognize(...args)),
-      terminate: () => engine.terminate(),
-    };
-  });
-  const fieldOcr = worker('fieldRecognition'), packageOcr = worker('packageRecognition');
-  const read = (job, probe) => timings.measure(probe ? 'textExtraction' : 'ocrExtraction',
-    () => readTimedSheet(job.entry,job.target,candidates,chosen,fieldOcr,{
-      probe,signal,isolated:!probe && (job.target.extractionTimedOut || /after 60 seconds/.test(job.target.error ?? '')),
+function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,run,ocrWorkers=1,preview=()=>{},updated=()=>{}}) {
+  const lanes=Array.from({length:ocrWorkers},()=>createBatchOcr(createOcr));
+  const worker=(index,label)=>{
+    const lane=lanes[index];
+    return {reset:()=>lane.reset(), async get(inner) {
+      const engine=await lane.get(inner);
+      return {setParameters:(...args)=>engine.setParameters(...args),
+        recognize:(...args)=>timings.measure(label,()=>engine.recognize(...args))};
+    }};
+  };
+  const read=(job,probe,lane=0)=>timings.measure(probe?'textExtraction':'ocrExtraction',
+    ()=>readTimedSheet(job.entry,job.target,candidates,chosen,worker(lane,'fieldRecognition'),{
+      probe,signal,seed:job.seed,priority:job.seed ? ocrFieldOrder(job.seed.template) : undefined,
+      isolated:!probe&&(job.target.extractionTimedOut||/after 60 seconds/.test(job.target.error??'')),
     }));
-  async function classify(row, job, probe) {
-    if (!row.error && rules.drawingPackages?.some(pkg => !pkg.manualOnly)) {
-      const names = await timings.measure(probe ? 'packageText' : 'packageOcr',
-        () => groupDrawing(row,job.entry,packageOcr,{signal,probe}));
+  async function classify(row,job,probe,lane=0) {
+    if (!row.error&&!rowAwaitingOcr(row)&&rules.drawingPackages?.some(pkg=>!pkg.manualOnly)) {
+      const names=await timings.measure(probe?'packageText':'packageOcr',
+        ()=>groupDrawing(row,job.entry,worker(lane,'packageRecognition'),{signal,probe}));
       setAutomaticPackages(row,names);
     } else setAutomaticPackages(row,[]);
     return row;
   }
-  const pipeline = createDrawingPipeline({
-    signal, changed,
-    complete(row) { if (run) run.pageStates.delete(progressPageKey(row.input,row.number)); complete(row); },
+  async function finalizeFields(row,job) {
+    try { return {row:await classify(row,job,true)}; }
+    catch (error) {
+      if(error!==deferDrawingOcr) throw error;
+      row.packageScanIssue='pending';
+      setAutomaticPackages(row,[]);
+      return {row,next:{...job,seed:undefined,packageRow:row,optional:true}};
+    }
+  }
+  const pipeline=createDrawingPipeline({
+    signal,changed,slowLimit:ocrWorkers,
+    complete(row) { run?.pageStates.delete(progressPageKey(row.input,row.number)); complete(row); },
     async probe(job) {
-      const key = progressPageKey(job.target.input,job.target.number);
-      if (run) run.pageStates.set(key,'text');
-      let row;
-      // On explicit retry of a timed-out PDF, do not reuse its shared PDF worker instance.
-      if (job.target.extractionTimedOut || /after 60 seconds/.test(job.target.error ?? '')) {
-        if (run) run.pageStates.set(key,'waitingOcr');
-        return {next:job};
+      const key=progressPageKey(job.target.input,job.target.number);
+      const old=job.target;
+      // A resumed update may reuse fields only when the same title-block mapping is still in use.
+      if (!chosen && old.template && rowAwaitingOcr(old) && candidates.some(t=>JSON.stringify(t)===JSON.stringify(old.template))) {
+        run?.pageStates.set(key,'waitingOcr');
+        return {next:{...job,seed:old}};
+      }
+      run?.pageStates.set(key,'text');
+      if (old.extractionTimedOut || /after 60 seconds/.test(old.error??'')) {
+        run?.pageStates.set(key,'waitingOcr'); return {next:job};
       }
       try {
-        row = await read(job,true);
-        return { row:await classify(row,job,true) };
+        const row=await read(job,true);
+        if (signal?.aborted || run !== progressRun) return {};
+        if (rowAwaitingOcr(row)) {
+          packageEvidence.delete(row);
+          run?.pageStates.set(key,'waitingOcr');
+          const hasText=Object.values(row.values).some(value=>Boolean(value.value || value.override)) ||
+            Boolean(row.history?.revision) || Object.values(row.presence??{}).some(item=>item?.status==='present');
+          if (hasText && !rowAwaitingOcr(old) && progressiveIntake) preview(row);
+          return {next:{...job,seed:row}};
+        }
+        return await finalizeFields(row,job);
       } catch (error) {
-        if (error !== deferDrawingOcr) throw error;
-        if (!row) { if (run) run.pageStates.set(key,'waitingOcr'); return {next:job}; }
-        // Grouping is optional. Publish verified fields and manual packages now,
-        // then patch only grouping metadata when the slower read finishes.
-        row.packageScanIssue = 'pending';
-        setAutomaticPackages(row,[]);
-        return {row,next:{...job,row}};
+        if(error!==deferDrawingOcr) throw error;
+        // Some layouts depend on an OCR-read sheet size. Don't publish fields
+        // from an unverified layout merely to get an earlier provisional result.
+        run?.pageStates.set(key,'waitingOcr');
+        return {next:job};
       }
     },
-    async recognise(job) {
-      if (!job.row) {
-        if (run) run.pageStates.set(progressPageKey(job.target.input,job.target.number),'ocr');
-        return classify(await read(job,false),job,false);
+    async recognise(job,lane) {
+      if (job.packageRow) {
+        const row=await classify({...job.packageRow},job,false,lane);
+        if (!signal?.aborted && run === progressRun) {
+          job.packageRow.packageScanIssue=row.packageScanIssue;
+          setAutomaticPackages(job.packageRow,row.automaticPackages,row.packageDiscoveries);
+          updated(job.packageRow);
+        }
+        return null;
       }
-      const updatedRow = await classify({...job.row},job,false);
-      if (!signal?.aborted) {
-        job.row.packageScanIssue = updatedRow.packageScanIssue;
-        setAutomaticPackages(job.row,updatedRow.automaticPackages,updatedRow.packageDiscoveries);
-        updated(job.row);
-      }
-      return null;
+      run?.pageStates.set(progressPageKey(job.target.input,job.target.number),'ocr');
+      const reading=await read(job,false,lane);
+      if (signal?.aborted || run !== progressRun) return null;
+      let row=reading;
+      if (job.seed) { mergeOcrFields(job.seed,reading); row=job.seed; }
+      const result=await finalizeFields(row,job);
+      return {row:result.row,followUp:result.next};
     },
   });
+  if (run) run.prioritize=pipeline.prioritize;
   return {
-    submit: pipeline.submit,
-    async finish() {
-      try { await pipeline.finish(); }
-      finally { fieldOcr.reset(); packageOcr.reset(); }
-    },
+    submit:pipeline.submit,
+    async finish() { try { await pipeline.finish(); } finally { for(const lane of lanes) lane.reset(); } },
   };
 }
+
+function ocrFieldOrder(template) {
+  const available=new Map(reviewFields(template).map(field=>[ruleFieldKey(field),field.id]));
+  const keys=rules.drawingChecks.flatMap(checkDependencies);
+  if (template?.fields) for(const field of template.fields) if(field.required) keys.unshift(ruleFieldKey(field));
+  return [...new Set(keys.map(key=>available.get(key)??key))];
+}
+
 
 function drawPackageScanIssues(visibleRows) {
   const failed = visibleRows.filter(row => row.packageScanIssue && (row.packageScanIssue !== 'pending' || !busy));
@@ -2106,10 +2193,11 @@ async function refreshPackageGroups(retryOnly = false) {
 async function runExtraction(queue, candidates, chosen) {
   if (busy || !queue.length || sharedActive()) return;
   busy = true;
-  const run = progressRun = newProgressRun({kind:'extract',extract:true,queued:new Set(queue.map(row=>progressPageKey(row.input,row.number)))});
+  const ocrWorkers = getOcrWorkers(), previews = new Set();
+  const run = progressRun = newProgressRun({kind:'extract',extract:true,ocrWorkers,queued:new Set(queue.map(row=>progressPageKey(row.input,row.number)))});
   const existing = new Map(results.map((row,index) => [row,index]));
   // Never let edits made during re-extraction disappear when an old row is replaced.
-  const progressive = !queue.some(row => existing.has(row));
+  const progressive = !queue.some(row => existing.has(row) && (!rowAwaitingOcr(row) || chosen));
   const control = progressive ? new AbortController() : undefined;
   const signal = control?.signal;
   if (progressive) {
@@ -2129,9 +2217,15 @@ async function runExtraction(queue, candidates, chosen) {
     if (!unpublished) return;
     unpublished = 0;
     timings.review(() => refresh(false,true));
-    if (progressiveIntake.extracted) timings.firstShown();
+    if (progressiveIntake.extracted || previews.size) timings.firstShown();
   }
-  const pipeline = makeSheetPipeline(candidates,chosen,{signal,timings,run,
+  const pipeline = makeSheetPipeline(candidates,chosen,{signal,timings,run,ocrWorkers,
+    preview(row) {
+      if (existing.has(row) || previews.has(row)) return;
+      previews.add(row); results.push(row);
+      unpublished++;
+      publish();
+    },
     changed({text,ocrActive,ocrWaiting}) {
       Object.assign(run,{extracted:processed-skipped,extractFailures:skipped,lanes:{text,ocrActive,ocrWaiting}});
       drawDrawingProgress();
@@ -2150,7 +2244,7 @@ async function runExtraction(queue, candidates, chosen) {
     complete(row) {
       const target = jobs.get(row.input.key)?.get(row.number);
       run.queued.delete(progressPageKey(row.input,row.number));
-      if (row.error) skipped++;
+      if (row.error || row.ocrError) skipped++;
       else {
         timings.firstReady();
         if (progressive) progressiveIntake.extracted++;
@@ -2160,7 +2254,7 @@ async function runExtraction(queue, candidates, chosen) {
         results[existing.get(target)] = row;
         if (bulkSelection.delete(target)) bulkSelection.add(row);
         if (selectedRow === target) selectedRow = row;
-      } else results.push(row);
+      } else if (!previews.delete(row)) results.push(row);
       ui.progress.value = ++processed;
       if (progressive) {
         unpublished++;
@@ -2199,7 +2293,7 @@ async function runExtraction(queue, candidates, chosen) {
     if (step !== 'sheet' && step !== 'review') setStep('review');
     else if (selectedRow && step === 'sheet') pickRow(selectedRow);
     if (processed > skipped) timings.firstShown();
-    finishTimings(timings,{processed,extractionSkipped:skipped,packageScansSkipped:packageProblems.size,stopped:Boolean(signal?.aborted),interrupted:Boolean(issue)});
+    finishTimings(timings,{ocrWorkers,processed,extractionSkipped:skipped,packageScansSkipped:packageProblems.size,stopped:Boolean(signal?.aborted),interrupted:Boolean(issue)});
     if (skipped) ui['skipped-drawings'].open = true;
     message((processed-skipped) + ' sheets extracted · ' + skipped + ' skipped · ' + results.filter(isFlagged).length + ' need review.' +
       (signal?.aborted ? ' Stopped with ' + (queue.length-processed) + ' sheets still to extract.' : '') +
@@ -2583,7 +2677,7 @@ function drawRegister() {
       tr.append(entry);
     }
     const pending = openIssues(row);
-    const reviewCell = cell('td', pending.length ? `${pending.length} open` :
+    const reviewCell = cell('td', rowAwaitingOcr(row) ? (pending.length ? `${pending.length} open · OCR pending` : 'OCR pending') : pending.length ? `${pending.length} open` :
       row.confirmed ? 'Reviewed' : row.issues.length ? 'Resolved' : 'No flags',
       `checks-cell${pending.length ? ' has-open-checks' : ''}`);
     tr.append(reviewCell);
@@ -2652,6 +2746,7 @@ ui['review-drawing-export'].addEventListener('click', async () => {
 
 function fillInspectionChecks(container, row) {
   container.replaceChildren();
+  if (rowAwaitingOcr(row)) container.append(cell('p', row.ocrError || `Waiting for OCR on ${row.pendingOcr.length} field(s). Other checks are available below.`, 'hint'));
   if (row.confirmed) container.append(cell('p', `Reviewed · ${new Date(row.confirmed.at).toLocaleString('en-GB')}`, 'hint'));
   if (!row.issues.length) return;
   const list = document.createElement('ul');
@@ -2686,7 +2781,7 @@ function drawInspector() {
   const checks = cell('div');
   const actions = cell('div', '', 'actions inspection-actions');
   const confirm = button(row.confirmed ? 'Reopen review' : 'Mark drawing reviewed', async () => {
-    if (!sharedWriteAllowed(row)) return;
+    if (!sharedWriteAllowed(row) || rowAwaitingOcr(row)) return;
     if (sharedActive()) {
       if (!documents.has(row.input.key) || (!row.confirmed && openIssues(row).length)) return;
       await sharedReview.write(sharedConfirmation(row, !row.confirmed));
@@ -2698,7 +2793,7 @@ function drawInspector() {
     const flagged = [...results.slice(index + 1), ...results.slice(0, index)] .find(candidate => sharedScope(candidate) && isFlagged(candidate));
     if (flagged) pickRow(flagged);
   });
-  confirm.disabled = reviewBusy() || !sharedWriteAllowed(row) || (sharedActive() &&
+  confirm.disabled = reviewBusy() || rowAwaitingOcr(row) || !sharedWriteAllowed(row) || (sharedActive() &&
     (!documents.has(row.input.key) || (!row.confirmed && !!openIssues(row).length)));
   actions.append(confirm, next);
   function updateInspectorChecks() {
@@ -2826,12 +2921,13 @@ function drawStageStatus() {
   const pages = inputs.reduce((total, input) => total + input.pages, 0);
   const review = results.filter(isFlagged).length;
   const failed = results.filter(row => row.error).length;
+  const extracted = results.filter(row=>!row.error && !rowAwaitingOcr(row)).length;
   const skipped = skippedLoads.size + failed;
   const stages = {
     template: !profileName ? ['Choose a profile', 'todo'] : hasLayout ? ['Layout ready', 'ready'] : ['Map a layout', 'todo'],
     verification,
-    files: progressiveIntake ? ['Loading drawing batches', 'todo'] : skipped ? [`${results.length - failed}/${pages} extracted · ${skipped} skipped`, 'todo'] :
-      !pages ? ['Choose PDFs', 'todo'] : results.length < pages ? [`${results.length}/${pages} extracted`, 'todo'] : [`${pages} extracted`, 'ready'],
+    files: progressiveIntake ? ['Loading drawing batches', 'todo'] : skipped ? [`${extracted}/${pages} extracted · ${skipped} skipped`, 'todo'] :
+      !pages ? ['Choose PDFs', 'todo'] : extracted < pages ? [`${extracted}/${pages} extracted`, 'todo'] : [`${pages} extracted`, 'ready'],
     review: progressiveIntake ? [results.length ? `${results.length} sheets available · more loading` : 'Awaiting first batch', 'todo'] : sharedActive() ? [!sharedReview.actor ? 'Choose your review name' : sharedReview.isLead ? 'Shared review' : 'My queue', 'todo'] : !results.length ? ['Awaiting extraction', 'todo'] : skipped ? [`${skipped} unresolved skips`, 'todo'] : review ? [`${review} sheets with open checks`, 'todo'] : ['No open drawing checks', 'ready'],
     compare: referenceDraftPending ? ['Confirm register mapping', 'todo'] :
       !baseline ? ['Choose a reference', 'todo'] : !results.length ? ['Reference ready', 'todo'] :
@@ -3985,7 +4081,7 @@ ui['bulk-extract'].addEventListener('click', () => {
   } catch (error) { message(error.message); }
 });
 ui['bulk-confirm'].addEventListener('click', async () => {
-  const clean = [...bulkSelection].filter(row => !openIssues(row).length && !row.confirmed &&
+  const clean = [...bulkSelection].filter(row => !rowAwaitingOcr(row) && !openIssues(row).length && !row.confirmed &&
     row.template && documents.has(row.input.key) && sharedWriteAllowed(row));
   if (sharedActive()) {
     if (clean.length && await sharedReview.writeMany(clean.map(row => sharedConfirmation(row, true))))
@@ -4711,7 +4807,8 @@ function registerValue(row, id, value = valueOf(row, id)) {
   const mapped = row.template?.boxes?.[id] ?? (id === 'sheetSize' ? row.sheetSize?.box : null);
   if (!value && !mapped) return td;
   td.className = 'value-cell';
-  const control = button(value || '—', () => {
+  const displayed = value || (row.pendingOcr?.includes(id) ? 'Waiting for OCR' : '—');
+  const control = button(displayed, () => {
     currentCheck = undefined;
     quick = false;
     pickRow(row, id);
@@ -4719,7 +4816,7 @@ function registerValue(row, id, value = valueOf(row, id)) {
   }, { class: 'value-link',
     'data-help': id === 'filename' ? 'Open this sheet and show the original filename.' : 'Open this sheet and zoom to the mapped evidence when available.' });
   control.disabled = reviewBusy();
-  control.title = String(value || 'Mapped field');
+  control.title = String(displayed === '—' ? 'Mapped field' : displayed);
   td.append(control);
   return td;
 }
@@ -4788,18 +4885,18 @@ function quickDrawingCard(row, severity, deferWarnings) {
       list.append(li);
     }
     card.append(list);
-  } else card.append(cell('p', issues.length ? 'No open checks match this pass. Other checks are unchanged.' :
+  } else card.append(cell('p', rowAwaitingOcr(row) ? 'Available text checks ran. Some fields are still waiting for OCR.' : issues.length ? 'No open checks match this pass. Other checks are unchanged.' :
     row.confirmed ? 'Drawing already marked reviewed.' : 'No open checks.', 'hint'));
   if (!connected) card.append(cell('p', 'Reconnect or re-extract the PDF before reviewing it.', 'hint'));
   const confirm = button('Mark drawing reviewed', async () => {
     if (reviewBusy() || !results.includes(row) || !sharedScope(row) || !sharedWriteAllowed(row) ||
-      !documents.has(row.input.key) || row.error || row.confirmed || !row.template || openIssues(row).length) return;
+      !documents.has(row.input.key) || row.error || rowAwaitingOcr(row) || row.confirmed || !row.template || openIssues(row).length) return;
     if (sharedActive()) { if (!(await sharedReview.write(sharedConfirmation(row, true)))) return; }
     else row.confirmed = { at: new Date().toISOString(), issueKey: row.issueKey };
     refresh();
   }, { class: 'selection-action' });
   confirm.hidden = !!row.confirmed;
-  confirm.disabled = reviewBusy() || !connected || !!issues.length || !row.template || !sharedWriteAllowed(row);
+  confirm.disabled = reviewBusy() || !connected || rowAwaitingOcr(row) || !!issues.length || !row.template || !sharedWriteAllowed(row);
   card.append(confirm);
   return card;
 }

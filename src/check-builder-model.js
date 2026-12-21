@@ -1,4 +1,4 @@
-import { checkConfiguredDrawings, checkKinds, drawingRevisionSequence, fields, filenameComposition, parseDrawingCheck, reviewFields, ruleFieldKey, valueOf } from './checks.js';
+import { checkConfiguredDrawings, checkKinds, drawingCheckReadState, drawingRevisionSequence, fields, filenameComposition, parseDrawingCheck, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { revisionFormats } from './revision-rules.js';
 import { presenceFields } from './presence-fields.js';
 
@@ -41,6 +41,8 @@ export function checkEvaluationBlocker(check, row) {
   if (check.field === 'pdfPages') return Number.isSafeInteger(row.input?.pages) && row.input.pages > 0 ? '' : 'The PDF page count is unavailable.';
   const filenameProperty = check.field === 'filename' && !check.kind.startsWith('filename');
   if (row.error && !filenameProperty) return 'Extraction failed. Retry this sheet in Review.';
+  const readState = drawingCheckReadState(check,row);
+  if (readState) return readState.reason;
   if (check.kind === 'revisionSequence') return drawingRevisionSequence(row).reason ?? '';
   if (check.kind.startsWith('filename')) {
     if (row.input.pages !== 1) return 'This check only applies to single-sheet PDFs.';

@@ -299,11 +299,12 @@ export function saveSession({ inputs, rows, rules, templates, baseline, expected
   };
   return {
     version: 1, type: 'hdr-doc-control-session', inputs, rules, templates, baseline, expected, snapshots,
-    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize, matchingText, packages, automaticPackages, packageDiscoveries, packageScanIssue }) => ({
+    rows: rows.map(({ input, number, template, values, history, confirmed, error, templateWarning, presence, decisions, sheetSize, matchingText, packages, automaticPackages, packageDiscoveries, packageScanIssue, pendingOcr, ocrError }) => ({
       inputKey: input.key, number, templateIndex: indexTemplate(template), values, history, confirmed,
       error, templateWarning, presence, decisions, sheetSize, matchingText, packages, automaticPackages,
       ...(packageDiscoveries?.length ? { packageDiscoveries } : {}),
       ...(packageScanIssue ? {packageScanIssue} : {}),
+      ...(pendingOcr?.length ? {pendingOcr,ocrError} : {}),
     })),
   };
 }
@@ -350,18 +351,21 @@ export function parseSession(data) {
       const value = item.values?.[id];
       return value && typeof value === 'object' ? [[id, {
         value: short(value.value), source: short(value.source, 120), review: value.review === true,
+        ...(value.ocrFallback ? {ocrFallback:short(value.ocrFallback)} : {}),
         ocrAgreement: checkedAgreement(value.ocrAgreement),
         override: typeof value.override === 'string' ? short(value.override) : undefined,
       }]] : [];
     }));
     const history = item.history && {
-      ...Object.fromEntries(['revision', 'date', 'description', 'source'].map(key => [key, short(item.history[key])])),
+      ...Object.fromEntries(['revision', 'previousRevision', 'date', 'description', 'source'].map(key => [key, short(item.history[key])])),
       ocrAgreement: checkedAgreement(item.history.ocrAgreement),
     };
+    const mappedIds = new Set([...reviewFields(template).map(field=>field.id),'history'].filter(id=>template?.boxes?.[id]));
+    const pendingOcr = [...new Set((Array.isArray(item.pendingOcr) ? item.pendingOcr : []).slice(0,150).filter(id=>mappedIds.has(id)))];
     const automaticPackages = combinePackageNames((Array.isArray(item.automaticPackages) ? item.automaticPackages :
       Array.isArray(item.packages) ? item.packages : []).slice(0,50));
     return {
-      input, number, values, history, template, sheetSize: parseSheetSizeEvidence(item.sheetSize),
+      input, number, values, history, template, pendingOcr, ocrError:pendingOcr.length ? short(item.ocrError,300) : '', sheetSize: parseSheetSizeEvidence(item.sheetSize),
       decisions: Object.fromEntries(Object.entries(item.decisions ?? {}).slice(0, 300)
         .filter(([key, decision]) => key.startsWith('[') && key.length < 12_000 && ['approve', 'reject', 'ignore', 'return'].includes(decision?.outcome))
         .map(([key, decision]) => [key, { outcome: decision.outcome, reason: short(decision.reason, 1000), at: short(decision.at, 40), actor: short(decision.actor, 90), identity: short(decision.identity, 25) }])),
@@ -374,7 +378,7 @@ export function parseSession(data) {
         .filter(result => Number.isInteger(result?.index) && template?.criteria?.[result.index] &&
           ['found', 'missing', 'unread'].includes(result.status))
         .map(result => ({ index: result.index, field: short(result.field, 40), status: result.status, source: short(result.source, 120) })),
-      confirmed: item.confirmed ? { at: short(item.confirmed.at), issueKey: short(item.confirmed.issueKey, 40_000), actor: short(item.confirmed.actor, 90) } : null,
+      confirmed: item.confirmed && !pendingOcr.length ? { at: short(item.confirmed.at), issueKey: short(item.confirmed.issueKey, 40_000), actor: short(item.confirmed.actor, 90) } : null,
       error: short(item.error), templateWarning: short(item.templateWarning),
     };
   });

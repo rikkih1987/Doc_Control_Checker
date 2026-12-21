@@ -13,11 +13,11 @@ export function expectedPdfNames(text) {
 }
 
 export function packCoverage(inputs, rows, skippedLoads, excludedLoads = new Map()) {
-  const pending = Math.max(0, inputs.reduce((count, input) => count + input.pages, 0) - rows.length);
+  const pending = Math.max(0, inputs.reduce((count, input) => count + input.pages, 0) - rows.filter(row=>!row.pendingOcr?.length).length);
   const items = [...skippedLoads].map(([file, reason]) =>
     ({ stage: reason.startsWith('Folder ') || reason === 'This folder could not be listed.' ? 'Folder scan' : 'PDF load', file, reason }));
   for (const row of rows) {
-    if (row.error) items.push({ stage: 'Extraction', file: row.input.path || row.input.name, page: row.number, reason: row.error });
+    if (row.error || row.ocrError) items.push({ stage: 'Extraction', file: row.input.path || row.input.name, page: row.number, reason: row.error || row.ocrError });
   }
   for (const [file, entry] of excludedLoads) items.push({ ...entry, file, excluded: true });
   const failed = items.filter(item => !item.excluded).length;

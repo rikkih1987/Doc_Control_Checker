@@ -7,7 +7,7 @@ const activeLanes = lanes => [
   lanes?.ocrActive || lanes?.ocrWaiting ? `OCR: ${number(lanes.ocrActive)} active · ${number(lanes.ocrWaiting)} waiting` : '',
 ].filter(Boolean).join(' · ');
 
-export function drawingProgressOverview({run, lastLoad, files, connected, rows, openChecks, failed, pending,
+export function drawingProgressOverview({run, lastLoad, files, connected, rows, openChecks, failed, pending, partial=0,
   loadSkips, rulesCount, requiredIncomplete, shared, canComplete, needsReview}) {
   const intake = run?.kind === 'load' ? run : lastLoad;
   const loading = run?.kind === 'load' && intake.checked < intake.total;
@@ -33,7 +33,7 @@ export function drawingProgressOverview({run, lastLoad, files, connected, rows, 
     failed ? 'failed' : pending || !rows ? 'waiting' : 'done',
     failed ? 'Extraction needs attention' : pending || !rows ? 'Data extraction' : 'Data extraction finished',
     shared ? 'Extraction is locked in a published shared review.' :
-      `${number(rows - failed)} sheets extracted` + (pending ? ` · ${number(pending)} awaiting extraction` : '') +
+      `${number(rows - failed - partial)} sheets extracted` + (pending ? ` · ${number(pending)} awaiting extraction` : '') +
       (failed ? ` · ${number(failed)} extraction skips` : ''),
     !live && !shared && pending ? 'Use Extract drawing data' : '',
   ];
@@ -76,9 +76,12 @@ export function drawingProgressItems({inputs, rows, documents, skippedLoads, exc
         loaded:connected ? 'done' : 'notRun'};
       if (active || (run?.extract && connected && (run.queued ? run.queued.has(id) : !row && run.targets.has(input.key)))) {
         const current = active === 'text' || active === 'ocr';
-        items.push({...base,extraction:current ? 'active' : 'waiting',checked:'notRun',
+        items.push({...base,row,extraction:current ? 'active' : 'waiting',checked:row?.pendingOcr?.length ? 'waiting' : 'notRun',
           result:active === 'ocr' ? 'OCR running' : active === 'text' ? 'Reading PDF text' : active === 'waitingOcr' ? 'Waiting for OCR' : 'Queued for extraction',
           kind:'pending',reason:'The drawing checks will run after data extraction.'});
+      } else if (row?.pendingOcr?.length) {
+        items.push({...base,row,extraction:row.ocrError?'failed':'waiting',checked:'waiting',kind:row.ocrError?'error':'pending',
+          result:row.ocrError?'OCR needs retry':'Partial · waiting for OCR',reason:row.ocrError || 'Text is available to Review. Some fields are still awaiting OCR.'});
       } else if (!row) {
         items.push({...base,extraction:'notRun',checked:'notRun',kind:'pending',
           result:connected ? 'Awaiting extraction' : 'Reconnect PDF',

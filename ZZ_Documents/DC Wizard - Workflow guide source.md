@@ -77,10 +77,13 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 
 1. **Read the checklist from top to bottom.** PDF loading counts files. Extraction counts sheets. A green tick on loading can still have a separate skipped-files count. If loading is finished but OCR is running, leave DC Wizard to process the queue.
 2. **Open View drawing progress.** Search by filename or page, or filter to items still processing or skipped/failed. Expand a row to see the reason. **Checked** means the rules ran; the separate **QA result** tells you if the sheet passed or needs review.
-3. **Review while batches run.** Available sheets can be reviewed, but results are provisional until the batch finishes. The submission step is separate. Use **Retry skipped extraction** for a connected PDF, or select an unreadable/unconnected PDF again after fixing it.
+3. **Review while batches run.** Text checks are available even when other fields show **Waiting for OCR**. You can resolve completed findings, but not sign off a partial sheet. Results remain provisional. Use **Retry skipped extraction** for a connected PDF, or select an unreadable/unconnected PDF again after fixing it.
+
+4. **Manage the OCR queue.** **Prioritise OCR** moves a matching filename, drawing number or known package ahead of queued work. In **Add PDFs → Extraction performance**, choose **1 worker (recommended)** or **2 workers** before starting. Two may use more CPU and memory; compare the same files before judging speed.
 
 {img progress-checklist|The live checklist separates loading, extraction, drawing checks and submission.}
 {img progress-details|Per-drawing progress separates the completion of a check from its QA result.}
+{img ocr-workers|Choose the worker count before starting. The preference stays in this browser.}
 
 # Review
 Quick review uses your selection or filters, not just the current page.

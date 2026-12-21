@@ -60,6 +60,7 @@
         <ul id="drawing-run-stages" aria-label="Drawing processing stages"></ul>
         <div class="actions">
           <button id="open-drawing-progress" type="button">View drawing progress</button>
+          <button id="prioritise-ocr" type="button" hidden>Prioritise OCR</button>
           <button id="open-drawing-progress-failed" type="button" hidden>See skipped or failed</button>
         </div>
       </details>
@@ -84,6 +85,16 @@
             <h2 class="screen-heading">Add PDFs</h2>
             <h3 class="section-heading">Drawing set</h3>
             <p id="single-page-pdf-note" class="hint" hidden>This profile requires one drawing per PDF. Multi-page PDFs are skipped and flagged below.</p>
+            <details class="section-card" id="extraction-performance">
+              <summary class="section-heading">Extraction performance</summary>
+              <label class="stack">OCR workers
+                <select id="ocr-worker-count" aria-describedby="ocr-worker-help">
+                  <option value="1" selected>1 worker (recommended)</option>
+                  <option value="2">2 workers (trial)</option>
+                </select>
+              </label>
+              <p id="ocr-worker-help" class="hint">Only affects drawings that need OCR. Two workers may help with scanned sets but use more CPU and memory. This setting stays in this browser and applies from the next run.</p>
+            </details>
             <div class="section-card">
               <p id="drawing-intake-summary" class="hint"></p>
               <button id="open-drawing-manager" class="selection-action" type="button">Manage drawings</button>

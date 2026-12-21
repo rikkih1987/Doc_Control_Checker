@@ -115,7 +115,7 @@ today=datetime.now(UTC)
 date=f'{today.day} {today.strftime("%B %Y")}'
 word(L,61,f'Workflow build {commit} · {date} · Fictional sample data',8.2,'Body',muted)
 chrome(1,total);c.showPage()
-caps={'qa-report':325,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'progress-checklist':215,'progress-details':210,'intake':124,'timing-download':23,'review':140,'review-filter-empty':145,'drawing-grid':120,'quick-review':120,'exports':90,'compare':285,'saved-reference':125,'directory':165,'team':183,'assign':195,'publish':95,'queue':165,'project-launch':175,'complete-submission':220,'issue-register':235}
+caps={'qa-report':325,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'ocr-workers':75,'progress-checklist':190,'progress-details':210,'intake':124,'timing-download':23,'review':140,'review-filter-empty':145,'drawing-grid':120,'quick-review':120,'exports':90,'compare':285,'saved-reference':125,'directory':165,'team':183,'assign':195,'publish':95,'queue':165,'project-launch':175,'complete-submission':220,'issue-register':235}
 for i,(heading,body) in enumerate(pages,1):
  c.bookmarkPage(f'p{i}');c.addOutlineEntry(heading,f'p{i}')
  word(L,H-44,('CORE WORKFLOW  /  STEP ' if workflow_tags[i-1][0].isdigit() else 'SHARED REVIEW  /  ')+workflow_tags[i-1],9,'Bold',accent)

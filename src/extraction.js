@@ -327,15 +327,21 @@ async function readPackageText(page, box, getOcr, signal) {
   }
 }
 
-export async function extractPage(page, evidence, template, rules, getOcr, signal) {
+export async function extractPage(page, evidence, template, rules, getOcr, signal, {textFirst = false, seed, priority = []} = {}) {
   const { boxes, historyOrder } = template;
   const { items, shxItems } = evidence;
-  const values = {};
-  for (const { id, format, readMode } of extractionFields(template)) {
+  const values = seed ? {...seed.values} : {};
+  const pendingOcr = [];
+  const waiting = seed ? new Set(seed.pendingOcr) : null;
+  const order = new Map(priority.map((id,index)=>[id,index]));
+  const mapped = extractionFields(template).filter(({id})=>!waiting || waiting.has(id));
+  if (waiting) mapped.sort((a,b)=>(order.get(a.id) ?? Infinity)-(order.get(b.id) ?? Infinity));
+  for (const { id, format, readMode } of mapped) {
     signal?.throwIfAborted();
     if (!boxes[id]) continue;
-    const native = readMode === 'ocr' ? '' : cleanValue(readRegion(items, boxes[id]), id);
-    const shx = ['ocr', 'text'].includes(readMode) ? '' : cleanValue(readRegion(shxItems, boxes[id]), id);
+    const native = seed ? '' : readMode === 'ocr' ? '' : cleanValue(readRegion(items, boxes[id]), id);
+    const shx = seed ? '' : ['ocr', 'text'].includes(readMode) ? '' : cleanValue(readRegion(shxItems, boxes[id]), id);
+    const backup = seed?.values[id]?.ocrFallback || native || shx;
     const accepts = value => validValue(value, id) && validFormat(value, id, rules);
     if (accepts(native) || accepts(shx)) {
       values[id] = accepts(native) ? { value: native, source: 'PDF text' } : { value: shx, source: 'SHX comment' };
@@ -350,21 +356,26 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
       values[id] = { value: native, source: native ? 'Unverified PDF text' : 'PDF text missing', review: Boolean(native) };
       continue;
     }
+    if (textFirst) {
+      values[id] = {value:'',source:'Waiting for OCR',...(backup ? {ocrFallback:backup} : {})};
+      pendingOcr.push(id);
+      continue;
+    }
     try {
       const ocr = await readCrop(page, boxes[id], format === 'text' && !labels[id] ? 'title' : id, await whileDrawingActive(signal,getOcr), text => accepts(cleanValue(text, id)), text => cleanValue(text, id), signal);
       const value = cleanValue(ocr.text, id);
       values[id] = {
-        value: value || native || shx,
-        source: value ? `OCR · ${Math.round(ocr.confidence)}%` : (native || shx ? 'Unverified text' : 'Missing'),
+        value: value || backup,
+        source: value ? `OCR · ${Math.round(ocr.confidence)}%` : (backup ? 'Unverified text' : 'Missing'),
         review: true, ocrAgreement: ocr.ocrAgreement,
       };
     } catch (error) {
       if (error === deferDrawingOcr) throw error;
-      values[id] = { value: native || shx, source: 'OCR unavailable', review: true };
+      values[id] = { value: backup, source: 'OCR unavailable', review: true };
     }
   }
-  let history = null;
-  if (boxes.history) {
+  let history = seed?.history ?? null;
+  if (boxes.history && (!waiting || waiting.has('history'))) {
     const mode = template.fields?.find(field => field.id === 'history')?.readMode;
     const native = mode === 'ocr' ? null : parseRevisionHistory(readRegion(items, boxes.history), historyOrder, true);
     const shx = ['ocr', 'text'].includes(mode) ? null : parseRevisionHistory(readRegion(shxItems, boxes.history), historyOrder, true);
@@ -372,6 +383,9 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
       history = { ...(native ?? shx), source: native ? 'PDF text' : 'SHX comment' };
     } else if (mode === 'text') {
       history = { source: 'PDF text missing' };
+    } else if (textFirst) {
+      pendingOcr.push('history');
+      history = {source:'Waiting for OCR'};
     } else {
       try {
         const ocr = await readCrop(page, boxes.history, 'history', await whileDrawingActive(signal,getOcr),
@@ -385,7 +399,7 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
       }
     }
   }
-  return { values, history };
+  return { values, history, pendingOcr };
 }
 
 function readRegion(items, box) {
