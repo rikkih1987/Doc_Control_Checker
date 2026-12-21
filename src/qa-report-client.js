@@ -98,6 +98,7 @@
     if(row.issues.length)body+=row.issues.map(item=>finding(row,item,item===issue)).join('');
     else if(!selectedPass) body+='<div class="action-box"><strong>'+e(row.status==='pass'?'No design action on this drawing':'No verified check recorded')+'</strong>'+e(row.status==='pass'?'Passed against the configured checks in this snapshot.':'Configure or complete QA before treating this as a pass.')+'</div>';
     if(row.fields.length)body+='<details class="audit"><summary>Export fields</summary><dl>'+row.fields.map(([name,x])=>'<dt><strong>'+e(name)+'</strong></dt><dd>'+e(x || '–')+'</dd>').join('')+'</dl></details>';
+    if(row.manualVerifications?.length)body+='<details class="audit"><summary>Manually verified fields</summary><ul class="check-list">'+row.manualVerifications.map(item=>'<li>'+[item.field,(item.value || '(blank)'),item.actor,date(item.at)].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>';
     if(row.audit.length)body+='<details class="audit"><summary>Shared review history</summary><ul class="check-list">'+row.audit.map(item=>'<li>'+[date(item.at),item.actor,labels[item.outcome]||item.outcome||item.kind,item.reason].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>';
     $('details').innerHTML=body;
   }

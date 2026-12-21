@@ -1,4 +1,5 @@
 import { drawingNumberKey } from './drawing-identity.js';
+import { currentManualOcrVerification } from './ocr-review.js';
 import { checkEvaluationBlocker } from './check-builder-model.js';
 import { canonical, valueOf } from './checks.js';
 
@@ -96,7 +97,16 @@ export function submissionBlockers({rows,rules,readiness,expected,excludedCount,
 export function submissionDrawings(rows) {
   return rows.map(row=>({key:drawingNumberKey(valueOf(row,'number')),number:valueOf(row,'number'),
     title:valueOf(row,'title'),revision:valueOf(row,'revision'),filename:row.input.name,page:row.number,
-    hash:row.input.hash,packages:row.packages??[],manualReads:Object.entries(row.values??{}).flatMap(([field,v])=>v?.override===undefined?[]:[{field,original:v.value,confirmed:v.override}])})).sort((a,b)=>a.key.localeCompare(b.key));
+    hash:row.input.hash,packages:row.packages??[],manualReads:[
+      ...Object.entries(row.values??{}).flatMap(([field,v])=>{
+        if(v?.override===undefined) return [];
+        const verification=currentManualOcrVerification(row,field);
+        return [{field,original:v.value,confirmed:v.override,...(verification?{verifiedBy:verification.actor,verifiedAt:verification.at}:{})}];
+      }),
+      ...[currentManualOcrVerification(row,'history')].filter(Boolean).map(verification=>({
+        field:'history',confirmed:verification.value,verifiedBy:verification.actor,verifiedAt:verification.at,
+      })),
+    ]})).sort((a,b)=>a.key.localeCompare(b.key));
 }
 const recordPattern = /^submission-([a-f0-9]{64})-([a-f0-9-]{36})\.json$/;
 

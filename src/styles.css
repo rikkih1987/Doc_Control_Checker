@@ -634,3 +634,7 @@ button.drawing-run-badge { background:#fceced; color:#922a3a; }
   .drawing-run-stage { grid-template-columns:1.9rem minmax(0,1fr); }
   .drawing-run-badge { grid-column:2; justify-self:start; }
 }
+
+/* Manual verification uses the same PDF crop as other drawing evidence. */
+.manual-ocr-action { margin:.2rem .25rem .12rem 0; }
+.manual-ocr-crop { display:block; max-width:100%; max-height:15rem; object-fit:contain; border:1px solid var(--border); border-radius:.3rem; background:#fff; }

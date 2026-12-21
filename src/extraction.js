@@ -338,7 +338,7 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
   if (waiting) mapped.sort((a,b)=>(order.get(a.id) ?? Infinity)-(order.get(b.id) ?? Infinity));
   for (const { id, format, readMode } of mapped) {
     signal?.throwIfAborted();
-    if (!boxes[id]) continue;
+    if (!boxes[id] || (seed && !seed.pendingOcr.includes(id))) continue;
     const native = seed ? '' : readMode === 'ocr' ? '' : cleanValue(readRegion(items, boxes[id]), id);
     const shx = seed ? '' : ['ocr', 'text'].includes(readMode) ? '' : cleanValue(readRegion(shxItems, boxes[id]), id);
     const backup = seed?.values[id]?.ocrFallback || native || shx;
@@ -375,7 +375,7 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
     }
   }
   let history = seed?.history ?? null;
-  if (boxes.history && (!waiting || waiting.has('history'))) {
+  if (boxes.history && (!waiting || (waiting.has('history') && seed.pendingOcr.includes('history')))) {
     const mode = template.fields?.find(field => field.id === 'history')?.readMode;
     const native = mode === 'ocr' ? null : parseRevisionHistory(readRegion(items, boxes.history), historyOrder, true);
     const shx = ['ocr', 'text'].includes(mode) ? null : parseRevisionHistory(readRegion(shxItems, boxes.history), historyOrder, true);

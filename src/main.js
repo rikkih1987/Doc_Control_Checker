@@ -6,7 +6,7 @@ import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './dra
 import { drawingProgressItems, drawingProgressOverview, progressPageKey } from './drawing-progress.js';
 import { renderDrawingProgressDialog } from './drawing-progress-dialog.js';
 import { installOcrWorkerPreference } from './ocr-worker-preference.js';
-import { checkDependencies, mergeOcrFields, rowAwaitingOcr } from './ocr-review.js';
+import { checkDependencies, currentManualOcrVerification, mergeOcrFields, rowAwaitingOcr, verifyWaitingOcrField } from './ocr-review.js';
 import { createDrawingTimings } from './drawing-timings.js';
 import { loupeCrop } from './capture-loupe.js';
 import { runPdfIntake } from './pdf-intake.js';
@@ -1949,6 +1949,10 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
         if (override === undefined) continue;
         row.values[id] ??= { value: '', source: 'Not mapped' };
         if (override !== row.values[id].value) row.values[id].override = override;
+        const verified=currentManualOcrVerification(target,id);
+        if (verified && JSON.stringify(target.template?.boxes?.[id])===JSON.stringify(row.template.boxes?.[id])) {
+          row.values[id].manualVerification=verified;
+        }
       }
     }
   } catch (error) {
@@ -2100,9 +2104,9 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
         if (rowAwaitingOcr(row)) {
           packageEvidence.delete(row);
           run?.pageStates.set(key,'waitingOcr');
-          const hasText=Object.values(row.values).some(value=>Boolean(value.value || value.override)) ||
-            Boolean(row.history?.revision) || Object.values(row.presence??{}).some(item=>item?.status==='present');
-          if (hasText && !rowAwaitingOcr(old) && progressiveIntake) preview(row);
+          // With a known layout, even a fully scanned sheet can be read manually
+          // while all its mapped fields wait for OCR.
+          if (!rowAwaitingOcr(old) && progressiveIntake) preview(row);
           return {next:{...job,seed:row}};
         }
         return await finalizeFields(row,job);
@@ -2124,8 +2128,8 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
         }
         return null;
       }
-      run?.pageStates.set(progressPageKey(job.target.input,job.target.number),'ocr');
-      const reading=await read(job,false,lane);
+      if (!job.seed || rowAwaitingOcr(job.seed)) run?.pageStates.set(progressPageKey(job.target.input,job.target.number),'ocr');
+      const reading=job.seed && !rowAwaitingOcr(job.seed) ? job.seed : await read(job,false,lane);
       if (signal?.aborted || run !== progressRun) return null;
       let row=reading;
       if (job.seed) { mergeOcrFields(job.seed,reading); row=job.seed; }
@@ -2133,7 +2137,25 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
       return {row:result.row,followUp:result.next};
     },
   });
-  if (run) run.prioritize=pipeline.prioritize;
+  if (run) {
+    run.prioritize=pipeline.prioritize;
+    run.manualOcrComplete=row=>{
+      if (rowAwaitingOcr(row)) return;
+      const key=progressPageKey(row.input,row.number);
+      if (!run.pageStates.has(key)) return;
+      run.pageStates.delete(key);
+      run.queued?.delete(key);
+      const needsGroups=rules.drawingPackages?.some(pkg=>!pkg.manualOnly);
+      const changed=pipeline.replaceQueued(job=>job.seed===row&&!job.packageRow,job=>{
+        if (!needsGroups) return null;
+        row.packageScanIssue='pending';
+        return {...job,seed:undefined,packageRow:row,optional:true};
+      });
+      // If the worker already owns the job it will finish normally, but merge
+      // only into fields still awaiting OCR. The user needn't wait to review.
+      if (changed.length) complete(row);
+    };
+  }
   return {
     submit:pipeline.submit,
     async finish() { try { await pipeline.finish(); } finally { for(const lane of lanes) lane.reset(); } },
@@ -2210,7 +2232,7 @@ async function runExtraction(queue, candidates, chosen) {
   beginDrawingProgress('Extraction progress', queue.length);
   let processed = 0, skipped = 0, cursor = 0, issue, publishTimer, unpublished = 0;
   const packageProblems = new Set();
-  let lastStatus = -Infinity;
+  let lastStatus = -Infinity, previewShown = false;
   function publish() {
     clearTimeout(publishTimer);
     publishTimer = undefined;
@@ -2224,7 +2246,8 @@ async function runExtraction(queue, candidates, chosen) {
       if (existing.has(row) || previews.has(row)) return;
       previews.add(row); results.push(row);
       unpublished++;
-      publish();
+      if (!previewShown || unpublished >= 25) { previewShown=true; publish(); }
+      else publishTimer ??= setTimeout(publish,700);
     },
     changed({text,ocrActive,ocrWaiting}) {
       Object.assign(run,{extracted:processed-skipped,extractFailures:skipped,lanes:{text,ocrActive,ocrWaiting}});
@@ -2258,7 +2281,7 @@ async function runExtraction(queue, candidates, chosen) {
       ui.progress.value = ++processed;
       if (progressive) {
         unpublished++;
-        if ((!row.error && progressiveIntake.extracted === 1) || unpublished >= 25) publish();
+        if ((!row.error && !rowAwaitingOcr(row) && progressiveIntake.extracted === 1) || unpublished >= 25) publish();
         else publishTimer ??= setTimeout(publish,700);
       } else if (Date.now() - lastCheckpointAt > 1800) void persistCheckpoint();
     },
@@ -2504,6 +2527,7 @@ function drawingDetailRow(row, span, detailId) {
   add('PDF size', pdfSizeLabel(row.sheetSize?.pdf));
   const checks = cell('section', '', 'drawing-detail-checks');
   checks.append(cell('h4', 'Checks'));
+  if (row.pendingOcr?.includes('history') || currentManualOcrVerification(row,'history')) add('Revision history',row.history?.revision,'history');
   if (!row.issues.length) checks.append(cell('p', row.confirmed ? 'Drawing reviewed' : 'No flagged checks.', 'hint'));
   else {
     const list = cell('ul');
@@ -2843,6 +2867,9 @@ function drawInspector() {
     const source = button('', () => showEvidence(row, id), { class: 'source' });
     source.disabled = reviewBusy() || !connected || !row.template?.boxes?.[id];
     const original = cell('p', '', 'hint');
+    const manual = waitingOcrAction(row,id);
+    const verified=currentManualOcrVerification(row,id);
+    const verificationNote=verified ? cell('p',`Manually verified by ${verified.actor} · ${new Date(verified.at).toLocaleString('en-GB')}`,'hint') : null;
     const suggestion = button('', () => applyEdit(suggested));
     suggestion.disabled = reviewBusy() || sharedActive();
     let suggested;
@@ -2871,6 +2898,8 @@ function drawInspector() {
     input.addEventListener('input', () => applyEdit(input.value));
     updateEvidence();
     section.append(caption, source, original, suggestion);
+    if (manual) section.append(manual);
+    if (verificationNote) section.append(verificationNote);
     elements.push(section);
   }
   if (row.history) {
@@ -4809,6 +4838,7 @@ function registerValue(row, id, value = valueOf(row, id)) {
   td.className = 'value-cell';
   const displayed = value || (row.pendingOcr?.includes(id) ? 'Waiting for OCR' : '—');
   const control = button(displayed, () => {
+    if (canVerifyWaitingOcr(row,id)) { openManualOcrVerification(row,id); return; }
     currentCheck = undefined;
     quick = false;
     pickRow(row, id);
@@ -4828,12 +4858,84 @@ function fieldReading(row, id) {
   }
   if (id === 'history') return row.history;
   const reading = row.values[id];
-  return reading?.override !== undefined ? { value: reading.override, source: 'Manual edit' } : reading;
+  return reading?.override !== undefined ? { value: reading.override, source: currentManualOcrVerification(row,id) ? 'Manually verified' : 'Manual edit' } : reading;
+}
+
+let manualOcrReviewer = '';
+const verificationFieldLabel=(row,id)=>id==='history'?'Revision history':reviewFields(row.template).find(field=>field.id===id)?.label??id;
+function canVerifyWaitingOcr(row,id) {
+  return !sharedActive() && !reviewBusy() && !!row.template?.boxes?.[id] &&
+    documents.has(row.input.key) && row.pendingOcr?.includes(id);
+}
+function waitingOcrAction(row,id) {
+  if (!canVerifyWaitingOcr(row,id)) return null;
+  return button('Verify manually',()=>openManualOcrVerification(row,id),{
+    class:'selection-action manual-ocr-action','aria-label':`Verify manually: ${verificationFieldLabel(row,id)}`});
+}
+function openManualOcrVerification(row,id) {
+  if (!canVerifyWaitingOcr(row,id)) return;
+  const box=row.template.boxes[id], label=verificationFieldLabel(row,id), entry=documents.get(row.input.key);
+  const {dialog,body,footer,status,show}=createManagementDialog('Verify manually: '+label,
+    'Read the highlighted PDF area. This replaces OCR for this field only; project checks still run.','manual-ocr-dialog');
+  const value=el('input'); value.maxLength=4000; value.value=id==='history'?row.history?.revision??'':valueOf(row,id);
+  const reviewer=el('input'); reviewer.maxLength=90; reviewer.value=manualOcrReviewer;
+  const blank=el('input');blank.type='checkbox';
+  const blankLabel=el('label','', 'hint');
+  blankLabel.append(blank,' Confirm the field is blank on the drawing');
+  const canvas=el('canvas','','manual-ocr-crop');canvas.hidden=true;
+  canvas.setAttribute('aria-label',label+' PDF crop');
+  const source=el('p',row.input.name+' · Page '+row.number,'hint');
+  const previous=el('input');previous.maxLength=120;
+  previous.value=row.history?.previousRevision??'';
+  const save=action('Verify value',()=>{
+    if (!cropReady || !results.includes(row) || sharedActive() || !documents.has(row.input.key) || row.template?.boxes?.[id]!==box) {
+      status.textContent='The drawing or mapping changed. Close this dialog and reopen the current field.';
+      return;
+    }
+    try {
+      const record=verifyWaitingOcrField(row,id,{value:blank.checked?'':value.value,blank:blank.checked,
+        actor:reviewer.value,at:new Date().toISOString(),previousRevision:previous.value},{allowAlreadyRead:true});
+      manualOcrReviewer=record.actor;
+      if (!rowAwaitingOcr(row)) progressRun?.manualOcrComplete?.(row);
+      dialog.close();
+      refresh();
+      message(`${label} manually verified by ${record.actor}. Drawing checks recalculated.`);
+    } catch(error) { status.textContent=error.message; }
+  },'primary');
+  let cropReady=false,render;
+  save.disabled=true;
+  blank.addEventListener('change',()=>{value.disabled=blank.checked;});
+  body.append(source,canvas,field(id==='history'?'Latest printed revision':'Value read from PDF',value),blankLabel);
+  if (id==='history') body.append(field('Previous printed revision (optional)',previous));
+  body.append(field('Verified by (your name)',reviewer));
+  footer.append(action('Cancel',()=>dialog.close()),save);
+  dialog.addEventListener('cancel',event=>{event.preventDefault();dialog.close();});
+  dialog.addEventListener('close',()=>render?.cancel(),{once:true});
+  show();
+  status.textContent='Opening the mapped PDF area…';
+  void (async()=>{
+    let lease;
+    try {
+      lease=await acquirePdf(entry);
+      const page=await lease.pdf.getPage(row.number);
+      if(!dialog.open) return;
+      render=renderRegionPreview(page,canvas,box,1200);
+      await render.promise;
+      if(!dialog.open) return;
+      cropReady=true;canvas.hidden=false;save.disabled=false;status.textContent='';
+      value.focus();
+    } catch {
+      if(dialog.open) status.textContent='Could not show the mapped PDF area. Reconnect the original PDF and try again.';
+    } finally { lease?.release(); }
+  })();
 }
 
 function appendFieldEvidence(parent, row, id) {
   const reading = fieldReading(row, id);
-  const sourceLabel = describeReadSource(reading);
+  const verification=currentManualOcrVerification(row,id);
+  const sourceLabel=verification ? `Manually verified by ${verification.actor} · ${new Date(verification.at).toLocaleString('en-GB')}` : describeReadSource(reading);
+  const manual=waitingOcrAction(row,id);
+  if (manual) parent.append(manual);
   if (!sourceLabel) return;
   const evidence = cell('p', sourceLabel, 'field-evidence hint');
   if (ocrConfidence(reading) != null) evidence.title = 'OCR engine confidence. Agreement is reported separately when several passes were needed.';
@@ -4887,6 +4989,10 @@ function quickDrawingCard(row, severity, deferWarnings) {
     card.append(list);
   } else card.append(cell('p', rowAwaitingOcr(row) ? 'Available text checks ran. Some fields are still waiting for OCR.' : issues.length ? 'No open checks match this pass. Other checks are unchanged.' :
     row.confirmed ? 'Drawing already marked reviewed.' : 'No open checks.', 'hint'));
+  for (const id of row.pendingOcr??[]) {
+    const verify=waitingOcrAction(row,id);
+    if (verify) { verify.textContent=`Verify manually: ${verificationFieldLabel(row,id)}`; card.append(verify); }
+  }
   if (!connected) card.append(cell('p', 'Reconnect or re-extract the PDF before reviewing it.', 'hint'));
   const confirm = button('Mark drawing reviewed', async () => {
     if (reviewBusy() || !results.includes(row) || !sharedScope(row) || !sharedWriteAllowed(row) ||

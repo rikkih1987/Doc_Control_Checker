@@ -1,5 +1,6 @@
 // Reporting projects the verified review state. Do not rerun uniqueness on a
 // reviewer's assigned subset or derive a new result from the displayed text.
+import { manualOcrVerifications } from './ocr-review.js';
 import { fields, metadataFields, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { checkEvaluationBlocker, checkRuleSummary } from './check-builder-model.js';
 import { decisionFor } from './review-decisions.js';
@@ -104,6 +105,7 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], prio
       filename:basename(row.input.name), page:row.number, layout:string(row.template?.name), fields:[],
       reviewed:row.confirmed ? {at:safeTime(row.confirmed.at), actor:string(row.confirmed.actor)} : null,
       audit:auditByKey.get(auditKey(row)) ?? [], cells:{}, issues:[],
+      manualVerifications:manualOcrVerifications(row).map(item=>({...item,field:reviewFields(row.template).find(field=>field.id===item.field)?.label ?? fieldLabel(item.field)})),
     };
     for (const column of rules.columns ?? []) model.fields.push([column.label,string(rowValue.get(column.id))]);
     function include(key, issue, check, reason) {

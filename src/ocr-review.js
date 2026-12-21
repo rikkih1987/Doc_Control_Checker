@@ -25,6 +25,7 @@ export function ocrDependencyState(row, dependencies) {
 }
 
 export function mergeOcrFields(row, update) {
+  if (!rowAwaitingOcr(row)) return true;
   if (update.error) {
     row.ocrError = update.error;
     row.extractionTimedOut = update.extractionTimedOut;
@@ -40,4 +41,52 @@ export function mergeOcrFields(row, update) {
   delete row.ocrError;
   delete row.extractionTimedOut;
   return true;
+}
+
+export function parseManualOcrVerification(record) {
+  const actor=typeof record?.actor==='string' ? record.actor.trim().slice(0,90) : '';
+  const value=typeof record?.value==='string' ? record.value.trim().slice(0,4000) : null;
+  const millis=typeof record?.at==='string' ? Date.parse(record.at) : NaN;
+  if (!actor || value===null || !Number.isFinite(millis)) return null;
+  return {actor,value,at:new Date(millis).toISOString()};
+}
+
+export function currentManualOcrVerification(row, field) {
+  const reading=field==='history' ? row.history : row.values?.[field];
+  const record=parseManualOcrVerification(reading?.manualVerification);
+  const value=field==='history' ? reading?.revision : reading?.override ?? reading?.value;
+  return record && record.value===value ? record : null;
+}
+
+export function manualOcrVerifications(row) {
+  return [...Object.keys(row.values??{}), 'history'].flatMap(field=>{
+    const record=currentManualOcrVerification(row,field);
+    return record ? [{field,...record}] : [];
+  });
+}
+
+export function verifyWaitingOcrField(row, id, input, {allowAlreadyRead=false}={}) {
+  if (!row.template?.boxes?.[id] || (!row.pendingOcr?.includes(id) && !allowAlreadyRead)) {
+    throw new Error('This field is no longer waiting for OCR.');
+  }
+  const record=parseManualOcrVerification(input);
+  if (!record) throw new Error('Enter your name and the value you read on the drawing.');
+  if (!record.value && input.blank!==true) throw new Error('Enter the value or explicitly confirm the field is blank.');
+  if (id==='history') {
+    const previous=typeof input.previousRevision==='string' ? input.previousRevision.trim().slice(0,120) : '';
+    row.history={...(row.history??{}),revision:record.value,previousRevision:previous,source:'Manually verified',manualVerification:record};
+  } else {
+    row.values ??= {};
+    const reading=row.values[id] ?? {value:'',source:'Not read'};
+    const {ocrFallback, ...prior}=reading;
+    row.values[id]={...prior,source:prior.source==='Waiting for OCR' ? 'OCR not used' : prior.source,
+      override:record.value,review:false,manualVerification:record};
+  }
+  row.pendingOcr=(row.pendingOcr??[]).filter(field=>field!==id);
+  row.confirmed=null;
+  if (!row.pendingOcr.length) {
+    delete row.ocrError;
+    delete row.extractionTimedOut;
+  }
+  return record;
 }

@@ -1,3 +1,4 @@
+import { parseManualOcrVerification } from './ocr-review.js';
 import { validatePackageDiscoveries } from './drawing-packages.js';
 import { combinePackageNames, manualPackageLimit } from './drawing-manager-model.js';
 import { roleLabel } from './team-model.js';
@@ -352,6 +353,7 @@ export function parseSession(data) {
       return value && typeof value === 'object' ? [[id, {
         value: short(value.value), source: short(value.source, 120), review: value.review === true,
         ...(value.ocrFallback ? {ocrFallback:short(value.ocrFallback)} : {}),
+        ...(parseManualOcrVerification(value.manualVerification) ? {manualVerification:parseManualOcrVerification(value.manualVerification)} : {}),
         ocrAgreement: checkedAgreement(value.ocrAgreement),
         override: typeof value.override === 'string' ? short(value.override) : undefined,
       }]] : [];
@@ -359,6 +361,7 @@ export function parseSession(data) {
     const history = item.history && {
       ...Object.fromEntries(['revision', 'previousRevision', 'date', 'description', 'source'].map(key => [key, short(item.history[key])])),
       ocrAgreement: checkedAgreement(item.history.ocrAgreement),
+      ...(parseManualOcrVerification(item.history.manualVerification) ? {manualVerification:parseManualOcrVerification(item.history.manualVerification)} : {}),
     };
     const mappedIds = new Set([...reviewFields(template).map(field=>field.id),'history'].filter(id=>template?.boxes?.[id]));
     const pendingOcr = [...new Set((Array.isArray(item.pendingOcr) ? item.pendingOcr : []).slice(0,150).filter(id=>mappedIds.has(id)))];

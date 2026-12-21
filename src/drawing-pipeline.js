@@ -15,6 +15,7 @@ function fifo() {
       if (head === entries.length) this.clear();
       return entry;
     },
+    pending() { return entries.slice(head); },
     drain() {
       const remaining = entries.slice(head);
       this.clear();
@@ -91,6 +92,41 @@ export function createDrawingPipeline({ signal, probe, recognise, complete, chan
     }
     pump();
   }
+  // Match and replace queued jobs only. Both callbacks are synchronous; a
+  // null replacement removes the job, undefined leaves it unchanged.
+  function replaceQueued(match, replace) {
+    if (stopped() || typeof match !== 'function' || typeof replace !== 'function') return [];
+    const queues = [...required,...optional];
+    const snapshot = () => queues.flatMap(queue => queue.pending()).sort((a,b) => a.order - b.order);
+    const planned = new Map();
+    for (const original of snapshot()) {
+      if (!match(original.job)) continue;
+      const job = replace(original.job);
+      if (job !== undefined) planned.set(original, job);
+    }
+    if (!planned.size || stopped()) return [];
+    const originals = [], staged = [];
+    // Plan before mutating, so thrown callback errors cannot lose other jobs.
+    // Re-read the queue to exclude anything that already acquired a lane.
+    for (const original of snapshot()) {
+      if (!planned.has(original)) { staged.push(original); continue; }
+      const job = planned.get(original);
+      originals.push(original.job);
+      if (job !== null) {
+        const isOptional = typeof job?.optional === 'boolean' ? job.optional : original.isOptional;
+        staged.push({ job, isOptional, order:original.order });
+      }
+    }
+    if (!originals.length) return [];
+    const destinations = staged.map(entry => [
+      (entry.isOptional ? optional : required)[isPriority(entry.job) ? 0 : 1], entry,
+    ]);
+    if (stopped()) return [];
+    clear();
+    for (const [queue, entry] of destinations) queue.push(entry);
+    pump();
+    return originals;
+  }
   async function submit(job) {
     if (!accepting || stopped()) return;
     probeCount++;
@@ -125,5 +161,6 @@ export function createDrawingPipeline({ signal, probe, recognise, complete, chan
     }
   }
   signal?.addEventListener('abort', pump, {once:true});
-  return { submit, finish, prioritize };
+  return { submit, finish, prioritize, replaceQueued };
 }
+

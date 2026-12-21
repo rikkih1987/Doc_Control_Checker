@@ -91,6 +91,15 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 {img ocr-workers|This browser remembers the choice. Changing it does not affect an active run.}
 {img ocr-live|A text check can already be in Review while two workers read other fields.}
 
+# Verify a field manually
+
+1. **Open the field that is waiting.** In **Review → Drawings**, select **Waiting for OCR** in the field cell, or expand the row and choose **Verify manually**. The **Quick review** drawing card also offers verification for waiting fields. This also works for a fully scanned sheet once its title-block layout is known.
+2. **Read the mapped PDF crop.** Enter the printed value and your name, or explicitly tick **Confirm the field is blank on the drawing**. Choose **Verify value**. For revision history, enter the latest printed revision and, if visible, its predecessor.
+3. **Check the result separately.** Manual verification records the value, reviewer and time. It replaces OCR for that field, not the drawing rules. The check can still fail. Other unread fields remain queued, and any OCR already running cannot overwrite the verified value.
+4. **Keep the record.** Save a review backup if you need to resume later. In the HTML QA report, open **Manually verified fields** to see the recorded details for the drawing.
+
+{img manual-ocr|Read the actual PDF crop, enter the value and record who verified it.}
+
 # Review
 Quick review uses your selection or filters, not just the current page.
 

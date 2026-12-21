@@ -34,7 +34,10 @@ def run(page, folder, package=False):
     page.locator('#pdf-folder').set_input_files(folder)
     b.wait_intake(page,manager)
     expect(page.locator('html')).to_have_attribute('data-ocr-held','yes',timeout=18000)
-    expect(page.locator('#results-summary')).to_contain_text('106 sheets' if package else '105 sheets',timeout=8000)
+    expect(page.locator('#results-summary')).to_contain_text('106 sheets',timeout=8000)
+    if not package:
+        # A known layout now publishes even the all-raster sheet for manual verification.
+        expect(page.locator('#drawing-run-checklist')).to_contain_text('105 sheets extracted')
     expect(page.locator('#review-in-progress')).to_be_visible()
     expect(page.locator('#export-csv')).to_be_disabled()
     expect(page.locator('#review-in-progress')).to_be_hidden(timeout=25000)
