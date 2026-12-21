@@ -13,7 +13,7 @@ Start with a reusable profile and a representative PDF. This is where you manage
 # Drawing checks
 Checks determine which issues reviewers see. A new profile starts without checks unless you import a profile that already has them.
 
-1. **Add a check.** Choose **Add check**, select the field or PDF property, then the rule. For Drawing number or Drawing title, open **Build from examples**, paste correct values one per line and select **Build draft**. Review the editable result before saving. **PDF page count → Is a single-sheet PDF** rejects multi-page PDFs at intake for this profile.
+1. **Add a check.** Choose **Add check**, then a field and rule. Open **Help: masks and drawing codes** for examples. For drawing numbers or titles, choose **Build from examples**, paste up to 50 correct values (one per line), then choose **Build draft**. Review the draft before saving. **PDF page count → Is a single-sheet PDF** blocks multi-page PDFs at intake.
 2. **Test it.** Use **Run sample test** for a known bad value, **Test setup PDF** for the mapped setup sheet or **Test on extracted drawings** for the available set. Review failures and untested findings; an unmapped field or unverified reading is not a pass.
 3. **Save, then apply.** **Save check** updates the draft list. **Apply project rules** activates it. The button greys out as **Rules applied**. If a setting blocks Continue, the dialogue tells you what to fix. Use **Save profile** for a standalone file or **Publish to project folder** for a shared profile.
 

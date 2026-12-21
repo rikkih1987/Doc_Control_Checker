@@ -34,7 +34,7 @@ test('mixed-length codes are not assumed to be suffixes; incompatible structures
   assert.equal(testDrawingCheck(rule, 'FP/2000A'), '');
   assert.throws(() => build('number', good, 'A/1500-B240.2.1'), /different separators/);
   assert.throws(() => build('number', 'S-2000.pdf'), /Leave out the PDF extension/);
-  assert.throws(() => build('number'), /Paste 1 to 20/);
+  assert.throws(() => build('number'), /Paste 1 to 50/);
   assert.deepEqual(exampleLines(' S-2000 \r\n \n A-1500 '), ['S-2000','A-1500']);
 });
 test('title examples infer a prefix and descriptions; user may allow any description', () => {
@@ -57,4 +57,19 @@ test('unstructured title examples fall back to nonempty; title patterns round tr
   assert.deepEqual(stored.drawingChecks, [rule]);
   const findings = checkConfiguredDrawings([{ input:{name:'test.pdf',pages:1}, values:{title:{value:'Level 03 – Roof Plan'}} }], stored);
   assert.match(findings[0][0].text, /description must equal/);
+});
+
+test('builds both check types from 50 distinct examples and rejects 51', () => {
+  const numbers = Array.from({length:50}, (_, i) => `S/${1000+i}${i % 2 ? 'A' : ''}`);
+  const titles = Array.from({length:50}, (_, i) => `Level 02 – Approved description ${i+1}`);
+  for (const [field, examples, extra] of [
+    ['number', numbers, 'S/2099'],
+    ['title', titles, 'Level 02 – Another description'],
+  ]) {
+    const rule = parsed(field, ...examples, examples[0]);
+    for (const example of examples) assert.equal(testDrawingCheck(rule, example), '');
+    assert.ok(testDrawingCheck(rule, extra));
+    assert.throws(() => build(field, ...examples, extra), /Paste 1 to 50 distinct/);
+  }
+  assert.throws(() => build('title', 'A'.repeat(301)), /300 characters/);
 });

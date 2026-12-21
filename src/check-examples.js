@@ -1,5 +1,6 @@
 import { parseDrawingCheck, testDrawingCheck } from './checks.js';
 
+export const maxExampleCount = 50;
 export const exampleFields = new Set(['number', 'title']);
 export function exampleLines(value) {
   return String(value ?? '').split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean);
@@ -50,8 +51,9 @@ function titleDraft(examples) {
 
 export function draftFromExamples(field, examples) {
   if (!exampleFields.has(field)) throw new Error('Choose Drawing number or Drawing title.');
-  if (!examples.length || examples.length > 20 || examples.some(line => line.length > 300)) {
-    throw new Error('Paste 1 to 20 correct examples, one per line, up to 300 characters each.');
+  examples = [...new Set(examples)];
+  if (!examples.length || examples.length > maxExampleCount || examples.some(line => line.length > 300)) {
+    throw new Error(`Paste 1 to ${maxExampleCount} distinct correct examples, one per line, up to 300 characters each.`);
   }
   return field === 'number' ? numberDraft(examples) : titleDraft(examples);
 }

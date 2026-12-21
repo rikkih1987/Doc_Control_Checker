@@ -1,12 +1,27 @@
 import { canonical, checkOptions, isRuleField, metadataFields, parseDrawingCheck, testDrawingCheck, valueOf } from './checks.js';
 import { checkFormatPreview, checkRuleSummary, drawingCheckKey, drawingCheckSetup, evaluateDraftCheck, newDrawingCheck, sampleCheckKinds } from './check-builder-model.js';
-import { draftFromExamples, exampleFields, exampleLines } from './check-examples.js';
+import { draftFromExamples, exampleFields, exampleLines, maxExampleCount } from './check-examples.js';
 import { editNumberSegments } from './number-format-editor.js';
 
 export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields, getRows, getLayouts, isBusy, changed, openMapping, canTestSetup, readSetup }) {
   const byId = id => ui[`drawing-check-${id}`];
   const dialog = byId('dialog');
   const list = ui['extra-checks'];
+  let maskHelp;
+  function makeMaskHelp() {
+    const panel = cell('details', '', 'check-mapping-note');
+    panel.append(
+    cell('summary', 'Help: masks and drawing codes'),
+    cell('p', 'A mask describes the shape of a code. Each symbol stands for one character unless noted.'),
+    cell('p', '# = one digit (0–9) · @ = one letter (A–Z) · ? = one letter or digit.'),
+    cell('p', 'Fixed letters and digits stay as written. For a whole-value mask, keep separators such as hyphens, dots or spaces as shown on the drawing. Use commas between alternative masks, not between parts of one code.'),
+    cell('p', 'Example: S-####-@@ accepts S-0200-AB. It rejects S-200-AB (missing digit), S-0200-A1 (expected a letter) and A-0200-AB (expected the fixed S). Leading zeros count as digits.'),
+    cell('p', 'Whole-value masks only: a final * accepts any remaining text, or none. Use it only when you don’t need to check the ending. For example, S-####* also accepts S-0200XYZ. Filename masks ignore .pdf.'),
+    cell('p', 'Choose “Equals an allowed value” for a fixed list, such as P01, P02, P03. A mask like P## also accepts P99.'),
+    cell('p', 'Choose “Matches a segmented format” for ranges or rules that depend on an earlier part. For S-2000A, set the first segment to allow S, add a hyphen before the four-digit segment, set its range to 1000–2000, and put A in that segment’s allowed suffixes. For a segment mask, put the separator in its own box. Do not use * inside a segment.'),
+    cell('p', 'Not sure where to start? Use Build from examples where offered. Paste a known-good value, check which parts should stay fixed, then test one value that should pass and one that should fail before saving.'));
+    return panel;
+  }
   const testNotes = new Map();
   let draft, original, index, restore, restoreIndex, samples, pack, packType, packPage, sessionTest;
   let exampleText = '', observed = new WeakMap(), editorVersion = 0;
@@ -72,7 +87,9 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
   }
 
   function drawSampleResults() {
-    byId('samples').replaceChildren(...samples.slice(0, 8).map(({ text, issue, source }) => {
+    const results = byId('samples');
+    results.tabIndex = samples.length > 8 ? 0 : -1;
+    results.replaceChildren(...samples.slice(0, maxExampleCount).map(({ text, issue, source }) => {
       const item = cell('li');
       const result = cell('strong', issue ? 'Fail' : 'Pass');
       result.dataset.result = issue ? 'fail' : 'pass';
@@ -133,12 +150,11 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     input.rows = 3;
     input.value = exampleText;
     input.placeholder = title ? 'Level 02 – General Arrangement\nLevel 03 – General Arrangement' : 'S-2000-A100.5.0\nA-1500-B240.2.1';
-    input.maxLength = 6020;
     input.addEventListener('input', () => { exampleText = input.value; feedback.textContent = ''; });
     caption.append(input);
     const build = button('Build draft', () => {
       try {
-        const examples = exampleLines(input.value);
+        const examples = [...new Set(exampleLines(input.value))];
         const proposal = draftFromExamples(draft.field, examples);
         parseDrawingCheck(proposal.check);
         if (draft.kind !== 'required' && !window.confirm('Replace the current draft rule with the one built from these examples?')) return;
@@ -158,6 +174,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     panel.append(cell('summary', 'Build from examples'),
       cell('p', title ? 'Paste example titles to suggest a title pattern or a non-empty title check.' :
         'Paste valid drawing numbers. The draft detects letters, digits and separators; it does not guess ranges, suffixes or conditional rules.', 'hint'),
+      cell('p', `Use up to ${maxExampleCount} distinct examples, one per line (300 characters per line).`, 'hint'),
       caption, build, feedback);
     return panel;
   }
@@ -270,7 +287,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     byId('kind').value = draft.kind;
     byId('kind').disabled = !draft.field;
     byId('subtitle').textContent = (draft.field && `${fieldName(draft)} · ${options.find(([id]) => id === draft.kind)?.[1] || 'Choose a rule'}`) || 'Choose a field and a rule.';
-    const parts = [];
+    const parts = [maskHelp];
     if (exampleFields.has(draft.field)) parts.push(renderExampleControls());
     if (draft.kind === 'filenameComposition') parts.push(renderFilenameComposition());
     if (draft.kind === 'titlePattern') parts.push(renderTitlePattern());
@@ -367,6 +384,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     draft = source ? structuredClone(source) : newDrawingCheck();
     original = JSON.stringify(draft);
     exampleText = '';
+    maskHelp = makeMaskHelp();
     observed = new WeakMap();
     restore = trigger;
     restoreIndex = null;

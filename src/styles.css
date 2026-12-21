@@ -452,6 +452,7 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .check-mapping-note { padding: .65rem; border-radius: 6px; background: #fff2db; color: #65430e; font-size: .84rem; margin-bottom: .5rem; }
 .check-mapping-note button { margin-top: .45rem; }
 .check-samples, .check-pack-details { margin: .38rem 0; padding-left: 1.2rem; font-size: .82rem; overflow-wrap: anywhere; }
+.check-samples { max-height: 12rem; overflow-y: auto; }
 .check-samples li, .check-pack-details li { padding: .28rem 0; border-bottom: 1px solid var(--border); }
 .check-samples strong { margin-right: .5rem; }
 .check-samples [data-result=pass] { color: #006553; }
