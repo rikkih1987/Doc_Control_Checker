@@ -58,6 +58,10 @@ with sync_playwright() as p:
     expect(page.locator('#review-in-progress')).to_be_visible()
     expect(page.locator('#ocr-worker-count')).to_be_disabled()
     expect(page.locator('html')).to_have_attribute('data-held-ocr','2',timeout=25000)
+    if os.environ.get('DCW_GUIDE_WORK'):
+        images=Path(os.environ['DCW_GUIDE_WORK'])/'img'
+        images.mkdir(parents=True,exist_ok=True)
+        page.locator('#drawing-run-checklist').screenshot(path=str(images/'ocr-live.jpg'),type='jpeg',quality=83)
     expect(page.locator('#review-counts [data-kind=blocking]')).to_contain_text('1')
     expect(page.get_by_text('A value is required.',exact=False)).to_have_count(0)
     page.get_by_role('button',name='Prioritise OCR',exact=True).click()

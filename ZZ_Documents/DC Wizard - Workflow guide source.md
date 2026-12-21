@@ -79,11 +79,17 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 2. **Open View drawing progress.** Search by filename or page, or filter to items still processing or skipped/failed. Expand a row to see the reason. **Checked** means the rules ran; the separate **QA result** tells you if the sheet passed or needs review.
 3. **Review while batches run.** Text checks are available even when other fields show **Waiting for OCR**. You can resolve completed findings, but not sign off a partial sheet. Results remain provisional. Use **Retry skipped extraction** for a connected PDF, or select an unreadable/unconnected PDF again after fixing it.
 
-4. **Manage the OCR queue.** **Prioritise OCR** moves a matching filename, drawing number or known package ahead of queued work. In **Add PDFs → Extraction performance**, choose **1 worker (recommended)** or **2 workers** before starting. Two may use more CPU and memory; compare the same files before judging speed.
-
 {img progress-checklist|The live checklist separates loading, extraction, drawing checks and submission.}
 {img progress-details|Per-drawing progress separates the completion of a check from its QA result.}
-{img ocr-workers|Choose the worker count before starting. The preference stays in this browser.}
+# Work while OCR runs
+
+1. **Review the fields that are ready.** When the layout is known, text checks can be resolved while another field is marked **Waiting for OCR**. A correction you make stays in place when OCR returns. You cannot mark the whole sheet complete while OCR is pending.
+2. **Prioritise OCR** moves a matching filename, drawing number, or known package ahead of queued work. Active reads keep going. Required drawing data is handled before optional package OCR.
+3. **Choose the worker count before a run.** Open **Add PDFs → Extraction performance**. Leave **1 worker** unless you want to compare it with **2 workers** on the same drawing set. Two can use more CPU and memory. Use **Download last run timings** and compare speed, accuracy and how responsive Review feels.
+4. **Finish or resume.** After stopping, use **Extract drawing data** to continue pending sheets. **Retry skipped extraction** is available when OCR actually failed. Keep the original PDFs if you save a review backup to resume later.
+
+{img ocr-workers|This browser remembers the choice. Changing it does not affect an active run.}
+{img ocr-live|A text check can already be in Review while two workers read other fields.}
 
 # Review
 Quick review uses your selection or filters, not just the current page.
