@@ -103,22 +103,24 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 # Review
 Quick review uses your selection or filters, not just the current page.
 
-1. **Find the right work.** Select **Blocking** or **Warnings** to filter the current **Issues** or **Drawings** view. The tick, **Active filters** bar and result count show what’s in view. Remove one filter with **×**, or use **Clear filters**. In **Drawings**, expand a row or customise the grid with **Columns**.
+1. **Find the right work.** Select **Blocking**, **Warnings**, or both. In **Drawings** you can also filter **Waiting for OCR** or **Passed**. The tick and outline mean a filter is selected; the badge colour and label show a result. Read **Active filters** and the result count to see exactly what’s in view.
 2. **Start Quick review.** Tick rows to review the selection in this view, or leave them unticked to review all filtered results. The button shows the count. While active, filters stay visible but locked. Select **Quick review active · Exit** to change them. **Issues** steps through checks; **Drawings** steps through PDFs, including clean sheets. **Skip open warnings** leaves them unchanged. **Back to Issues / Drawings** returns to the list.
-3. **Inspect and decide.** Correct the PDF value, reject, or **Approve exception** with a reason. **Review all similar…** previews equivalent issues before a batch decision.
-4. **Confirm separately.** Use **Mark drawing reviewed** on a clean sheet. Resolve skips and check **Drawing set readiness** before export. Use **Retry package scans** for grouping failures; drawing decisions stay unchanged.
-5. **Save or export.** Use **Export QA report** to send findings; use **Export failed or rejected CSV** in Issues when a data import needs them. **Manage exports** changes export columns only. Use **Save review backup** to reopen your work.
+3. **Inspect and decide.** Expand a drawing to see **Expected**, **Recorded on drawing** and the mapped PDF crop when available. Correct the recorded value, reject, or **Approve exception** with a reason. **Review all similar…** previews equivalent issues before a batch decision.
+4. **Confirm separately.** Use **Mark drawing reviewed** on a clean sheet. Resolve skips and check **Drawing set readiness** below the grid. It separates drawing checks from the register comparison. Use **Retry package scans** for grouping failures; drawing decisions stay unchanged.
+5. **Save or export.** Use **Export draft QA report** to send findings; use **Export failed or rejected CSV** in Issues when a data import needs them. **Manage exports** changes export columns only. Use **Save review backup** to reopen your work.
 
 {img review-filter-empty|With Blocking and a search still active, zero matches does not mean there are no PDFs. **Clear search only** keeps Blocking; **Clear filters** resets the Issues view. In Drawings, use **Show all drawings**.}
 
-{pair quick-review exports|Left: scope and navigation for a drawing pass. Right: export columns are separate from grid columns.}
+{img review-status|The same colours and labels are used on the grid. The tick and outline show which filters are active.}
+
+{img review-signoff|The footer separates the two results and explains whether you can complete the submission.}
 
 # Send a QA report
 Send one offline report rather than a spreadsheet and separate screenshots.
 
-1. **Export in Review.** Choose **Export QA report**. Keep the original PDFs connected if you want evidence crops. Open the downloaded HTML in Edge.
+1. **Export in Review.** Choose **Export draft QA report**. If processing is still running, the report is a snapshot of the results available so far; pending drawings are not passes. Keep the original PDFs connected if you want evidence crops. Open the downloaded HTML in Edge.
 2. **Find the action.** **Action list** opens on **Failed** when there are failures. Click a drawing to see each reason, expected and observed values, and the highlighted title-block crop when available. Metadata-only findings explain the comparison instead.
-3. **See the full picture.** Use **Drawing register**, **Passed** or **All drawings**. Search or filter by check or package. Warnings, exceptions and not-checked filters include secondary findings even on failed drawings. Read **Coverage and exclusions** before relying on a report.
+3. **See the full picture.** Use **Drawing register**, **Passed** or **All drawings**. Search or filter by check or package. Warnings, exceptions and not-checked filters include secondary findings even on failed drawings. Drawing-check results and register results are shown separately. If Compare ran, use **Register differences** to find its unmatched drawings and mismatched fields. Read **Coverage and exclusions** before relying on the report.
 4. **Share the snapshot.** The HTML contains crops, not whole PDFs. Send it through the approved project channel. Use **Export data CSV** only for data import; **Compare** still has its own exports.
 
 {img qa-report|Example from the actual HTML export: the check, the two values and the cropped PDF.}
@@ -126,9 +128,9 @@ Send one offline report rather than a spreadsheet and separate screenshots.
 > An HTML report is read-only. Shared drafts and verified final reports are labelled. Missing crops never hide the check result.
 
 # Compare
-Register comparison is separate from drawing QA and sign-off.
+Compare checks the submitted drawings against the mapped reference register. It is optional unless set to **Required for submission** in the project profile.
 
-1. **Map the register.** In **Drawing checks → Reference register**, choose Excel or CSV, map drawing number and other fields, then select **Use mapped register**. **Saved mapping** lists the file, sheet, rows, columns and scope.
+1. **Map the register.** In **Drawing checks → Reference register**, choose Excel or CSV, map drawing number and other fields, then select **Use mapped register**. **Saved mapping** lists the file, sheet, rows, columns and scope. Choose whether register comparison is **Optional** or **Required for submission**, then save or publish the profile.
 2. **Set the scope.** Optionally filter register rows by milestone or discipline. For a signed-in SharePoint or OneDrive link, download the workbook first and choose the saved file.
 3. **Find paired drawings.** **All PDFs** starts with the PDFs you extracted. Choose **Paired** to see every sheet paired to one unique register row. **All fields match** and **Field differences** split those pairs by the result of their mapped checks. Choose **Reference only** to see rows with no PDF in the set.
 4. **Inspect like-for-like values.** Select a drawing in the list. The panel beside it shows **Reference register** and **Extracted from PDF** side by side. Switch between **Differences only** and **All fields**. Click a PDF value to inspect it, then use **Back to comparison** to return to the same drawing and filters.
@@ -187,7 +189,7 @@ The master folder is for DC Wizard records. Reference spreadsheets or online wor
 A draft report can be exported at any point. A completed submission is a separate, checked record of the drawings reviewed.
 
 1. **Clear blockers.** Check every expected PDF, reconnect the sources, resolve failures by correcting and rechecking the drawings, and mark them reviewed. Approving a blocking exception does not turn it into a pass for submission completion.
-2. **Verify the reference.** If Compare was used, reselect the current local/network register or let the tool re-read a connected direct link. Changed mapped data blocks completion until you reload Compare and review it. For an already published shared review, republish the corrected comparison.
+2. **Verify required Compare.** If required, every submitted drawing must match. Reselect the current local/network register or let DC Wizard re-read the connected direct link. Changed required data blocks completion. For a shared review, load the register before publishing; if it changes, update and republish the review. Optional Compare does not block; the QA report records whether you ran it and any differences found.
 3. **Record it.** In Review choose **Complete submission**, confirm the name/package, purpose and reviewer, and select **Save QA completion**. In a shared review this requires an active Lead. DC Wizard verifies the saved report and submission record. Retry if saving is interrupted. **QA complete** does not mean drawings were issued.
 
 {img complete-submission|The completion dialogue checks the submission details and the reference file without changing the source register.}

@@ -134,7 +134,8 @@ export function parseRules(value = {}, layouts = []) {
   const drawingChecks = [...new Map(configured.slice(0, 100).map(parseDrawingCheck)
     .map(check => [JSON.stringify(check), check])).values()];
   return { drawingChecks, drawingPackages: parseDrawingPackages(value.drawingPackages), columns, columnsConfigured,
-    referenceMapping: parseReferenceMapping(value.referenceMapping) };
+    referenceMapping: parseReferenceMapping(value.referenceMapping),
+    referenceComparisonMode: value.referenceComparisonMode === 'required' ? 'required' : 'optional' };
 }
 
 function matchesMask(value, mask) {

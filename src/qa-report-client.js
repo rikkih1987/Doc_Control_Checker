@@ -25,7 +25,18 @@
     for(const [key,text] of list) $(target).add(new Option(text,key));
   }
   $('report-meta').textContent=[report.profile,date(report.exportedAt)].filter(Boolean).join(' · ');
-  $('report-state').textContent=report.shared?.status || 'QA snapshot';
+  $('report-state').textContent=report.shared?.status || (report.coverage.incomplete || report.coverage.pending ? 'DRAFT · drawing processing incomplete' : 'QA snapshot');
+  if (report.comparison && $('report-comparison')) {
+    const item=report.comparison;
+    const checkState=stats.fail?'Failures found':stats.unchecked || report.coverage.pending || report.coverage.incomplete || !report.rows.length?'Not complete':stats.warning || stats.exception?'No blocking failures; see warnings and exceptions':'Passed';
+    const compareState=item.status==='matched'?'pass':item.status==='differences'?(item.mode==='required'?'fail':'warning'):'unchecked';
+    const drawingState=checkState==='Passed'?'pass':stats.fail?'fail':stats.warning || stats.exception?'warning':'unchecked';
+    const count=item.checked?(' · '+num(item.matches)+' of '+num(item.checked)+' submitted drawings match.'):'';
+    const untied=item.referenceOnly ? '<details><summary>'+countLabel(item.referenceOnly,'register-only drawing')+' (outside this submission)</summary><p>'+item.registerOnly.map(e).join(', ')+'</p></details>':'';
+    const source=item.source?'<p class="subtle">'+e(item.source)+' · '+e(item.readAt?'Snapshot read '+date(item.readAt):'Read time not recorded')+'</p>':'';
+    $('report-comparison').innerHTML='<p><strong>Drawing checks:</strong> <span class="pill '+drawingState+'">'+e(checkState)+'</span></p><p><strong>Register comparison:</strong> <span class="pill '+compareState+'">'+e(item.label)+'</span>'+e(count)+'</p>'+source+untied;
+    $('report-comparison').hidden=false;
+  }
   $('metric-total').textContent=num(report.rows.length);
   $('metric-failed').textContent=num(stats.fail);
   $('metric-passed').textContent=num(stats.pass);
@@ -33,6 +44,7 @@
   $('metric-issues').textContent=countLabel(report.failingChecks,'failing check');
   const supplementary=['warning','exception','unchecked'];
   const hasResult=(row,key,check='')=>{
+    if (key==='register-differences') return Boolean(row.registerComparison && row.registerComparison.kind!=='complete');
     if (key==='all') return !check || Object.hasOwn(row.cells,check);
     if (key==='pass'||key==='fail') {
       if (row.status!==key) return false;
@@ -43,7 +55,8 @@
   };
   const filterCounts={...stats};
   for(const key of supplementary)filterCounts[key]=report.rows.filter(row=>hasResult(row,key)).length;
-  const filterOptions=[['fail','✕ Failed'],['pass','✓ Passed'],['all','All drawings'],['warning','Warnings'],['exception','Exceptions'],['unchecked','Not checked']];
+  filterCounts['register-differences']=report.comparison?.unresolved??0;
+  const filterOptions=[['fail','✕ Failed'],['pass','✓ Passed'],['all','All drawings'],['warning','Warnings'],['exception','Exceptions'],['unchecked','Not checked'],['register-differences','Register differences']];
   $('filters').innerHTML=filterOptions.filter(([key])=>['fail','pass','all'].includes(key)||filterCounts[key]).map(([key,label])=>
     '<button type="button" class="filter" data-filter="'+key+'" aria-pressed="false">'+label+' <span class="count">'+num(key==='all'?report.rows.length:filterCounts[key])+'</span></button>').join('');
   nodeOptions('check-filter',report.checks.map(check=>[check.id,check.title+' · '+check.requirement]));
@@ -97,6 +110,12 @@
     if(selectedPass)body+='<p class="subtle">The selected check passed. The drawing’s overall result is shown above.</p>';
     if(row.issues.length)body+=row.issues.map(item=>finding(row,item,item===issue)).join('');
     else if(!selectedPass) body+='<div class="action-box"><strong>'+e(row.status==='pass'?'No design action on this drawing':'No verified check recorded')+'</strong>'+e(row.status==='pass'?'Passed against the configured checks in this snapshot.':'Configure or complete QA before treating this as a pass.')+'</div>';
+    if(row.registerComparison){
+      const result=row.registerComparison;
+      body+='<details class="audit"'+(result.kind==='complete'?'':' open')+'><summary>Register comparison · '+e(result.label)+'</summary>'+
+        (result.detail?'<p>'+e(result.detail)+'</p>':'')+result.fields.map(field=>'<p><strong>'+e(field.label)+' · '+e(field.result)+'</strong></p><div class="kv">'+
+          value('Reference register',field.expected)+value('Extracted / reviewed drawing value',field.extracted,'red')+'</div>').join('')+'</details>';
+    }
     if(row.fields.length)body+='<details class="audit"><summary>Export fields</summary><dl>'+row.fields.map(([name,x])=>'<dt><strong>'+e(name)+'</strong></dt><dd>'+e(x || '–')+'</dd>').join('')+'</dl></details>';
     if(row.manualVerifications?.length)body+='<details class="audit"><summary>Manually verified fields</summary><ul class="check-list">'+row.manualVerifications.map(item=>'<li>'+[item.field,(item.value || '(blank)'),item.actor,date(item.at)].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>';
     if(row.audit.length)body+='<details class="audit"><summary>Shared review history</summary><ul class="check-list">'+row.audit.map(item=>'<li>'+[date(item.at),item.actor,labels[item.outcome]||item.outcome||item.kind,item.reason].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>';
@@ -108,7 +127,7 @@
       const issue=selectedFinding(row,check);
       const count=row.issues.filter(item=>item.state==='fail').length;
       return '<button type="button" class="item" data-id="'+row.id+'" aria-current="'+(row.id===selected)+'"><span class="row-top"><span class="mono">'+e(row.number || row.filename)+'</span>'+pill(row.status)+'</span>'+
-        '<h4>'+e(row.title || 'Drawing title unavailable')+'</h4><span class="row-sub">'+e(issue?.title || (row.status==='pass'?'All checks passed':'No completed check'))+
+        '<h4>'+e(row.title || 'Drawing title unavailable')+'</h4><span class="row-sub">'+e(filter==='register-differences'?'Register: '+row.registerComparison.label:(issue?.title || (row.status==='pass'?'All checks passed':'No completed check')))+
         (count>1?' · '+countLabel(count,'failure'):'')+'<span class="arrow" aria-hidden="true">›</span></span></button>';
     }).join('');
     return '<div class="grid-wrap"><table class="matrix"><thead><tr><th scope="col">Drawing</th><th scope="col">QA result</th>'+

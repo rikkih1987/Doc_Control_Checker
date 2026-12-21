@@ -55,6 +55,7 @@ init="""(() => {
       async createWritable(){let value;return {async write(x){value=x},async close(){if(!await fs('write',p,value))throw new Error('Network write interrupted');},async abort(){}}}});
     window.showDirectoryPicker=async()=>dir('/');
 })()"""
+profile['rules']['referenceComparisonMode']='required'
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('DCW_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
     ctx=browser.new_context(accept_downloads=True)
@@ -101,8 +102,16 @@ with sync_playwright() as p:
     page.locator('#review-drawings-pane').get_by_role('checkbox',name='Select A-002 page 1',exact=True).check()
     page.locator('#bulk-confirm').click()
     page.locator('#step-compare').click()
-    page.locator('#previous-register').set_input_files(csv(reference))
+    page.locator('#previous-register').set_input_files(csv(reference.replace('P03','P04')))
     expect(page.locator('#compare-source')).to_contain_text('Read')
+    page.locator('#step-review').click()
+    expect(page.locator('#review-register-check-status')).to_contain_text('Required · 1 not matched')
+    page.locator('#complete-submission').click()
+    expect(dlg).to_contain_text('do not fully match')
+    dlg.get_by_role('button',name='Back to review').click()
+    page.locator('#step-compare').click()
+    page.locator('#previous-register').set_input_files(csv(reference))
+    expect(page.locator('#compare-policy-status')).to_contain_text('All submitted drawings match')
     page.locator('#step-review').click()
     def completion():
         page.locator('#complete-submission').click()
@@ -116,6 +125,13 @@ with sync_playwright() as p:
     local.set_input_files(csv(reference.replace('P03','P04')))
     save.click()
     expect(dlg).to_contain_text('reference register changed')
+    dlg.get_by_role('button',name='Close dialog',exact=True).click()
+    expect(page.locator('#review-register-check-status')).to_contain_text('Refresh needed')
+    page.locator('#step-compare').click()
+    page.locator('#previous-register').set_input_files(csv(reference))
+    expect(page.locator('#compare-policy-status')).to_contain_text('All submitted drawings match')
+    page.locator('#step-review').click()
+    save=completion()
     local.set_input_files(csv(reference))
     dlg.screenshot(path=shots/'complete-submission.jpg',type='jpeg',quality=73)
     fail[0]=True

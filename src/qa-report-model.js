@@ -70,7 +70,7 @@ function findBox(row, issue, check) {
   return row.template?.boxes?.[issue.field] ?? null;
 }
 
-export function makeQaReport({ rows, rules, coverage, expectedMissing = [], priorMissing = [], profile, exportedAt, getEvidence, audit = [], auditKey = () => '' }) {
+export function makeQaReport({ rows, rules, coverage, expectedMissing = [], priorMissing = [], profile, exportedAt, getEvidence, audit = [], auditKey = () => '', comparison = null }) {
   const selected = [...rows].sort((a,b) => compareReviewText(valueOf(a,'number') || a.input.name,valueOf(b,'number') || b.input.name) || a.number-b.number);
   const configured = rules.drawingChecks ?? [];
   const fieldLabels = new Map(labelById);
@@ -87,6 +87,7 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], prio
     if (info.kind || info.outcome) list.push(info);
     auditByKey.set(event.sheetKey,list);
   }
+  const comparisonsByRow=new Map((comparison?.drawings??[]).map(({row,...result})=>[row,result]));
   const captures = [];
   const stats = Object.fromEntries(Object.keys(qaStates).map(state => [state,0]));
   let failingChecks=0, hasOther=false;
@@ -103,6 +104,7 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], prio
     const model = {
       id:String(index), number:string(valueOf(row,'number')), title:string(valueOf(row,'title')), packageNames:row.packages ?? [],
       filename:basename(row.input.name), page:row.number, layout:string(row.template?.name), fields:[],
+      registerComparison:comparisonsByRow.get(row) ?? null,
       reviewed:row.confirmed ? {at:safeTime(row.confirmed.at), actor:string(row.confirmed.actor)} : null,
       audit:auditByKey.get(auditKey(row)) ?? [], cells:{}, issues:[],
       manualVerifications:manualOcrVerifications(row).map(item=>({...item,field:reviewFields(row.template).find(field=>field.id===item.field)?.label ?? fieldLabel(item.field)})),
@@ -161,6 +163,7 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], prio
       synced:safeTime(coverage.sharedExport.synced),actor:string(coverage.sharedExport.actor),pack:string(coverage.sharedExport.pack),
     } : null,
     rows:models, checks, images:[], audit:packAudit,
+    comparison:comparison?Object.fromEntries(Object.entries(comparison).filter(([key])=>!['drawings','blockers'].includes(key))):null,
   };
   return {report,captures};
 }

@@ -1,6 +1,6 @@
 import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings } from './project-register.js';
 import { drawingNumberKey } from './drawing-identity.js';
-import { exportQaReport } from './qa-report-export.js';
+import { captureQaEvidence, exportQaReport } from './qa-report-export.js';
 import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
 import { drawingProgressItems, drawingProgressOverview, progressPageKey } from './drawing-progress.js';
@@ -21,7 +21,7 @@ import { createSharedReviewControls } from './shared-review-controls.js';
 import { sharedSheetKey, sharedSheetReviewBasis } from './shared-review.js';
 import { applySharedReviewState, captureSharedBaseline } from './shared-review-projection.js';
 import { createReviewControls } from './review-controls.js';
-import { compareReviewText, matchesReviewFacets, matchesReviewSearch, reviewDrawingGroup, isQuickReviewCandidate } from './review-workbench.js';
+import { compareReviewText, matchesReviewFacets, matchesReviewKinds, matchesReviewSearch, reviewDrawingGroup, isQuickReviewCandidate } from './review-workbench.js';
 import { createBatchOcr, whileDrawingActive, withDrawingDeadline } from './drawing-deadline.js';
 import { encodeSetupDrawing, readProfileDrawing, serialiseProfileDrawing } from './profile-drawing.js';
 import { fetchReferenceFile, referenceAddress } from './reference-link.js';
@@ -39,6 +39,7 @@ import { download, matchTemplate, parseTemplate, saveJson, toCsv, workspaceKey }
 import { addCoverageColumns, exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
 
 import { comparisonModes, parseReferenceMapping } from './reference-mapping.js';
+import { summariseSubmissionComparison } from './submission-comparison.js';
 import { drawSavedReferenceMapping, referenceColumnLetter as columnLetter } from './saved-reference-mapping.js';
 import { expectedPdfNames, indexPreviousPack, issueReadiness, packCoverage, titleBlockBounds } from './issue-pack.js';
 import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles, updateTeamDirectory } from './checkpoint.js';
@@ -69,6 +70,7 @@ let templateSource = '';
 let templates = [];
 let rules = parseRules(defaultRules);
 let baseline = null;
+let comparisonViewed = false, referenceOutdated = false, comparisonCache;
 let comparisonSource = '';
 let comparisonFilter = 'all';
 let comparisonSelected = '';
@@ -135,6 +137,7 @@ let previewPage;
 let previewTimer;
 let results = [];
 let busy = false;
+let draftQaExporting = false;
 const getOcrWorkers = installOcrWorkerPreference(ui['ocr-worker-count'],{isBusy:()=>busy});
 let progressiveIntake, progressRun, recentReconnectSkips, recentIntake;
 let lastProgressPaint = -Infinity, lastProgressDetailPaint = -Infinity;
@@ -296,7 +299,7 @@ function finalRegisterBlocker(status = currentReadiness()) {
   }
   if (!expected.length) return 'The shared drawing set needs an expected PDF list to verify completeness.';
   if (!status.ready) return 'Resolve the outstanding drawing set readiness items first.';
-  return '';
+  return currentRegisterComparison().blockers[0] || '';
 }
 
 function updateExportControls() {
@@ -305,14 +308,15 @@ function updateExportControls() {
   ui['review-loaded-batches'].hidden = !progressiveIntake;
   ui['review-loaded-batches'].disabled = !results.some(row => !row.error);
   ui['export-csv'].textContent = shared ? 'Export draft data CSV' : 'Export data CSV';
-  ui['export-qa-report'].textContent = shared ? 'Export draft QA report' : 'Export QA report';
-  ui['export-csv'].disabled = ui['export-qa-report'].disabled = busy || (shared && !actor) ||
-    (!results.length && !skippedLoads.size && !excludedLoads.size);
+  const unavailable = (shared && !actor) || (!results.length && !skippedLoads.size && !excludedLoads.size);
+  ui['export-qa-report'].textContent = draftQaExporting ? 'Preparing draft QA report…' : 'Export draft QA report';
+  ui['export-csv'].disabled = busy || unavailable;
+  ui['export-qa-report'].disabled = reviewBusy() || draftQaExporting || unavailable;
   ui['review-drawing-export'].textContent = shared ? 'Export filtered draft CSV' : 'Export filtered CSV';
   const final = ui['export-final-register'];
   final.hidden = !shared || !sharedReview.isLead;
   final.textContent = projectPin ? 'Verify & download QA report' : 'Verify & export final QA report';
-  final.disabled = busy || verifyingFinal || !shared || Boolean(finalRegisterBlocker());
+  final.disabled = busy || draftQaExporting || verifyingFinal || !shared || Boolean(finalRegisterBlocker());
   final.title = shared && sharedReview.isLead ? finalRegisterBlocker() : '';
   final.textContent = verifyingFinal ? 'Verifying shared folder…' : 'Verify & export final QA report';
 }
@@ -342,7 +346,9 @@ function updateControls() {
     ui['step-review'].disabled = !results.length;
     ui['step-compare'].disabled = true;
   }
-  ui['review-in-progress'].hidden = !progressiveIntake;
+  ui['review-in-progress'].hidden = !progressRun;
+  ui['next-compare'].disabled = busy;
+  ui['review-prioritise-ocr'].hidden = !progressRun?.extract || !progressRun.prioritize;
   ui['extract-in-batches'].disabled = busy || sharedActive();
   ui['clear-title-block'].disabled = busy || !template.boxes.titleBlock;
   ui['save-profile'].disabled = busy || !profileName || Boolean(projectPin) || isActiveProfileArchived();
@@ -374,6 +380,7 @@ function updateControls() {
   ui['reference-link-compare'].disabled = busy || sharedActive();
   ui['remove-setup-pdf'].disabled = busy || !setupDocument;
   ui['clear-reference-mapping'].disabled = busy || !rules.referenceMapping;
+  ui['reference-comparison-mode'].disabled = busy || sharedActive();
   ui['review-reference-mapping'].disabled = busy || sharedActive();
   ui['apply-reference'].disabled = busy || !referenceDraftPending || !referenceSelectionReady;
   ui['pack-count'].textContent = sharedActive() ? `${documents.size}/${inputs.length} published PDFs reconnected · extraction is locked for this drawing set` : documents.size ? `${documents.size} PDFs connected · ${pendingSheets()} sheets awaiting extraction` : 'Choose individual PDFs or a folder to begin.';
@@ -614,7 +621,8 @@ function drawDrawingProgress(force = false) {
   const dialog = ui['drawing-progress-dialog'];
   const visible = ['files','review','sheet'].includes(step) &&
     Boolean(inputs.length || skippedLoads.size || excludedLoads.size || progressRun);
-  board.hidden = !visible;
+  board.hidden = !visible || (step === 'review' && !board.closest('dialog'));
+  ui['review-progress-history'].hidden = step !== 'review' || !visible || Boolean(progressRun);
   if (!visible) return;
   ui['prioritise-ocr'].hidden = !progressRun?.extract || !progressRun.prioritize;
   const now = performance.now();
@@ -634,6 +642,18 @@ function drawDrawingProgress(force = false) {
     if (blockingIssues(row).length) blockedSheets++;
   }
   const pending = Math.max(0,pages-rows.length+partial);
+  const detail=ui['review-processing-detail'];
+  if (step==='review' && progressRun) {
+    const waiting=progressRun.lanes?.ocrWaiting ?? 0;
+    const active=progressRun.lanes?.ocrActive ?? 0;
+    const finished=rows.length-partial-failed;
+    const n=value=>value.toLocaleString('en-GB');
+    const parts=[`${n(connected)} PDFs connected`,`${n(finished)} sheets extracted`,
+      ...(rules.drawingChecks.length ? ['Drawing-check results are provisional'] : []),
+      ...(waiting || active ? [`OCR: ${n(active)} active · ${n(waiting)} waiting`] : partial ? [`${n(partial)} sheets need OCR`] : [])];
+    const text=parts.join(' · ');
+    if (detail.textContent!==text) detail.textContent=text;
+  }
   const ruleCount = rules.drawingChecks.length;
   const incompleteCheck = row => rules.drawingChecks.find(check =>
     check.kind !== 'revisionSequence' && checkEvaluationBlocker(check,row));
@@ -677,7 +697,7 @@ function drawDrawingProgress(force = false) {
 }
 
 function readyToCompleteDrawingSet() {
-  if (!expected.length || rules.drawingChecks.length === 0 || referenceDraftPending) return false;
+  if (!expected.length || rules.drawingChecks.length === 0) return false;
   return !completionReasons().length;
 }
 
@@ -711,6 +731,9 @@ function openDrawingProgress(filter) {
   ui['drawing-progress-dialog'].showModal();
 }
 ui['open-drawing-progress'].addEventListener('click',()=>openDrawingProgress('all'));
+ui['review-progress-open'].addEventListener('click',()=>openDrawingProgress('all'));
+ui['review-progress-history'].addEventListener('click',()=>openDrawingProgress('all'));
+ui['review-prioritise-ocr'].addEventListener('click',()=>ui['prioritise-ocr'].click());
 ui['open-drawing-progress-failed'].addEventListener('click',()=>openDrawingProgress('failed'));
 ui['prioritise-ocr'].addEventListener('click',()=>{
   const run=progressRun;
@@ -1765,6 +1788,7 @@ function readRuleForm({ includeRestoredExportDraft = false } = {}) {
     drawingChecks: checkDraft, drawingPackages: packageDraft,
     columns: includeRestoredExportDraft && columnsEdited ? columnDraft : rules.columns,
     columnsConfigured: rules.columnsConfigured || (includeRestoredExportDraft && columnsEdited), referenceMapping: rules.referenceMapping,
+    referenceComparisonMode: rules.referenceComparisonMode,
   });
   validateExportHeadings(next);
   return next;
@@ -2491,7 +2515,7 @@ function filteredDrawings() {
     if (filter === 'flagged' && !isFlagged(row) || filter === 'reviewed' && !row.confirmed) return false;
     const meta = prefs.meta.get(row);
     if (!meta || !matchesReviewFacets(meta, prefs)) return false;
-    if (prefs.severity && !openIssues(row).some(issue => (row.error ? 'skipped' : issue.blocking === false ? 'warning' : 'blocking') === prefs.severity)) return false;
+    if (!matchesReviewKinds(prefs.kinds, meta.severities)) return false;
     return matchesReviewSearch(prefs.query, [meta.search, ...row.issues.map(issue => issue.text)].join(' '));
   });
   return rows.sort((a, b) => (prefs.drawingGroup ? compareReviewText(reviewDrawingGroup(prefs.meta.get(a), prefs.drawingGroup, prefs.package), reviewDrawingGroup(prefs.meta.get(b), prefs.drawingGroup, prefs.package)) : 0) || (prefs.sort === 'issues' ?
@@ -2501,6 +2525,52 @@ function filteredDrawings() {
 
 // Keep expanded details independent of PDF selection and bulk review checks.
 let expandedDrawing;
+let inlineEvidence;
+const reviewStatusGlyph={blocking:'×',warning:'!',pending:'◷',pass:'✓',skipped:'×',neutral:'–'};
+function reviewBadge(target,kind,label) {
+  target.dataset.kind=kind;
+  target.textContent=`${reviewStatusGlyph[kind]} ${label}`;
+  return target;
+}
+function drawingQaStatus(row) {
+  const pending=rowAwaitingOcr(row) && !row.ocrError;
+  const blocked=blockingIssues(row);
+  const open=openIssues(row);
+  if (row.error || row.ocrError) return {kind:'skipped',label:row.ocrError?'OCR needs retry':'Extraction skipped',finding:open[0]?.group,pending:false};
+  if (blocked.length) return {kind:'blocking',label:'Blocking',finding:blocked[0].group,pending};
+  if (open.length) return {kind:'warning',label:'Warning',finding:open[0].group,pending};
+  if (pending) return {kind:'pending',label:'Waiting for OCR',pending};
+  if (!rules.drawingChecks.length || !Array.isArray(row.issues) ||
+    rules.drawingChecks.some(check=>check.kind!=='revisionSequence' && checkEvaluationBlocker(check,row))) {
+    return {kind:'neutral',label:'Not checked',pending:false};
+  }
+  if (row.issues.length) return {kind:'neutral',label:'Exceptions recorded',pending:false};
+  return {kind:'pass',label:'Passed',pending:false};
+}
+function reviewEvidencePreview(row,issue) {
+  const entry=documents.get(row.input.key);
+  const box=issue.field==='sheetSize'?row.sheetSize?.box:row.template?.boxes?.[issue.field];
+  const panel=cell('div','','review-inline-evidence');
+  panel.append(cell('strong','PDF evidence'));
+  if (!entry || !box || issue.field==='filename' || row.error) {
+    panel.append(cell('p',entry?'No mapped PDF crop for this check.':'Reconnect the PDF to see the crop.','hint'));
+    return panel;
+  }
+  const label=cell('p','Loading crop…','hint');
+  panel.append(label);
+  const key=JSON.stringify([row.input.key,row.number,box]);
+  if (inlineEvidence?.key!==key || inlineEvidence.entry!==entry) {
+    const pending=captureQaEvidence(row,box,signal=>acquirePdf(entry,signal)).catch(()=>null);
+    inlineEvidence={key,entry,pending};
+  }
+  void inlineEvidence.pending.then(jpeg=>{
+    if (!panel.isConnected) return;
+    if (!jpeg) { label.textContent='The crop could not be rendered. Open the drawing to check the evidence.'; return; }
+    const img=document.createElement('img');img.alt='Crop of the mapped drawing check field';img.src=jpeg;
+    label.replaceWith(img);
+  });
+  return panel;
+}
 function drawingDetailRow(row, span, detailId) {
   const mark = cell('tr', '', 'drawing-detail-row');
   mark.id = detailId;
@@ -2526,6 +2596,24 @@ function drawingDetailRow(row, span, detailId) {
   add('Printed size', row.sheetSize?.printed?.code, 'sheetSize');
   add('PDF size', pdfSizeLabel(row.sheetSize?.pdf));
   const checks = cell('section', '', 'drawing-detail-checks');
+  const first=blockingIssues(row)[0] ?? openIssues(row)[0];
+  if (first && !row.error) {
+    const evidence=checkEvidence(row,first);
+    const emphasis=cell('section','','review-finding');
+    emphasis.dataset.kind=blockingIssues(row).includes(first)?'blocking':'warning';
+    const info=cell('div');
+    info.append(cell('h4',first.group || 'Drawing check'),cell('p',first.text,'hint'));
+    const values=cell('dl','','review-finding-values');
+    for (const [label,value] of [['Expected',evidence.expected || first.expected],['Recorded on drawing',evidence.value]]) {
+      const term=cell('div');term.append(cell('dt',label),cell('dd',value || '—'));values.append(term);
+    }
+    info.append(values);
+    const openDrawing=button('Open check evidence',()=>openCheck(row,first),{class:'selection-action'});
+    openDrawing.disabled=reviewBusy() || !documents.has(row.input.key);
+    info.append(openDrawing);
+    emphasis.append(info,reviewEvidencePreview(row,first));
+    detail.append(emphasis);
+  }
   checks.append(cell('h4', 'Checks'));
   if (row.pendingOcr?.includes('history') || currentManualOcrVerification(row,'history')) add('Revision history',row.history?.revision,'history');
   if (!row.issues.length) checks.append(cell('p', row.confirmed ? 'Drawing reviewed' : 'No flagged checks.', 'hint'));
@@ -2602,7 +2690,9 @@ function drawRegister() {
   ui['results-summary'].textContent = sharedActive() && !sharedReview.actor ? 'Choose your name to see your review queue.' :
     `${visibleRows.length} sheets · ${visibleRows.filter(isFlagged).length} with open checks` +
     (disconnectedCount ? ` · ${disconnectedCount} PDFs to reconnect` : '');
-  drawReadiness();
+  const readiness=currentReadiness();
+  drawReadiness(readiness);
+  drawReviewSignoff(visibleRows,readiness);
   if (reviewControls.mode !== 'drawings') return;
   const allMatching = filteredDrawings();
   reviewControls.showDrawingFilterResults?.(allMatching.length, visibleRows.length);
@@ -2625,11 +2715,11 @@ function drawRegister() {
   const hasHistory = results.some(row => row.history);
   const hasMatching = results.some(row => row.matchingText?.length);
   const hasPackages = rules.drawingPackages?.length || results.some(row => row.packages?.length);
-  const headers = ['Select', 'Drawing number', 'Title', 'Rev.', 'Status', 'Filename', 'Template', 'Printed size', 'PDF size', ...(hasPackages ? ['Packages'] : []),
-    ...extraFields, ...(hasHistory ? ['Revision history'] : []), ...(hasMatching ? ['Matching text'] : []), 'Checks',
+  const headers = ['Select', 'Drawing number', 'Title', 'Checks', 'Rev.', 'Status', 'Filename', 'Template', 'Printed size', 'PDF size', ...(hasPackages ? ['Packages'] : []),
+    ...extraFields, ...(hasHistory ? ['Revision history'] : []), ...(hasMatching ? ['Matching text'] : []),
     ...presenceColumns.map(({ label }) => label), ...(previousPack ? ['Change'] : [])];
-  const displayHeading = name => name === 'Template' ? 'Title block layout' : name === 'Packages' ? 'Drawing packages' : name;
-  const extraStart = 9 + (hasPackages ? 1 : 0);
+  const displayHeading = name => name === 'Template' ? 'Title block layout' : name === 'Packages' ? 'Drawing packages' : name === 'Checks' ? 'QA result' : name;
+  const extraStart = 10 + (hasPackages ? 1 : 0);
   const columns = headers.map((label, index) => {
     const custom = index >= extraStart && index < extraStart + extraFields.length;
     return { key: custom ? `custom:${canonical(label)}` : `standard:${label}`,
@@ -2674,7 +2764,12 @@ function drawRegister() {
     });
     const selectCell = cell('td', '', 'select-cell');
     selectCell.append(selection);
-    tr.append(selectCell, reference, registerValue(row, 'title'), registerValue(row, 'revision'), registerValue(row, 'status'),
+    const state=prefs.meta.get(row)?.qa ?? drawingQaStatus(row);
+    const reviewCell=cell('td','','checks-cell');
+    reviewCell.append(reviewBadge(cell('span','','review-badge'),state.kind,state.label));
+    if (state.pending && state.kind!=='pending') reviewCell.append(reviewBadge(cell('span','','review-badge'), 'pending','OCR pending'));
+    if (state.finding) reviewCell.append(cell('span',state.finding,'review-finding-summary'));
+    tr.append(selectCell, reference, registerValue(row, 'title'), reviewCell, registerValue(row, 'revision'), registerValue(row, 'status'),
       registerValue(row, 'filename', row.input.name), registerValue(row, 'titleBlock', row.template?.name ?? 'Unassigned'),
       registerValue(row, 'sheetSize', row.sheetSize?.printed?.code ?? (row.sheetSize?.box ? 'Unread' : '')),
       registerValue(row, 'pdfSize', pdfSizeLabel(row.sheetSize?.pdf)));
@@ -2700,11 +2795,6 @@ function drawRegister() {
       }
       tr.append(entry);
     }
-    const pending = openIssues(row);
-    const reviewCell = cell('td', rowAwaitingOcr(row) ? (pending.length ? `${pending.length} open · OCR pending` : 'OCR pending') : pending.length ? `${pending.length} open` :
-      row.confirmed ? 'Reviewed' : row.issues.length ? 'Resolved' : 'No flags',
-      `checks-cell${pending.length ? ' has-open-checks' : ''}`);
-    tr.append(reviewCell);
     for (const { id } of presenceColumns) tr.append(registerValue(row, id, row.template?.boxes?.[id] ?
       presenceLabel(row.presence?.[id] ?? { status: 'untested' }) : ''));
     if (previousPack) tr.append(registerValue(row, 'titleBlock', row.comparison));
@@ -2974,6 +3064,7 @@ ui['project-form'].addEventListener('change', drawStageStatus);
 ui['project-form'].addEventListener('click', () => queueMicrotask(drawStageStatus));
 
 function refresh(inspect = true, background = false) {
+  comparisonCache=undefined;
   reviewControls.invalidate();
   missing = checkRegister(results, rules, previousPack?.baseline, previousPack);
   drawSkippedDrawings();
@@ -2987,7 +3078,24 @@ function refresh(inspect = true, background = false) {
 
 function comparisonResults() {
   const coverage = currentCoverage();
-  return { coverage, ...compareAgainstReference(results, baseline, coverage.pending, comparisonMapping, excludedReferenceNumbers, coverage.incomplete) };
+  return comparisonCache ??= { coverage, ...compareAgainstReference(results, baseline, coverage.pending, comparisonMapping, excludedReferenceNumbers, coverage.incomplete) };
+}
+
+function comparisonMappingKey(mapping) {
+  if (!mapping) return '';
+  const {columns,...rest}=mapping;
+  return JSON.stringify([rest,Object.entries(columns).sort(([a],[b])=>a.localeCompare(b))]);
+}
+
+function currentRegisterComparison({rows,details=false,globalScope=true}={}) {
+  const required=rules.referenceComparisonMode==='required';
+  const configured=Boolean(rules.referenceMapping || baseline || referenceInput);
+  const wrongMapping=required && comparisonViewed && (!rules.referenceMapping ||
+    comparisonMappingKey(rules.referenceMapping)!==comparisonMappingKey(comparisonMapping));
+  return summariseSubmissionComparison({required,configured,seen:comparisonViewed,
+    stale:referenceOutdated || wrongMapping || (comparisonViewed && referenceDraftPending),
+    comparison:comparisonViewed && baseline?.length && results.length ? comparisonResults() : null,
+    rows:rows??results,details,globalScope,source:comparisonSource,readAt:referenceRead?.at});
 }
 
 function drawComparisonResults() {
@@ -3011,6 +3119,8 @@ function drawComparisonResults() {
   if (mapping?.scope) ui['compare-mapping'].textContent += ` · Scope: ${mapping.scope.heading} = ${mapping.scope.values.join(', ')}`;
   ui['compare-mapping'].hidden = !mapping;
   const { drawings, coverage, unidentified } = ready ? comparisonResults() : { drawings: [], unidentified: 0 };
+  if (ready && results.length) comparisonViewed = true;
+  ui['compare-policy-status'].textContent = currentRegisterComparison().label;
   comparisonDrawings = drawings;
   const paired = drawings.filter(isPairedComparison).length;
   const submission = drawings.filter(item => item.row).length;
@@ -3420,6 +3530,8 @@ function setComparisonReference(book, mapping, name) {
   const { rows, stats, excluded } = readMappedReference(book, mapping);
   if (!rows.length) throw new Error('No drawing numbers were found in the selected rows and scope.');
   baseline = rows;
+  comparisonViewed = referenceOutdated = false;
+  comparisonCache=undefined;
   referenceStats = stats;
   excludedReferenceNumbers = excluded;
   comparisonMapping = mapping;
@@ -3430,6 +3542,7 @@ function setComparisonReference(book, mapping, name) {
 
 function drawReferenceStatus() {
   const mapping = rules.referenceMapping;
+  ui['reference-comparison-mode'].value=rules.referenceComparisonMode ?? 'optional';
   ui['reference-status'].textContent = referenceDraftPending ?
     `${referenceName} · ${referenceDraftError || 'Check the preview. DC Wizard will use this mapping when you continue.'}` :
     baseline ? `${comparisonSource || 'Saved reference register'} · ${referenceCount()}${referenceRead ? ' · Read '+new Date(referenceRead.at).toLocaleString('en-GB') : ''} · Ready for Step 5` :
@@ -3631,6 +3744,13 @@ ui['apply-reference'].addEventListener('click', () => {
   message(ready ? `Reference ready for Step 5 · ${referenceCount()} from “${referenceName}”. Save profile to reuse the mapping.` :
     referenceDraftError);
 });
+ui['reference-comparison-mode'].addEventListener('change',event=>{
+  if (sharedActive()) return;
+  rules.referenceComparisonMode=event.target.value==='required'?'required':'optional';
+  storeSettings();
+  refresh();
+  message('Register comparison setting changed. Save or publish the profile to keep it.');
+});
 ui['clear-reference-mapping'].addEventListener('click', () => {
   rules.referenceMapping = null;
   storeSettings();
@@ -3728,6 +3848,7 @@ ui['register-link-form'].addEventListener('submit', async event => {
 
 ui['clear-baseline'].addEventListener('click', () => {
   baseline = null;
+  comparisonViewed = referenceOutdated = false;
   comparisonMapping = null;
   referenceStats = null;
   excludedReferenceNumbers = [];
@@ -3760,7 +3881,7 @@ ui['export-csv'].addEventListener('click', async () => {
   finally { busy = false; refresh(); }
 });
 
-async function downloadQaSnapshot(final = false, save, completion) {
+async function downloadQaSnapshot(final = false, save, completion, duringProcessing = false) {
   const rows = results.filter(sharedScope);
   const globalScope = !sharedActive() || sharedReview.isLead;
   const visibleKeys = new Set(rows.map(sharedSheetKey));
@@ -3769,15 +3890,16 @@ async function downloadQaSnapshot(final = false, save, completion) {
   if (completion) coverage.sharedExport = { ...coverage.sharedExport,
     final:true, submission:true, status:'QA complete · not proof of issue', pack:completion.id, actor:completion.actor };
   const expectedMissing = globalScope ? currentReadiness().missingPdfs : [];
-  message('Preparing QA report…');
+  if (!duringProcessing) message('Preparing QA report…');
   const result = await exportQaReport({
     rows, rules, coverage, expectedMissing, priorMissing:globalScope ? missing : [],
     profile:profileName, exportedAt:new Date().toISOString(),
     getEvidence:checkEvidence, audit, auditKey:sharedSheetKey,
+    comparison:currentRegisterComparison({rows,details:true,globalScope}),
   }, {
     getPdf:row=>documents.get(row.input.key), acquirePdf,
     progress(done,total){
-      if(total && (done===0 || done===total || done%10===0)) {
+      if(!duringProcessing && total && (done===0 || done===total || done%10===0)) {
         ui.progress.hidden = false;
         ui.progress.setAttribute('aria-label','Report evidence progress');
         ui.progress.max=total;ui.progress.value=done;
@@ -3792,16 +3914,22 @@ async function downloadQaSnapshot(final = false, save, completion) {
 }
 
 ui['export-qa-report'].addEventListener('click', async () => {
-  if (busy || verifyingFinal || (sharedActive() && !sharedReview.actor)) return;
-  busy = true;
-  refresh();
-  try { await downloadQaSnapshot(); }
+  if (reviewBusy() || draftQaExporting || verifyingFinal || (sharedActive() && !sharedReview.actor)) return;
+  const duringProcessing=Boolean(progressiveIntake);
+  draftQaExporting=true;
+  if (!duringProcessing) busy=true;
+  updateExportControls();
+  try { await downloadQaSnapshot(false,undefined,undefined,duringProcessing); }
   catch (error) { message('Could not export the QA report. '+error.message); }
-  finally { busy = false; ui.progress.hidden = true; refresh(); }
+  finally {
+    draftQaExporting=false;
+    if (!duringProcessing) { busy=false; ui.progress.hidden=true; refresh(); }
+    else updateExportControls();
+  }
 });
 
 ui['export-final-register'].addEventListener('click', async () => {
-  if (busy || verifyingFinal || finalRegisterBlocker()) return;
+  if (busy || draftQaExporting || verifyingFinal || finalRegisterBlocker()) return;
   verifyingFinal = true;
   updateExportControls();
   try {
@@ -3829,6 +3957,8 @@ function snapshot({ local = false } = {}) {
   session.reviewRoster = sharedActive() ? {members:sharedReview.state.team.filter(member => member.active)} : reviewRoster();
   session.packageGroupingStale = packageRunNeeded;
   session.comparisonSource = comparisonSource;
+  session.comparisonViewed = comparisonViewed;
+  session.referenceOutdated = referenceOutdated;
   const checkpointsSkipped = new Map(skippedLoads);
   for (const file of progressiveIntake?.pending ?? []) {
     const label = sourceLabel(file);
@@ -3932,6 +4062,8 @@ async function restoreWorkspace(data) {
     try { await adoptProfilePeople(data.reviewRoster); } catch { /* Keep portable profile roles. */ }
   }
   baseline = previous && !data.separateReference ? null : saved.baseline;
+  comparisonViewed = Boolean(baseline && data.comparisonViewed===true);
+  referenceOutdated = Boolean(baseline && data.referenceOutdated===true);
   comparisonMapping = baseline ? saved.comparisonMapping : null;
   const statKeys = ['scanned', 'blank', 'excluded'];
   referenceStats = baseline && statKeys.every(key => Number.isSafeInteger(data.referenceStats?.[key]) && data.referenceStats[key] >= 0) ?
@@ -3997,10 +4129,43 @@ function currentReadiness() {
   return progressiveIntake ? { ...status, ready:false, coverage:loadingCoverage(status.coverage,true) } : status;
 }
 
-function drawReadiness() {
+function drawReviewSignoff(visibleRows,status) {
+  const soloOrLead=!sharedActive() || sharedReview.isLead;
+  const blocked=soloOrLead ? status.blocked : visibleRows.filter(row=>blockingIssues(row).length).length;
+  const pending=soloOrLead ? status.pending : visibleRows.filter(rowAwaitingOcr).length;
+  const hasRows=Boolean(visibleRows.length);
+  const incomplete=(soloOrLead ? status.coverage.incomplete || status.unassigned : visibleRows.some(row=>row.error || !row.template)) ||
+    visibleRows.some(row=>rules.drawingChecks.some(check=>check.kind!=='revisionSequence' && checkEvaluationBlocker(check,row)));
+  const kind=blocked?'blocking':pending || progressRun?'pending':!hasRows || incomplete || !rules.drawingChecks.length?'neutral':'pass';
+  const label=blocked?`${blocked} blocking`:pending?`${pending} awaiting extraction`:progressRun?'Processing':
+    !rules.drawingChecks.length?'No drawing checks configured':!hasRows || incomplete?'Not complete':'No blocking checks';
+  reviewBadge(ui['review-drawing-check-status'],kind,label);
+  const compare=currentRegisterComparison({rows:visibleRows,globalScope:soloOrLead});
+  const compareKind={matched:'pass',differences:compare.mode==='required'?'blocking':'warning',pending:'pending',stale:'warning'}[compare.status]??'neutral';
+  reviewBadge(ui['review-register-check-status'],compareKind,compare.label);
+  const title=ui['review-signoff-title'], reason=ui['review-signoff-reason'];
+  ui['complete-submission'].hidden=!soloOrLead;
+  const busyLabel='Drawing batches are still processing. Review available rows while you wait.';
+  if (!soloOrLead) {
+    title.textContent='Draft review';
+    reason.textContent='Your project lead completes the submission.';
+  } else if (!projectPin) {
+    title.textContent='Draft only';
+    reason.textContent=progressRun?busyLabel:'Open a published shared project to record a completed submission.';
+  } else {
+    const knownBlocker=progressRun?busyLabel:blocked?`Resolve ${blocked} drawing(s) with blocking checks.`:
+      pending?`Finish extracting ${pending} drawing(s).`:'';
+    const outstanding=knownBlocker || completionReasons(status,compare)[0];
+    title.textContent=outstanding?'Submission not ready':'Ready to verify submission';
+    reason.textContent=outstanding || 'Complete submission checks the latest required records before saving.';
+  }
+  // Opening the readiness dialogue is safe even when saving the submission is blocked.
+  const control=ui['complete-submission'];
+  control.title=reason.textContent;
+}
+function drawReadiness(status = currentReadiness()) {
   const box = ui['issue-readiness'];
   const shared = sharedActive();
-  const status = currentReadiness();
   const title = ui['readiness-title'];
   const contents = ui['readiness-list'];
   if (shared && !sharedReview.isLead) {
@@ -4604,6 +4769,7 @@ async function applyProfile(profile, confirmed = false, connection) {
   rules = profileRules;
   clearPreviousPack();
   baseline = null;
+  comparisonViewed = referenceOutdated = false;
   comparisonMapping = null;
   referenceStats = null;
   excludedReferenceNumbers = [];
@@ -4947,7 +5113,7 @@ const queueKey = (row, issue) => JSON.stringify([row.input.key, row.number, issu
 const quickDrawingKey = row => JSON.stringify([row.input.key, row.number]);
 function resetQuickCheck() { currentCheck = undefined; quick = false; }
 function quickDrawingEntries(rows = filteredDrawings()) {
-  const severity = reviewControls.drawingFilterState().severity;
+  const severity = reviewControls.drawingFilterState().kinds.filter(kind=>kind==='warning' || kind==='blocking');
   return rows.map(original => {
     const key = quickDrawingKey(original);
     const getRow = () => {
@@ -4975,7 +5141,7 @@ function quickDrawingCard(row, severity, deferWarnings) {
     cell('p', `${row.input.name} · Page ${row.number} · ${issues.length} open checks`, 'hint'));
   const checks = issues.filter(issue => {
     const kind = issue.blocking === false ? 'warning' : 'blocking';
-    return (!severity || severity === kind) && isQuickReviewCandidate({ row, severity: kind, state: decisionFor(row, issue)?.outcome ?? 'open' }, deferWarnings);
+    return (!severity.length || severity.includes(kind)) && isQuickReviewCandidate({ row, severity: kind, state: decisionFor(row, issue)?.outcome ?? 'open' }, deferWarnings);
   });
   if (checks.length) {
     const list = cell('ul', '', 'inspection-checks');
@@ -5101,7 +5267,7 @@ const reviewControls = createReviewControls({
   getResults: () => results, getCoverage: currentCoverage, getDocuments: () => documents, getBusy: reviewBusy, getExportBusy: () => busy,
   isRowInScope: sharedScope, canDecide: sharedWriteAllowed, includePackItems: () => !sharedActive() || sharedReview.isLead, getExportInfo: sharedExportInfo,
   getCurrentKey: currentReviewKey, keyFor: queueKey, open: openCheck,
-  getDrawingStatus: () => filter, resetDrawingStatus: () => { filter = 'all'; },
+  getDrawingStatus: () => filter, resetDrawingStatus: () => { filter = 'all'; }, getDrawingQa:drawingQaStatus,
   getQuickDrawings: quickDrawingEntries, openQuickDrawing, resetQuickCheck,
   getIssueQueuePosition: () => ({ index: quickIndex, length: quickKeys.length }),
   retry(entry) {
@@ -5316,7 +5482,7 @@ function updateProjectControls() {
   ui['publish-project-profile'].disabled=busy || sharedActive() || !profileName;
   ui['connect-project-folder'].disabled=busy || sharedActive();
   ui['open-issue-register'].disabled=busy;
-  ui['complete-submission'].disabled=busy || verifyingFinal || (sharedActive() && !sharedReview.isLead);
+  ui['complete-submission'].disabled=!projectPin || busy || draftQaExporting || verifyingFinal || (sharedActive() && !sharedReview.isLead);
   if (!startup && projectPin) ui['profile-file'].textContent=
     'Shared profile · '+projectPin.name+' · v'+projectPin.version+
     (!project ? ' · Reconnect to verify latest' : observedPublication?.hash!==projectPin.hash ?
@@ -5444,10 +5610,10 @@ ui['start-new-submission'].onclick=()=>actOnProject(async()=>{
   message('New drawing set · profile v'+latest.version+'. Add the submission PDFs and set expected filenames.');
 });
 
-function completionReasons() {
-  const reasons=submissionBlockers({rows:results,rules,readiness:currentReadiness(),expected,
-    excludedCount:excludedLoads.size,referencePending:referenceDraftPending,hasReference:Boolean(baseline),
-    referenceRequired:Boolean(rules.referenceMapping)});
+function completionReasons(readiness=currentReadiness(), compare=currentRegisterComparison()) {
+  const reasons=submissionBlockers({rows:results,rules,readiness,expected,
+    excludedCount:excludedLoads.size});
+  reasons.push(...compare.blockers);
   if (progressiveIntake) reasons.unshift('Wait for all drawing batches to finish.');
   if (packageRunNeeded) reasons.unshift('Refresh the drawing packages after applying the latest rules.');
   if (sharedActive()) {
@@ -5460,7 +5626,7 @@ function completionReasons() {
   return reasons;
 }
 function openCompleteSubmission() {
-  if (busy || verifyingFinal || (sharedActive()&&!sharedReview.isLead)) return;
+  if (busy || draftQaExporting || verifyingFinal || (sharedActive()&&!sharedReview.isLead)) return;
   if (!projectPin) {
     message('Open a published shared project before completing a submission. Use Export QA report for an unregistered draft.');
     return;
@@ -5477,15 +5643,11 @@ function openCompleteSubmission() {
   body.append(el('p',projectPin.name+' · profile v'+projectPin.version+' · '+results.length+' drawings','hint'));
   if (reasons.length) body.append(el('p','Resolve these items before completing:'),showReasons());
   body.append(field('Submission name / package',label),field('Issue purpose',purpose),field('Completed by (self-declared)',actor));
-  if (baseline) {
-    const comparisons=comparisonResults().drawings;
-    const paired=comparisons.filter(d=>d.kind==='complete').length;
-    const notMatched=comparisons.filter(d=>['partial','pdfOnly','review','provisional'].includes(d.kind)).length;
-    body.append(el('p','Compare reference: '+comparisonSource+
-      (referenceRead ? ' · read '+new Date(referenceRead.at).toLocaleString('en-GB') : '')+
-      '. '+paired+' complete matches; '+notMatched+' submitted drawing(s) with a difference or unverified match. Compare is recorded separately from drawing QA.','hint'));
-    if (!referenceInput?.web) body.append(field('Re-select the current reference file to verify it has not changed',local));
-  }
+  const compare=currentRegisterComparison();
+  body.append(el('p','Register comparison: '+compare.label+'. '+(compare.mode==='optional'?
+    'An optional comparison is recorded as a snapshot and does not block completion.':''),'hint'));
+  if (compare.mode==='required' && !reasons.length && !referenceInput?.web)
+    body.append(field('Re-select the current reference file to verify it has not changed',local));
   const complete=action('Save QA completion',async()=>{
     if (busy) return;
     if (!actor.value.trim()||!label.value.trim()||!purpose.value.trim()) {status.textContent='Enter a submission name, purpose and reviewer.';return;}
@@ -5502,7 +5664,8 @@ function openCompleteSubmission() {
       if (sharedActive() && !await sharedReview.sync({verify:true})) throw new Error('Shared decisions could not be verified.');
       const sharedToken=sharedActive()?token():'';
       const originalRules=parseRules(original.profile.rules,original.profile.templates);
-      const scopeRules=value=>JSON.stringify([value.drawingChecks,value.drawingPackages,value.filename]);
+      const scopeRules=value=>JSON.stringify([value.drawingChecks,value.drawingPackages,value.filename,value.referenceComparisonMode,
+        value.referenceComparisonMode==='required'?comparisonMappingKey(value.referenceMapping):null]);
       const sortedLayouts=value=>JSON.stringify(value.map(parseTemplate).sort((a,b)=>a.name.localeCompare(b.name)));
       // Layout names and the applied rules must match the pinned publication, not an unsaved setup.
       if (scopeRules(originalRules)!==scopeRules(rules) || sortedLayouts(original.profile.templates)!==sortedLayouts(templates))
@@ -5514,22 +5677,26 @@ function openCompleteSubmission() {
       if (pending.length) throw new Error(pending.join(' '));
       let reference=null, referenceFile=null, refDigest='';
       async function verifyReference() {
-        if (!baseline) return;
-        referenceFile=referenceInput?.web ? await fetchReferenceFile(referenceInput.web,referenceInput.format) :
-          local.files[0];
-        if (!referenceFile) throw new Error('Choose the current reference file to verify it before completing.');
-        if (referenceFile.name!==comparisonSource) throw new Error('This is not the reference file used in Compare. Reload it in Compare before completing.');
-        const mapped=readMappedReference(await openReferenceRegister(referenceFile),comparisonMapping);
+        const state=currentRegisterComparison();
+        if (!state.checked || state.status==='stale' || !baseline || !comparisonMapping) return;
         const fields=Object.keys(comparisonMapping.columns).sort();
         const canonicalReference=(rows,excluded)=>JSON.stringify([
           rows.map(r=>[r.sourceRow??null,...fields.map(key=>String(r[key]??''))]),[...excluded].sort(),
         ]);
         refDigest=await digest(canonicalReference(baseline,excludedReferenceNumbers));
-        if (await digest(canonicalReference(mapped.rows,mapped.excluded))!==refDigest)
-          throw new Error('The reference register changed. Reload it in Compare and review the new results. For a shared review, update and republish the drawing set.');
+        if (state.mode==='required') {
+          referenceFile=referenceInput?.web ? await fetchReferenceFile(referenceInput.web,referenceInput.format) : local.files[0];
+          if (!referenceFile) throw new Error('Choose the current reference file to verify it before completing.');
+          if (referenceFile.name!==comparisonSource) throw new Error('This is not the reference file used in Compare. Reload it in Compare before completing.');
+          const mapped=readMappedReference(await openReferenceRegister(referenceFile),comparisonMapping);
+          if (await digest(canonicalReference(mapped.rows,mapped.excluded))!==refDigest) {
+            referenceOutdated=true;
+            throw new Error('The reference register changed. Reload it in Compare and review the new results. For a shared review, update and republish the drawing set.');
+          }
+        }
         const keys=new Set(submissionDrawings(results).map(d=>d.key));
         const compared=comparisonResults();
-        reference={source:comparisonSource,readAt:referenceRead?.at??null,verifiedAt:new Date().toISOString(),digest:refDigest,
+        reference={source:comparisonSource,readAt:referenceRead?.at??null,verifiedAt:state.mode==='required'?new Date().toISOString():null,digest:refDigest,
           mapping:comparisonMapping,rows:baseline.filter(r=>keys.has(drawingNumberKey(r.number))),outcomes:Object.fromEntries(Object.keys(drawingOutcomes).map(kind=>[kind,compared.drawings.filter(d=>d.kind===kind).length]))};
       }
       await verifyReference();
@@ -5553,7 +5720,7 @@ function openCompleteSubmission() {
           if (!await sharedReview.sync({verify:true}) || token()!==sharedToken || !sharedReview.isLead)
             throw new Error('The shared review changed while generating the report. Reopen this dialogue and verify again.');
         }
-        if (referenceInput?.web) await verifyReference();
+        if (compare.mode==='required' && referenceInput?.web) await verifyReference();
         if (completionReasons().length) throw new Error('Drawing set is no longer ready. Nothing was completed.');
         saved=await saveSubmission(project,{basis,identity,actor:actor.value.trim(),html});
       },{id:submissionId.slice(0,12),actor:actor.value.trim()});

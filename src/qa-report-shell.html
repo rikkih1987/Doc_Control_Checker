@@ -16,11 +16,12 @@
 <main class="wrap">
  <section class="summary" aria-label="Drawing results">
   <div class="metric"><strong id="metric-total">0</strong><div><span>Drawings in report</span><small>One row per PDF sheet</small></div></div>
-  <div class="metric failed"><strong id="metric-failed">0</strong><div><span>Failed QA</span><small id="metric-issues"></small></div></div>
-  <div class="metric passed"><strong id="metric-passed">0</strong><div><span>Passed QA</span><small>All applicable checks passed</small></div></div>
+  <div class="metric failed"><strong id="metric-failed">0</strong><div><span>Failed drawing checks</span><small id="metric-issues"></small></div></div>
+  <div class="metric passed"><strong id="metric-passed">0</strong><div><span>Passed drawing checks</span><small>All applicable checks passed</small></div></div>
   <div class="metric"><strong id="metric-other">0</strong><div><span>Other outcomes</span><small>Warnings, exceptions, not checked</small></div></div>
  </section>
  <p class="coverage-note" id="coverage-warning" hidden></p>
+ <section class="coverage" id="report-comparison" aria-label="Independent QA results" hidden></section>
  <div class="main-bar"><div><h2 id="mode-title">Action list</h2><p class="subtle" id="mode-description">See what failed, why and where it appears on the drawing.</p></div>
  <nav class="modes" aria-label="Report layout"><button type="button" id="action-mode" aria-pressed="true">Action list</button><button type="button" id="register-mode" aria-pressed="false">Drawing register</button></nav></div>
  <div class="controls"><nav class="filters" id="filters" aria-label="Filter by QA result"></nav>

@@ -67,10 +67,23 @@ with sync_playwright() as p:
     if os.environ.get('DCW_GUIDE_WORK'):
         images=Path(os.environ['DCW_GUIDE_WORK'])/'img'
         images.mkdir(parents=True,exist_ok=True)
-        page.locator('#drawing-run-checklist').screenshot(path=str(images/'ocr-live.jpg'),type='jpeg',quality=83)
+        page.locator('#review-in-progress').screenshot(path=str(images/'ocr-live.jpg'),type='jpeg',quality=83)
     expect(page.locator('#review-counts [data-kind=blocking]')).to_contain_text('1')
     expect(page.get_by_text('A value is required.',exact=False)).to_have_count(0)
     expect(page.locator('#drawing-run-checklist')).to_contain_text('2 waiting')
+    expect(page.locator('#review-processing-detail')).to_contain_text('2 waiting')
+    with page.expect_download() as draft:
+        page.locator('#export-qa-report').click()
+    report=page.context.new_page()
+    draft_file=root/'tmp'/'manual-ocr-draft-fixture.html'
+    draft_file.parent.mkdir(exist_ok=True)
+    draft.value.save_as(draft_file)
+    report.goto(draft_file.as_uri())
+    expect(report.locator('#report-state')).to_contain_text('DRAFT')
+    expect(report.locator('#coverage-warning')).to_be_visible()
+    report.close()
+    expect(page.locator('#review-in-progress')).to_be_visible()
+
     page.get_by_role('button',name='Drawings',exact=True).click()
     grid=page.locator('#result-rows')
     def verify(number, value, capture=False, field_name=None):

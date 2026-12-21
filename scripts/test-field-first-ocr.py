@@ -61,7 +61,7 @@ with sync_playwright() as p:
     if os.environ.get('DCW_GUIDE_WORK'):
         images=Path(os.environ['DCW_GUIDE_WORK'])/'img'
         images.mkdir(parents=True,exist_ok=True)
-        page.locator('#drawing-run-checklist').screenshot(path=str(images/'ocr-live.jpg'),type='jpeg',quality=83)
+        page.locator('#review-in-progress').screenshot(path=str(images/'ocr-live.jpg'),type='jpeg',quality=83)
     expect(page.locator('#review-counts [data-kind=blocking]')).to_contain_text('1')
     expect(page.get_by_text('A value is required.',exact=False)).to_have_count(0)
     page.get_by_role('button',name='Prioritise OCR',exact=True).click()

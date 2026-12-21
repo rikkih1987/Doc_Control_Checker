@@ -1,6 +1,6 @@
 import { drawingColumnLayout, moveDrawingColumn } from './drawing-grid-columns.js';
 import './review-filters.css';
-import { batchReviewSnapshot, bulkReviewProblem, compareReviewText, equivalentReviewIssues, quickReviewScope, filterReviewIssues, isQuickReviewCandidate, qaFailureType, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
+import { batchReviewSnapshot, bulkReviewProblem, compareReviewText, equivalentReviewIssues, quickReviewScope, parseReviewKinds, toggleReviewKind, filterReviewIssues, isQuickReviewCandidate, qaFailureType, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
 import { valueOf } from './checks.js';
 import { addCoverageColumns } from './register-files.js';
 import { download, toCsv } from './templates.js';
@@ -14,8 +14,11 @@ const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', o
 export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy, getExportBusy = getBusy,
   getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, startQueue, moveQueue, repaint, message,
   isRowInScope = () => true, canDecide = () => true, includePackItems = () => true, getExportInfo = () => null,
-  getDrawingStatus = () => 'all', resetDrawingStatus = () => {}, getQuickDrawings, openQuickDrawing, resetQuickCheck, getIssueQueuePosition }) {
+  getDrawingStatus = () => 'all', resetDrawingStatus = () => {}, getDrawingQa, getQuickDrawings, openQuickDrawing, resetQuickCheck, getIssueQueuePosition }) {
   const filters = { ...defaults };
+  const filterKinds = () => parseReviewKinds(filters.severity);
+  const kindLabels = {blocking:'Blocking', warning:'Warnings', skipped:'Skipped', pending:'Waiting for OCR', pass:'Passed'};
+  const activeKinds = (view = mode) => filterKinds().filter(kind => view !== 'issues' || !['pending','pass'].includes(kind));
   let mode = 'issues', group = null, issuePage = 0, drawingPage = 0, drawingSort = 'number', drawingGroup = '', batchPage = 0, draft = [], draftSnapshots = new Map();
   let hiddenColumns = new Set(), hiddenColumnKeys = new Set(), columnOrder = [];
   let lastEntries = [], shown = [], pageEntries = [], lastMeta = new Map(), dirty = true, groupPage = 0;
@@ -91,7 +94,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   filterBar.after(filterEmpty);
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    for (const id of ['severity', 'state', 'group']) {
+    filters.severity = parseReviewKinds(saved?.severity).join(',');
+    for (const id of ['state', 'group']) {
       if ([...byId(id).options].some(option => option.value === saved?.[id])) filters[id] = saved[id];
     }
     if (['number', 'title', 'revision', 'issues'].includes(saved?.sort)) drawingSort = saved.sort;
@@ -103,7 +107,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     for (const key of ['revision', 'template', 'discipline', 'package', 'query']) if (typeof saved?.[key] === 'string') filters[key] = saved[key];
     if (filters.package.startsWith('package:')) filters.package = reviewPackageValue(filters.package.slice(8));
   } catch { /* Preferences are optional. */ }
-  for (const id of ['severity', 'state', 'group']) byId(id).value = filters[id];
+  for (const id of ['state', 'group']) byId(id).value = filters[id];
   byId('drawing-sort').value = drawingSort;
   byId('drawing-group').value = drawingGroup;
   byId('search').value = filters.query;
@@ -127,6 +131,11 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       info.search += ' ' + converted.map(entry => entry.search.slice(info.search.length)).join(' ');
       info.openCount = converted.filter(unresolved).length;
       info.severities = new Set(converted.filter(unresolved).map(item => item.severity));
+      const qa = getDrawingQa?.(row);
+      info.qa = qa;
+      if (qa?.kind === 'blocking') info.severities.add('blocking');
+      if (qa?.kind === 'pass') info.severities.add('pass');
+      if (qa?.pending) info.severities.add('pending');
       meta.set(row, info);
       entries.push(...converted);
     }
@@ -194,6 +203,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   }
   function activeFilters() {
     const entries = Object.keys(reviewFilterLabels).flatMap(id => {
+      if (id === 'severity') return activeKinds().map(kind => [`kind:${kind}`,kindLabels[kind]]);
       if (id === 'drawingStatus') {
         if (mode !== 'drawings') return [];
         const value = { flagged: 'Needs review', reviewed: 'Reviewed' }[getDrawingStatus()];
@@ -212,7 +222,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     if (groupName) entries.push(['issueGroup', groupName]);
     const active = new Set(entries.map(([id]) => id));
     for (const id of Object.keys(reviewFilterLabels)) {
-      byId(id === 'query' ? 'search' : id)?.closest('label')?.classList.toggle('review-filter-active', active.has(id));
+      byId(id === 'query' ? 'search' : id)?.closest('label')?.classList.toggle('review-filter-active', active.has(id) || id === 'severity' && entries.some(([key])=>key.startsWith('kind:')));
     }
     filterBar.hidden = !isQuick && !entries.length && !total;
     filterTitle.textContent = isQuick ? 'Queue filters (locked)' : entries.length ? 'Active filters' : 'No active filters';
@@ -230,12 +240,16 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     const signature = JSON.stringify([isQuick, entries]);
     if (filterChips.dataset.filters !== signature) {
       filterChips.dataset.filters = signature;
-      filterChips.replaceChildren(...entries.map(([id, value]) => isQuick ? cell('span', `${reviewFilterLabels[id] || 'Group'}: ${value}`, 'review-filter-chip') : button(`${reviewFilterLabels[id] || 'Group'}: ${value} ×`, () => {
+      filterChips.replaceChildren(...entries.map(([id, value]) => {
+        const label=id.startsWith('kind:') ? value : `${reviewFilterLabels[id] || 'Group'}: ${value}`;
+        return isQuick ? cell('span', label, 'review-filter-chip') : button(`${label} ×`, () => {
         if (id === 'drawingStatus') resetDrawingStatus();
+        else if (id.startsWith('kind:')) filters.severity=toggleReviewKind(filters.severity,id.slice(5));
         else if (id !== 'issueGroup') byId(id === 'query' ? 'search' : id).value = filters[id] = defaults[id];
         resetPages(); persist(); repaint();
-        (filterBar.hidden ? byId('search') : filterChips.querySelector('button')).focus();
-      }, { class: 'review-filter-chip', 'aria-label': `Remove filter: ${reviewFilterLabels[id] || 'Group'}: ${value}` })));
+        (filterChips.querySelector('button') ?? byId('search')).focus();
+        }, { class: 'review-filter-chip', 'aria-label': `Remove filter: ${label}` });
+      }));
     }
     const text = isQuick ? (entries.length ? '' : 'No filters when started.') : `Showing ${matching} of ${total} ${unit}.`;
     if (filterSummary.textContent !== text) filterSummary.textContent = text;
@@ -313,22 +327,26 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     updateFacets();
     updatePackageFacet();
     const attention = lastEntries.filter(unresolved);
-    const severityCounts = { blocking: 0, warning: 0, skipped: 0 };
+    const severityCounts = { blocking: 0, warning: 0, skipped: 0, pending: 0, pass: 0 };
     const view = mode === 'quick' ? quickOrigin : mode;
     if (view === 'drawings') {
       for (const info of lastMeta.values()) for (const severity of info.severities) severityCounts[severity]++;
     } else {
       for (const entry of attention) severityCounts[entry.severity]++;
     }
-    const summaryButtons = [['', view === 'drawings' ? 'All drawings' : 'All severities'], ['blocking', 'Blocking'], ['warning', 'Warnings'], ['skipped', 'Skipped']].map(([kind, text]) => {
-      const active = filters.severity === kind;
+    const active = activeKinds(view);
+    const kinds = ['', 'blocking', 'warning', 'skipped', ...(view === 'drawings' ? ['pending','pass'] : [])];
+    const summaryButtons = kinds.map(kind => {
+      const text = kind ? kindLabels[kind] : view === 'drawings' ? 'All drawings' : 'All severities';
+      const selected = kind ? active.includes(kind) : !active.length;
       const count = kind ? severityCounts[kind] : view === 'drawings' ? lastMeta.size : attention.length;
-      const control = button(`${active ? '✓ ' : ''}${text} · ${count}`, () => {
-        filters.severity = byId('severity').value = filters.severity === kind ? '' : kind;
+      const control = button(`${selected ? '✓ ' : ''}${text} · ${count.toLocaleString('en-GB')}`, () => {
+        filters.severity = toggleReviewKind(active.join(','),kind);
+        if (!kind && mode === 'drawings') resetDrawingStatus();
         if (mode === 'issues') filters.state = byId('state').value = 'attention';
         resetPages(); persist(); repaint();
         byId('counts').querySelector(`[data-kind="${kind || 'all'}"]`)?.focus();
-      }, { 'aria-pressed': String(filters.severity === kind) });
+      }, { 'aria-pressed': String(selected) });
       control.disabled = mode === 'quick';
       control.dataset.kind = kind || 'all';
       return control;
@@ -378,8 +396,13 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     quickBanner.hidden = !isQuick;
     ui.workspace.dataset.reviewMode = mode;
   }
-  function setMode(next) { if (mode === 'quick' && next !== mode) resetQuickCheck(); mode = next; repaint(); }
-  function drawingFilterState() { return { ...filters, sort: drawingSort, drawingGroup, meta: lastMeta }; }
+  function setMode(next) {
+    if (mode === 'quick' && next !== mode) resetQuickCheck();
+    if (next === 'issues') filters.severity = activeKinds(next).join(',');
+    mode = next;
+    repaint();
+  }
+  function drawingFilterState() { return { ...filters, kinds: filterKinds(), sort: drawingSort, drawingGroup, meta: lastMeta }; }
   function columnLayout(columns) {
     const panel = byId('column-options');
     const layout = drawingColumnLayout(columns, columnOrder, hiddenColumnKeys, hiddenColumns);

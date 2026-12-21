@@ -209,3 +209,10 @@ Solo review is unchanged by default. To pilot the optional shared mode:
 6. If source PDFs or rules change, leave the old review intact and publish an updated shared review to a separate folder. Do not copy old decision files into the new folder. Use **Leave shared review** to continue working on the current view as an independent local copy.
 
 The pilot requires a supported desktop browser and permissions for the exact network folder. Have everyone use the same updated build. Validate on separate HDR computers with the actual Windows shared folder before rolling it out. Windows sign-in, an authenticated approval trail and a service-hosted database are not part of this pilot.
+
+
+### Review and register comparison
+
+Review checks drawings against project rules. The status filters use a tick and outline for selection and keep the active scope visible; choose multiple statuses to show any of them. In Drawings, expand a row to see expected and recorded values and mapped PDF evidence. The processing strip and the submission footer keep pending work separate from a QA result.
+
+Compare checks the submitted drawings against the reference register. In Drawing checks → Reference register, set **Register comparison for QA completion** to Optional (the default) or Required for submission, then save or publish the profile. A required comparison must cover the submitted set, use the published mapping and match before QA completion; extra register-only rows do not stop a partial submission. Optional comparison results remain visible but do not block completion. One HTML QA report records both outcomes, including a distinct **Register differences** filter when there are discrepancies. A draft exported while processing is incomplete only covers the results available at the time.

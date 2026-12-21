@@ -18,7 +18,7 @@ function borderedCrop(box) {
   if (right<=x || bottom<=y) return null;
   return {x,y,width:right-x,height:bottom-y};
 }
-async function capture(row,box,acquire) {
+export async function captureQaEvidence(row,box,acquire) {
   const expanded=borderedCrop(box);
   if (!expanded) return null;
   return withDrawingDeadline(async signal=>{
@@ -72,7 +72,7 @@ export async function exportQaReport(options, { getPdf, acquirePdf, progress = (
       const job=queue[cursor++];
       let jpeg;
       if(bytes<payloadLimit) {
-        try{jpeg=await capture(job.row,job.box,signal=>acquirePdf(job.entry,signal));}catch{ /* Text remains available when source evidence cannot render. */ }
+        try{jpeg=await captureQaEvidence(job.row,job.box,signal=>acquirePdf(job.entry,signal));}catch{ /* Text remains available when source evidence cannot render. */ }
       }
       if(jpeg && bytes+jpeg.length<=payloadLimit){
         const idx=report.images.push(jpeg)-1;

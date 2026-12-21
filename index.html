@@ -227,6 +227,12 @@
                 <details class="section-card" id="reference-section">
                   <summary class="section-heading">Reference register</summary>
                   <p id="reference-status" class="hint" aria-live="polite"></p>
+                  <label>Register comparison for QA completion
+                    <select id="reference-comparison-mode">
+                      <option value="optional">Optional</option><option value="required">Required for submission</option>
+                    </select>
+                  </label>
+                  <p class="hint">If required, submitted drawings must match the mapped register before QA completion. Save or publish the profile to keep this setting.</p>
                   <div class="actions">
                     <label class="file-button selection-action">Choose reference register<input id="reference-file" type="file" accept=".xlsx,.csv" aria-label="Choose reference register"></label>
                     <button type="button" id="reference-link-setup">Use register link or path</button>
@@ -262,11 +268,14 @@
         </aside>
         <section class="panel results" aria-labelledby="results-title" hidden>
           <div class="panel-header">
-            <div><h2 id="results-title">Review</h2><p class="hint" id="results-summary"></p></div>
-            <div class="actions"><button id="manage-exports" type="button">Manage exports</button><button id="export-csv" type="button">Export data CSV</button><button id="export-qa-report" type="button" class="primary">Export QA report</button><button id="complete-submission" type="button" class="primary">Complete submission</button><button id="export-final-register" type="button" class="primary" hidden>Verify &amp; export final QA report</button></div>
+            <div><h2 id="results-title">Review</h2><p class="review-purpose">Check drawings against project rules</p><p class="hint" id="results-summary"></p></div>
+            <div class="actions"><button type="button" id="review-progress-history" hidden>Drawing progress</button><button id="manage-exports" type="button">Manage exports</button><button id="export-csv" type="button">Export data CSV</button></div>
           </div>
           <div id="shared-review-tools"></div>
-          <p id="review-in-progress" class="register-note hint" role="status" hidden>Drawing batches are still processing. Review available sheets now. Later drawings can add checks such as duplicate drawing numbers; export and final readiness wait until processing ends.</p>
+          <div id="review-in-progress" class="review-processing" hidden>
+            <div class="review-processing-copy" role="status"><span class="review-badge" data-kind="pending">↻ Processing</span> <span id="review-processing-detail">Review available drawings now. Results are provisional while processing continues.</span></div>
+            <div class="actions"><button type="button" id="review-progress-open">Drawing progress</button><button type="button" id="review-prioritise-ocr" hidden>Prioritise OCR</button></div>
+          </div>
           <div class="actions"><button type="button" id="review-package-lookalikes" hidden>Review possible package lookalikes</button></div>
           <p id="package-grouping-status" class="register-note hint" role="status" hidden>Package rules changed. In Step 2, choose Refresh package groups to regroup connected drawings without clearing reviews.</p>
           <details id="package-scan-issues" class="register-note" hidden>
@@ -275,17 +284,16 @@
             <button id="retry-package-scans" type="button">Retry package scans</button>
             <ul id="package-scan-issues-list"></ul>
           </details>
-          <div id="review-counts" class="review-counts" aria-label="Issue summary"></div>
           <nav class="review-modes" aria-label="Review views">
             <button type="button" id="review-issues-tab" aria-pressed="true">Issues</button>
             <button type="button" id="review-drawings-tab" aria-pressed="false">Drawings</button>
             <button type="button" id="quick-review" aria-pressed="false">Quick review</button>
             <label class="hint"><input type="checkbox" id="review-defer-warnings"> Skip open warnings in Quick review</label>
           </nav>
+          <div id="review-counts" class="review-counts" aria-label="Quick filters"></div>
           <div class="review-tools" aria-label="Search and filter review">
             <label class="review-search">Search<input id="review-search" type="search" placeholder="Drawing no., title, filename or issue"></label>
             <label id="review-state-label">Decision<select id="review-state"><option value="attention">Needs attention</option><option value="">All decisions</option><option value="open">Open</option><option value="approve">Approved</option><option value="reject">Rejected</option><option value="return">Returned to lead</option><option value="ignore">Ignored</option></select></label>
-            <label id="review-severity-label">Severity<select id="review-severity"><option value="">All severities</option><option value="blocking">Blocking</option><option value="warning">Warnings</option><option value="skipped">Skipped</option></select></label>
             <label>Revision<select id="review-revision"></select></label>
             <label>Title block layout<select id="review-template"></select></label>
             <label id="review-package-label">Drawing package<select id="review-package"></select></label>
@@ -318,10 +326,6 @@
             <h3>Quick review</h3><p id="review-quick-note" role="status"></p><div id="review-quick-drawing" hidden></div>
             <div class="actions"><button type="button" id="review-quick-prev">Previous issue</button><button type="button" id="review-quick-next">Skip to next</button><button type="button" id="review-quick-back">Back to list</button></div>
           </section>
-          <details id="issue-readiness" class="register-note readiness" open>
-            <summary id="readiness-title">Drawing set readiness</summary>
-            <div id="readiness-list"></div>
-          </details>
           <div id="review-drawings-pane" hidden><div class="register-controls">
             <div class="actions" aria-label="Register filter">
               <button id="filter-all" type="button">All</button>
@@ -347,11 +351,24 @@
           <div class="table-wrap"><table id="results-table"><thead><tr id="result-headers"></tr></thead><tbody id="result-rows"></tbody></table></div>
           <div class="review-pager"><button id="review-drawing-prev" type="button">Previous</button><span id="review-drawing-page" aria-live="polite"></span><button id="review-drawing-next" type="button">Next</button></div>
           <div id="selected-checks" class="register-note" hidden></div></div>
-          <div class="register-controls"><button type="button" id="next-compare" class="primary">Continue to Compare</button></div>
+          <section class="review-signoff" aria-labelledby="review-signoff-title">
+            <div class="review-signoff-status">
+              <div><strong>Drawing checks</strong> <span id="review-drawing-check-status" class="review-badge"></span></div>
+              <div><strong>Register comparison</strong> <span id="review-register-check-status" class="review-badge"></span> <button type="button" id="next-compare">Open Compare</button></div>
+            </div>
+            <details id="issue-readiness" class="register-note readiness">
+              <summary id="readiness-title">Drawing set readiness</summary>
+              <div id="readiness-list"></div>
+            </details>
+            <div class="review-signoff-actions">
+              <div><strong id="review-signoff-title">Submission readiness</strong><p class="hint" id="review-signoff-reason"></p></div>
+              <div class="actions"><button id="export-qa-report" type="button">Export draft QA report</button><button id="complete-submission" type="button" class="primary">Complete submission</button><button id="export-final-register" type="button" class="primary" hidden>Verify &amp; export final QA report</button></div>
+            </div>
+          </section>
         </section>
         <section id="compare-panel" class="panel" aria-labelledby="compare-title" hidden>
           <div class="panel-header">
-            <div><h2 id="compare-title">Compare</h2><p id="compare-source" class="hint"></p><p id="compare-mapping" class="hint" hidden></p></div>
+            <div><h2 id="compare-title">Compare</h2><p class="review-purpose">Check drawings against the reference register</p><p class="hint" id="compare-policy-status"></p><p id="compare-source" class="hint"></p><p id="compare-mapping" class="hint" hidden></p></div>
             <div class="actions">
               <label id="comparison-reference-picker" class="file-button selection-action"><span id="comparison-reference-label">Choose reference register</span><input id="previous-register" type="file" accept=".csv,.xlsx" aria-label="Choose reference register"></label>
               <button type="button" id="reference-link-compare">Use register link or path</button>

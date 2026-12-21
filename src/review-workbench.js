@@ -66,9 +66,25 @@ export function matchesReviewFacets(meta, filters) {
     ['revision', 'template', 'discipline'].every(field => !filters[field] || filters[field] === meta[field]);
 }
 
+const reviewKinds = ['blocking','warning','skipped','pending','pass'];
+export function parseReviewKinds(value) {
+  const kinds=new Set(String(value ?? '').split(','));
+  return reviewKinds.filter(kind => kinds.has(kind));
+}
+export function toggleReviewKind(value, kind) {
+  const kinds=new Set(parseReviewKinds(value));
+  if (!kind) return '';
+  if (kinds.has(kind)) kinds.delete(kind);
+  else if (reviewKinds.includes(kind)) kinds.add(kind);
+  return reviewKinds.filter(item=>kinds.has(item)).join(',');
+}
+export function matchesReviewKinds(active, kinds) {
+  return !active.length || active.some(kind => kinds.has(kind));
+}
 export function filterReviewIssues(entries, filters) {
+  const kinds=parseReviewKinds(filters.severity).filter(kind=>!['pending','pass'].includes(kind));
   return entries.filter(entry => matchesReviewFacets(entry.meta, filters) &&
-    (!filters.severity || filters.severity === entry.severity) &&
+    (!kinds.length || kinds.includes(entry.severity)) &&
     (!filters.state || (filters.state === 'attention' ? ['open', 'reject', 'return'].includes(entry.state) : filters.state === entry.state)) &&
     matchesReviewSearch(filters.query, entry.search));
 }
