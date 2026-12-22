@@ -4481,12 +4481,12 @@ onFile('import-profile', async file => {
 
 function scheduleCheckpoint() {
   clearTimeout(checkpointTimer);
-  if (!checkpointAvailable || checkpoint || switchingWorkspace || sharedActive()) return;
+  if (projectStartup() || !checkpointAvailable || checkpoint || switchingWorkspace || sharedActive()) return;
   checkpointTimer = setTimeout(() => void persistCheckpoint(), 400);
 }
 
 async function persistCheckpoint() {
-  if (!checkpointAvailable || checkpoint || switchingWorkspace || sharedActive()) return;
+  if (projectStartup() || !checkpointAvailable || checkpoint || switchingWorkspace || sharedActive()) return;
   lastCheckpointAt = Date.now();
   const version = checkpointVersion;
   try {
@@ -4941,8 +4941,19 @@ const isActiveProfileArchived = () => profiles.some(item => item.name === profil
 function drawProfiles() {
   drawStandardsStatus();
   const selector = ui['saved-profiles'];
-  ui['launch-recent'].replaceChildren(new Option('Choose a recent project',''),
-    ...profiles.filter(profile=>!profile.archived).map(profile=>new Option(profile.name,profile.name)));
+  const recent=profiles.filter(profile=>!profile.archived).slice().reverse();
+  ui['launch-recent-empty'].hidden=recent.length>0;
+  ui['launch-recent'].hidden=!recent.length;
+  ui['launch-recent'].replaceChildren(...recent.map(profile=>{
+    const item=document.createElement('li'), details=document.createElement('div');
+    const name=document.createElement('span'), kind=document.createElement('span'), button=document.createElement('button');
+    name.className='launch-recent-name';name.textContent=profile.name;
+    kind.className='hint';kind.textContent=profile.projectPin?'Shared project':'Saved project';
+    details.append(name,kind);
+    button.type='button';button.textContent='Open';button.setAttribute('aria-label','Open '+profile.name);
+    button.onclick=()=>void openRecentProject(profile);
+    item.append(details,button);return item;
+  }));
   updateProjectControls();
   selector.replaceChildren(new Option('Choose a saved project', ''),
     ...profiles.filter(profile => !profile.archived).map(profile => new Option(profile.name, profile.name)), new Option('Create project…', newProfileOption));
@@ -5039,7 +5050,7 @@ async function openNewProfile() {
 ui['saved-profiles'].addEventListener('change', async () => {
   if (ui['saved-profiles'].value === newProfileOption) { openNewProfile(); return; }
   const saved = profiles.find(item => item.name === ui['saved-profiles'].value);
-  if (saved?.projectPin) { ui['launch-recent'].value=saved.name; await ui['launch-recent'].onchange(); return; }
+  if (saved?.projectPin) { await openRecentProject(saved); return; }
   if (saved && await applyProfile(saved)) message(`Project “${saved.name}” opened.${setupDrawingNotice}`);
 });
 ui['cancel-new-profile'].addEventListener('click', () => ui['new-profile-dialog'].close());
@@ -5714,8 +5725,8 @@ function updateProjectControls() {
   drawStandardsStatus();
   const startup=projectStartup();
   ui['launch-resume'].hidden=!checkpoint;
-  ui['launch-shared'].disabled=busy;
-  ui['launch-recent'].disabled=busy;
+  ui['launch-recovery-hint'].textContent=checkpoint?'Pick up your last unfinished submission or open another saved review.':'Open an unfinished review from a shared folder or backup.';
+  for (const button of ui['project-launch'].querySelectorAll('button')) button.disabled=busy;
   ui['check-project-version'].hidden=!projectPin;
   ui['start-new-submission'].hidden=!projectPin || sharedActive();
   ui['resume-project-checkpoint'].hidden=!projectPin || checkpoint?.projectPin?.projectId!==projectPin.projectId;
@@ -5786,17 +5797,15 @@ ui['launch-import'].onclick=()=>ui['import-profile'].click();
 ui['launch-backup'].onclick=()=>ui['open-session'].click();
 ui['launch-resume'].onclick=ui['resume-project-checkpoint'].onclick=()=>ui['restore-checkpoint'].click();
 ui['launch-shared-review'].onclick=()=>ui['open-shared-review'].click();
-ui['launch-recent'].onchange=async()=>{
-  const selected=profiles.find(p=>p.name===ui['launch-recent'].value);
-  if (!selected) return;
-  ui['launch-recent'].value='';
+async function openRecentProject(selected) {
+  if (!selected || busy) return;
   if (selected.projectPin) return actOnProject(async()=>{
     let root=selected.projectRoot;
     if (!root || await root.requestPermission({mode:'read'})!=='granted') root=await chooseProjectRoot();
     await loadSharedProject(root);
   });
   if (await applyProfile(selected)) message('Opened '+selected.name+'.'+setupDrawingNotice);
-};
+}
 ui['check-project-version'].onclick=()=>actOnProject(async()=>{
   if (!project) return loadSharedProject(await chooseProjectRoot(),'reconnect');
   const latest=await latestPublication(project);

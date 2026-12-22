@@ -15,19 +15,56 @@
       <span id="build-info" class="build-info"></span>
     </header>
     <main>
-      <section id="project-launch" class="panel project-launch" aria-labelledby="project-launch-title" hidden>
-        <h2 id="project-launch-title">Choose a project</h2>
-        <p>Open a project to load its standards, layout mappings and team, or create a project from a reusable standards profile.</p>
-        <div class="actions">
-          <button type="button" id="launch-shared" class="primary">Open shared project</button>
-          <button type="button" id="launch-new">Create project</button>
-          <button type="button" id="launch-import">Open project file</button>
-          <button type="button" id="launch-standards">Manage profiles</button>
-          <button type="button" id="launch-backup">Open review backup</button>
-          <button type="button" id="launch-resume" hidden>Resume last review</button>
-          <button type="button" id="launch-shared-review">Open shared review</button>
+      <section id="project-launch" class="project-launch" aria-labelledby="project-launch-title" hidden>
+        <div class="launch-heading">
+          <p class="launch-kicker">Start screen</p>
+          <h2 id="project-launch-title">Welcome to DC Wizard</h2>
+          <p>Choose a project to check drawings against your standards.</p>
         </div>
-        <label class="stack">Recent projects<select id="launch-recent" aria-label="Recent projects"><option value="">Choose a recent project</option></select></label>
+        <div class="launch-grid">
+          <section class="panel launch-card" aria-labelledby="launch-projects-title">
+            <span class="launch-icon" aria-hidden="true">▰</span>
+            <h3 id="launch-projects-title">Projects</h3>
+            <p>Project-specific layouts, checks, registers and teams.</p>
+            <div class="actions launch-actions">
+              <button type="button" id="launch-shared" class="primary">Open shared project</button>
+              <button type="button" id="launch-import">Open project file</button>
+              <button type="button" id="launch-new">+ Create project</button>
+            </div>
+            <div class="launch-recent-section">
+              <h4>Recent projects</h4>
+              <p id="launch-recent-empty" class="hint">No recent projects yet. Open or create a project to get started.</p>
+              <ul id="launch-recent" class="launch-recent-list" aria-label="Recent projects" hidden></ul>
+            </div>
+          </section>
+          <section class="panel launch-card" aria-labelledby="launch-standards-title">
+            <span class="launch-icon" aria-hidden="true">☷</span>
+            <h3 id="launch-standards-title">Standards profiles</h3>
+            <p>Reusable rules and drawing checks for multiple projects.</p>
+            <div class="actions launch-actions"><button type="button" id="launch-standards">Manage profiles</button></div>
+            <div class="launch-explanation">
+              <h4>How they fit together</h4>
+              <p><strong>Profile</strong> = reusable standards.</p>
+              <p><strong>Project</strong> = standards + drawing layouts and project-specific data.</p>
+            </div>
+          </section>
+        </div>
+        <section class="panel launch-recovery" aria-labelledby="launch-review-title">
+          <div class="launch-recovery-summary">
+            <div><h3 id="launch-review-title">Continue a review</h3>
+              <p id="launch-recovery-hint">Open an unfinished review from a shared folder or backup.</p></div>
+            <div class="actions launch-actions">
+              <button type="button" id="launch-resume" hidden>Resume last review</button>
+            </div>
+          </div>
+          <details id="launch-review-options">
+            <summary>More review options</summary>
+            <div class="launch-recovery-options">
+              <div><p>Join or reconnect to a team's saved review.</p><button type="button" id="launch-shared-review">Open shared review</button></div>
+              <div><p>Restore a previously exported review backup.</p><button type="button" id="launch-backup">Open review backup</button></div>
+            </div>
+          </details>
+        </section>
       </section>
       <nav class="workflow" aria-label="Workflow">
         <div class="actions workflow-steps">

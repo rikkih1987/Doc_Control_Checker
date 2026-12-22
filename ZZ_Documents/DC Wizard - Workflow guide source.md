@@ -13,7 +13,7 @@ Standards define reusable checks. Projects own the title-block mappings, team an
 # Project setup
 Start with a project and a representative PDF. Project setup holds the selected standards, layout mappings and team.
 
-1. **Choose a project.** At launch select **Open shared project**, **Create project**, **Open project file** or a recent project. A shared project reads the latest published setup; DC Wizard does not silently use a cached version. Use **Open review backup** or **Resume last review** to recover a drawing set.
+1. **Choose a project.** In the **Projects** card select **Open shared project**, **Create project**, **Open project file** or a recent project. **Standards profiles** is separate. A shared project reads the latest published setup; DC Wizard does not silently use a cached version. Under **Continue a review**, resume the last review or expand **More review options** to open a shared review or backup.
 2. **Open a setup drawing.** Choose **Choose setup PDF** and use a representative sheet. The setup drawing is for mapping; it is not automatically part of the drawing set.
 3. **Map the evidence.** Select **Set title block area** and drag around the block. Select each named field in **Mapped fields & OCR**, then draw a tight box around its value. Map drawing number, title, revision and status first. Pause over small text for a sharper magnifier. This does not change OCR. Add custom fields when needed.
 4. **Test and save.** Use **Test setup drawing** and check the values against the PDF. Correct the box or its reading mode if necessary. Save the layout and **Save project** to retain its mappings. Repeat for each materially different title block or orientation.
@@ -189,7 +189,7 @@ Use an approved shared project folder. The same folder synchronises reviews; the
 # Optional: Review and issue
 Reviewers work from their assigned queue. Any active lead can finish and export, even if the person who published the set is unavailable.
 
-1. **Join.** Select **Open shared review**, open the same folder and choose your name. If you have solo work on screen, use **Save and switch** if you need it later. From **Add PDFs → Manage drawings**, reconnect the original PDFs. The published set cannot be edited here. Reviewers see **My queue**, not the entire set.
+1. **Join.** At startup, expand **Continue a review → More review options** and select **Open shared review** (also available in the workspace), open the same folder and choose your name. If you have solo work on screen, use **Save and switch** if you need it later. From **Add PDFs → Manage drawings**, reconnect the original PDFs. The published set cannot be edited here. Reviewers see **My queue**, not the entire set.
 2. **Review and sync.** Record decisions against the PDF evidence. Check **Last synced** and use **Refresh now** after handovers or connection problems. The lead handles **Sync conflicts** and held actions; do not assume the most recent visible action won.
 3. **Verify the output.** Shared working exports are **Draft**. An active Lead can verify and download a QA report once the expected PDFs, checks, confirmations and sync are clear. For a registered submission, use **Complete submission** separately.
 
@@ -205,7 +205,7 @@ The master folder is for DC Wizard records. Reference spreadsheets or online wor
 3. **Keep a review pinned.** **Check for newer project setup** checks the shared folder. Updating an in-progress solo review clears results and decisions, but keeps connected PDFs. For a shared review use a new published review to adopt changes. Save a backup before switching. Completed records keep their original project and standards versions.
 4. **Reconnect if needed.** Reopen the project folder or select it when asked. An unavailable folder is not a verified latest version. If the setup example is missing, choose a replacement PDF in Project setup and republish.
 
-{img project-launch|DC Wizard opens on a project chooser, without loading the last drawing set automatically.}
+{img project-launch|Projects, standards profiles and review recovery have separate areas; the drawing set never loads automatically.}
 
 # Complete a submission
 A draft report can be exported at any point. A completed submission is a separate, checked record of the drawings reviewed.

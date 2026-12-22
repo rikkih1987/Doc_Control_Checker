@@ -586,9 +586,37 @@ button.selection-action[aria-pressed=true] { border-color: #006456; background: 
 .check-title-pattern [hidden] { display: none; }
 
 
-/* Keep the startup focused on opening the right project. */
-.project-launch { max-width: 54rem; margin: 2rem auto; padding: clamp(1rem, 4vw, 2.4rem); }
-.project-launch .stack { max-width: 28rem; margin-top: 1.2rem; }
+/* Startup cards separate project setup from reusable standards and review recovery. */
+.project-launch { max-width: 77rem; margin: 1.4rem auto 0; }
+.launch-heading { margin-bottom: 1.35rem; }
+.launch-heading h2 { font-size: clamp(1.6rem, 3vw, 2.25rem); margin: .2rem 0 .45rem; letter-spacing: -.025em; }
+.launch-kicker { text-transform: uppercase; letter-spacing:.1em; color:var(--accent); font-size:.75rem; font-weight:700; }
+.launch-heading > p:last-child, .launch-card > p, .launch-recovery p, .launch-explanation p { color:var(--muted); line-height:1.5; }
+.launch-grid { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(0,1fr); gap:1rem; }
+.launch-card { padding:clamp(1rem,2.2vw,1.55rem); min-width:0; }
+.launch-card h3, .launch-recovery h3 { margin:0 0 .35rem; font-size:1.3rem; }
+.launch-card h4 { margin:0 0 .65rem; font-size:1rem; }
+.launch-icon { display:grid; place-items:center; width:2.65rem; height:2.65rem; color:var(--accent); background:#e5f2ee; border-radius:.5rem; font-size:1.4rem; margin-bottom:.75rem; }
+.launch-actions { gap:.5rem; margin-top:1rem; }
+.project-launch button { font-size:.9rem; font-weight:600; padding:.65rem .85rem; }
+.launch-recent-section, .launch-explanation { border-top:1px solid var(--border); margin-top:1.2rem; padding-top:1rem; }
+.launch-explanation p + p { margin-top:.5rem; }
+.launch-recent-list { list-style:none; padding:0; margin:0; max-height:17rem; overflow:auto; }
+.launch-recent-list li { display:flex; justify-content:space-between; align-items:center; gap:.75rem; padding:.65rem 0; border-bottom:1px solid var(--border); }
+.launch-recent-list li:last-child { border-bottom:0; }
+.launch-recent-name { display:block; font-weight:650; overflow-wrap:anywhere; }
+.launch-recent-list button { flex-shrink:0; }
+.launch-recovery { margin-top:1rem; padding:1rem clamp(1rem,2.2vw,1.55rem); }
+.launch-recovery-summary { display:flex; align-items:center; justify-content:space-between; gap:.75rem; flex-wrap:wrap; }
+.launch-recovery-summary .launch-actions { margin:0; }
+.launch-recovery details { margin-top:.75rem; }
+.launch-recovery summary { color:var(--accent); width:fit-content; padding:.3rem 0; }
+.launch-recovery-options { display:grid; grid-template-columns:1fr 1fr; gap:.75rem; padding-top:.65rem; }
+.launch-recovery-options > div { border:1px solid var(--border); border-radius:.5rem; padding:.75rem; display:flex; flex-direction:column; align-items:flex-start; gap:.65rem; }
+@media(max-width:800px) {
+  .launch-grid, .launch-recovery-options { grid-template-columns:minmax(0,1fr); }
+  .project-launch { margin-top:.75rem; }
+}
 body.choosing-project .workflow, body.choosing-project #workspace,
 body.choosing-project #recovery { display: none !important; }
 .submission-register-table td { vertical-align: top; }
