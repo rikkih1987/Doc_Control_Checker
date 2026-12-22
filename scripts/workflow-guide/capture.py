@@ -90,6 +90,7 @@ def run():
     page.evaluate('window.scrollTo(0,0)')
     page.screenshot(path=path,type='jpeg',quality=73)
    print(name,flush=True)
+  if os.environ.get('DCW_GUIDE_SETUP_ONLY'): shot('project-launch','#project-launch')
   page.locator('#import-profile').set_input_files(dict(name='demo.profile.json',mimeType='application/json',buffer=json.dumps(profile).encode()))
   expect(page.locator('#profile-file')).to_contain_text('Riverside Works')
   page.locator('#setup-pdf').set_input_files(file1)
@@ -131,8 +132,10 @@ def run():
   for name,rolevalue in [('Alex Morgan','lead'),('Priya Shah','lead'),('Jordan Blake','reviewer')]:
    d.get_by_label('Role for '+name).select_option(rolevalue)
   shot('team','#profile-team-dialog')
-  click('Save profile team',d)
+  click('Save project team',d)
   click('Done',page.locator('#manage-project-dialog'))
+  if os.environ.get('DCW_GUIDE_SETUP_ONLY'):
+   browser.close(); return
   page.locator('#step-verification').click()
   page.locator('#reference-section > summary').click()
   saved_reference=page.locator('#saved-reference-mapping')

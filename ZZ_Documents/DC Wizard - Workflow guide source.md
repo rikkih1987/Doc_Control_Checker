@@ -1,20 +1,32 @@
-# Project setup
-Start with a reusable profile and a representative PDF. This is where you manage profiles and the review team; neither control is repeated on Drawing checks.
+# Standards and projects
+Standards define reusable checks. Projects own the title-block mappings, team and register. Submissions contain the PDFs and review decisions.
 
-1. **Choose a project profile.** At launch select **Open shared project**, **New profile**, **Open profile file** or a recent profile. A shared profile is read from the project folder; the tool does not silently use a cached copy. Use **Open review backup** or **Resume last review** to recover a drawing set.
+1. **Manage profiles.** Create a standards profile, declare custom fields and build drawing checks. Set export defaults and Compare policy. **Save profile version** stores it here; **Export JSON** makes a portable standards file.
+2. **Create project.** Choose a standards version or project-only rules. The project embeds the selected version, effective rules, mappings and team in one file.
+3. **Update deliberately.** Profile changes do not change existing projects. Apply a newer version to an empty drawing set using **Manage profiles / apply standards**, then run Project preflight and save or publish.
+
+{img standards-editor|The standards editor uses the same rule builder and typed sample tests.}
+{pair project-create field-purpose|Create a project with pinned standards; mapped fields show QA check or Metadata separately from reading mode.}
+
+> **Old files:** Open earlier project profile files as projects; copy their rules into Manage profiles. Metadata has no drawing-check rule but may be used for comparison or completion.
+
+# Project setup
+Start with a project and a representative PDF. Project setup holds the selected standards, layout mappings and team.
+
+1. **Choose a project.** At launch select **Open shared project**, **Create project**, **Open project file** or a recent project. A shared project reads the latest published setup; DC Wizard does not silently use a cached version. Use **Open review backup** or **Resume last review** to recover a drawing set.
 2. **Open a setup drawing.** Choose **Choose setup PDF** and use a representative sheet. The setup drawing is for mapping; it is not automatically part of the drawing set.
 3. **Map the evidence.** Select **Set title block area** and drag around the block. Select each named field in **Mapped fields & OCR**, then draw a tight box around its value. Map drawing number, title, revision and status first. Pause over small text for a sharper magnifier. This does not change OCR. Add custom fields when needed.
-4. **Test and save.** Use **Test setup drawing** and check the values against the PDF. Correct the box or its reading mode if necessary. Save the layout and **Save profile** to keep it reusable. Repeat for each materially different title block or orientation.
+4. **Test and save.** Use **Test setup drawing** and check the values against the PDF. Correct the box or its reading mode if necessary. Save the layout and **Save project** to retain its mappings. Repeat for each materially different title block or orientation.
 
 {pair setup magnifier|Project setup and a PDF detail rendered directly in the magnifier when the pointer pauses.}
 
 > **Vandelay starter:** Import the base profile or just the milestone variant you need from [Vandelay profiles](https://github.com/rikkih1987/Doc_Control_Checker/tree/main/ZZ_Documents/Vandelay). Its capture boxes are intentionally blank. Map the phase/status and revision history as well as number, title and revision.
 
 # Layout recognition and preflight
-Keep one project profile. Save a separate layout for each title block whose capture areas differ.
+Keep one project. Save a separate layout for each title block whose capture areas differ.
 
 1. **Separate by sheet size first.** Open an A1 setup PDF, select **Use preview sheet size**, map it and **Save layout**. Repeat for A0. If Structural and Mechanical have the same field positions on a size, you can use one layout.
-2. **Identify same-size layouts.** In **Identify this layout**, add **Text in a mapped PDF area** and the exact printed label, such as STRUCTURAL or MECHANICAL. Use **Map an area** or copy a mapped field or another layout’s recognition area. You can also add a reliable filename prefix. All rules on that layout must match. Save the recognition rules, layout and profile.
+2. **Identify same-size layouts.** In **Identify this layout**, add **Text in a mapped PDF area** and the exact printed label, such as STRUCTURAL or MECHANICAL. Use **Map an area** or copy a mapped field or another layout’s recognition area. You can also add a reliable filename prefix. All rules on that layout must match. Save the recognition rules, layout and project.
 3. **Run Profile preflight.** Check for missing capture areas and competing rules. Add up to 12 sample PDFs and choose their expected layouts. Optionally test a known pass and fail. Samples use page 1 and do not change the drawing set. Full-set and sequence checks still run on the actual submission.
 4. **Handle uncertain sheets.** Review → Drawings shows **Needs layout** when the clues are unreadable, do not match or point to more than one layout. Expand the row for the expected/read values and recognition crop. Filter or select the sheets, choose a layout and **Assign and re-extract**.
 
@@ -23,11 +35,11 @@ Keep one project profile. Save a separate layout for each title block whose capt
 {img layout-preflight|Sample results explain the selected layout and show a known format failure and a no-match case.}
 
 # Drawing checks
-Checks determine which issues reviewers see. A new profile starts without checks unless you import a profile that already has them.
+Checks determine which issues reviewers see. A new project uses its chosen standards checks; project-only rules start blank.
 
 1. **Add a check.** Choose **Add check**, then a field and rule. Open **Help: masks and drawing codes** for examples. For drawing numbers or titles, choose **Build from examples**, paste up to 50 correct values (one per line), then choose **Build draft**. Review the draft before saving. **PDF page count → Is a single-sheet PDF** blocks multi-page PDFs at intake.
 2. **Test it.** Use **Run sample test** for a known bad value, **Test setup PDF** for the mapped setup sheet or **Test on extracted drawings** for the available set. Review failures and untested findings; an unmapped field or unverified reading is not a pass.
-3. **Save, then apply.** **Save check** updates the draft list. **Apply project rules** activates it. The button greys out as **Rules applied**. If a setting blocks Continue, the dialogue tells you what to fix. Use **Save profile** for a standalone file or **Publish to project folder** for a shared profile.
+3. **Save, then apply.** **Save check** updates the draft list. **Apply project rules** activates it. The button greys out as **Rules applied**. If a setting blocks Continue, the dialogue tells you what to fix. Use **Save project** for a standalone file or **Publish to project folder** for a shared profile.
 
 {img check-examples|Build from examples drafts the segments and separators. Each numbered card is one segment. In every card after the first, the outlined separator field controls the boundary immediately before it. Restrict a segment to observed codes or add ranges, suffixes and conditions.}
 {img rules-applied|The grey button means the workspace is using the current rules.}
@@ -40,7 +52,7 @@ Checks determine which issues reviewers see. A new profile starts without checks
 1. **Set the format.** In **Drawing checks → Add check → Revision → Revision format**, choose a fixed format or the field that holds the milestone or status. Enter the exact printed values that select each format.
 2. **Test a valid and invalid revision.** Pre-Final IFC: `0.1`, `0.10`; Final IFC onwards: `1`, `10`; Redline: `RL`, `RL1`. Values such as `0.01`, `01` and `RL01` fail. A blank or unrecognised stage is flagged, not guessed.
 3. **Add a sequence warning separately.** Choose **Warn if a revision was skipped**. A previous `0.1` and current `0.3` warn about `0.2`. It uses the previous drawing set or the previous row in mapped revision history. Without a reliable previous revision in the same format it is not checked, not a blocker.
-4. **Save check**, then **Apply project rules**. Save or publish the profile to reuse the rules.
+4. **Save check**, then **Apply project rules**. Save or publish the project to reuse the rules.
 
 {img revision-format|The actual Revision format editor, with the stage field and exact values that choose each scheme.}
 
@@ -140,7 +152,7 @@ Send one offline report rather than a spreadsheet and separate screenshots.
 # Compare
 Compare checks the submitted drawings against the mapped reference register. It is optional unless set to **Required for submission** in the project profile.
 
-1. **Map the register.** In **Drawing checks → Reference register**, choose Excel or CSV, map drawing number and other fields, then select **Use mapped register**. **Saved mapping** lists the file, sheet, rows, columns and scope. Choose whether register comparison is **Optional** or **Required for submission**, then save or publish the profile.
+1. **Map the register.** In **Drawing checks → Reference register**, choose Excel or CSV, map drawing number and other fields, then select **Use mapped register**. **Saved mapping** lists the file, sheet, rows, columns and scope. Choose whether register comparison is **Optional** or **Required for submission**, then save or publish the project.
 2. **Set the scope.** Optionally filter register rows by milestone or discipline. For a signed-in SharePoint or OneDrive link, download the workbook first and choose the saved file.
 3. **Find paired drawings.** **All PDFs** starts with the PDFs you extracted. Choose **Paired** to see every sheet paired to one unique register row. **All fields match** and **Field differences** split those pairs by the result of their mapped checks. Choose **Reference only** to see rows with no PDF in the set.
 4. **Inspect like-for-like values.** Select a drawing in the list. The panel beside it shows **Reference register** and **Extracted from PDF** side by side. Switch between **Differences only** and **All fields**. Click a PDF value to inspect it, then use **Back to comparison** to return to the same drawing and filters.
@@ -152,22 +164,22 @@ Compare checks the submitted drawings against the mapped reference register. It 
 
 
 # Optional: Set up the review team
-A solo profile can have no team. Set up a team before publishing when more than one person will review the drawings.
+A solo project can have no team. Set up a team before publishing when more than one person will review the drawings.
 
 1. Open **Project setup → Manage project → Team**. Add people once or use **Paste list**, then **Save team list**. Names from saved or imported profiles appear automatically. This reusable list is local to the browser.
-2. In **Profiles**, choose **Edit team** on the relevant profile. Set each person to **Reviewer**, **Lead reviewer**, or **Not assigned**. The same person can have a different role on another profile. Select **Save profile team**.
-3. Use **Save profile** in Project setup to export a portable JSON with the selected names, roles and layout settings. On another laptop, import it and check **Edit team**; you do not need to enter its people again.
+2. In **Projects**, choose **Edit team** on the relevant project. Set each person to **Reviewer**, **Lead reviewer**, or **Not assigned**. The same person can have a different role on another project. Select **Save project team**.
+3. Use **Save project** in Project setup to export a portable JSON with the selected names, roles and layout settings. On another laptop, import it and check **Edit team**; you do not need to enter its people again.
 4. A shared review copies the team when published. Later profile or directory edits do not silently change it. Names are self-declared and not Windows sign-in.
 
 {img directory|Reusable people in Manage project → Team.}
-{img team|Roles assigned specifically to the Riverside Works profile.}
+{img team|Roles assigned specifically to the Riverside Works project.}
 
 # Optional: Publish and assign
 Use an approved shared project folder. The same folder synchronises reviews; there is no manual merge step.
 
 1. **Prepare the drawing set.** Finish extraction, resolve file skips or explicitly exclude out-of-scope files, apply the rules and enter the expected PDF list. Put the original PDFs where reviewers can reach them.
 2. **Publish once.** In **Review → Share this review**, confirm the team. Choose the lead in **Publishing as** and select **Choose folder & publish**. Pick a dedicated empty folder on the approved share. At least one active lead is required; more than one is allowed.
-3. **Assign work.** In **Assignments**, search or filter by package, select drawings, choose the reviewer, then **Assign selected**. Reassignment keeps earlier decisions. Use **Team members** in the live review to update its roster or role settings without altering the reusable profile.
+3. **Assign work.** In **Assignments**, search or filter by package, select drawings, choose the reviewer, then **Assign selected**. Reassignment keeps earlier decisions. Use **Team members** in the live review to update its roster or role settings without altering the project setup.
 
 {img publish|Choose which Lead reviewer is publishing the session.}
 {img assign|A lead’s Assignments view, with drawings and the person assigned to each.}
@@ -183,14 +195,14 @@ Reviewers work from their assigned queue. Any active lead can finish and export,
 
 {img queue|A reviewer has a named My queue view and can refresh the shared folder.}
 
-> **HDR pilot:** Use the same build on two managed Edge laptops and the actual Windows share. Import the profile on laptop two, confirm roles carry across, try simultaneous saves, test reconnect/failed sync, and have a second lead finish after the publisher closes the app. Do not treat this pilot as formal sign-off.
+> **HDR pilot:** Use the same build on two managed Edge laptops and the actual Windows share. Open the project on laptop two, confirm roles carry across, try simultaneous saves, test reconnect/failed sync, and have a second lead finish after the publisher closes the app. Do not treat this pilot as formal sign-off.
 
 # Shared project and versioning
 The master folder is for DC Wizard records. Reference spreadsheets or online workbooks remain in their original location.
 
 1. **Publish the setup.** In Project setup, choose **Publish to project folder** and select a dedicated folder on the approved share. DC Wizard creates **Project Profile**, **Example Drawings**, **Issue Register** and **HTML Reports**. Give profile publishers and leads the required folder permissions.
-2. **Open the latest.** Select **Open shared project** or a shared recent profile. Choose **Start a new submission** and add only that submission’s PDFs. Reconnect the reference register through the existing Compare workflow. Set expected filenames before completion.
-3. **Keep a review pinned.** **Check for newer profile** checks the shared folder. Updating an in-progress solo review clears results and decisions, but keeps connected PDFs. For a shared review use a new published review to adopt changes. Save a backup before switching. Completed records keep their original profile version.
+2. **Open the latest.** Select **Open shared project** or a shared recent project. Choose **Start a new submission** and add only that submission’s PDFs. Reconnect the reference register through the existing Compare workflow. Set expected filenames before completion.
+3. **Keep a review pinned.** **Check for newer project setup** checks the shared folder. Updating an in-progress solo review clears results and decisions, but keeps connected PDFs. For a shared review use a new published review to adopt changes. Save a backup before switching. Completed records keep their original project and standards versions.
 4. **Reconnect if needed.** Reopen the project folder or select it when asked. An unavailable folder is not a verified latest version. If the setup example is missing, choose a replacement PDF in Project setup and republish.
 
 {img project-launch|DC Wizard opens on a project chooser, without loading the last drawing set automatically.}

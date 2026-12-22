@@ -70,7 +70,7 @@ function findBox(row, issue, check) {
   return row.template?.boxes?.[issue.field] ?? null;
 }
 
-export function makeQaReport({ rows, rules, coverage, expectedMissing = [], priorMissing = [], profile, exportedAt, getEvidence, audit = [], auditKey = () => '', comparison = null }) {
+export function makeQaReport({ rows, rules, coverage, expectedMissing = [], priorMissing = [], profile, standards, exportedAt, getEvidence, audit = [], auditKey = () => '', comparison = null }) {
   const selected = [...rows].sort((a,b) => compareReviewText(valueOf(a,'number') || a.input.name,valueOf(b,'number') || b.input.name) || a.number-b.number);
   const configured = rules.drawingChecks ?? [];
   const fieldLabels = new Map(labelById);
@@ -151,7 +151,7 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], prio
   // Prioritise unresolved failures before warnings/exceptions if large exports hit the evidence budget.
   captures.sort((a,b) => priority.indexOf(a.item.state)-priority.indexOf(b.item.state));
   const report={
-    profile:profile || 'Untitled drawing set', exportedAt:safeTime(exportedAt), stats, failingChecks,
+    profile:profile || 'Untitled drawing set', standards:standards?.name&&Number.isSafeInteger(standards.revision)?{name:String(standards.name).slice(0,80),revision:standards.revision,overrides:standards.overrides===true}:null, exportedAt:safeTime(exportedAt), stats, failingChecks,
     coverage:{
       pending:coverage.pending ?? 0, incomplete:Boolean(coverage.incomplete), label:string(coverage.label),
       items:(coverage.items ?? []).map(item => ({file:basename(item.file),page:item.page,stage:item.stage,reason:item.reason,excluded:Boolean(item.excluded),note:item.note})),

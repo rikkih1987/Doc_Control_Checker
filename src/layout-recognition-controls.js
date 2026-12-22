@@ -79,7 +79,7 @@ export function openLayoutRecognition({layout,layouts,hasSetup,loadPreview,save}
 }
 
 export function openProfilePreflight({report,layouts,rules,checkLabel,withSamples,onClose}) {
-  const {dialog,body,footer,status,close,show}=createManagementDialog('Profile preflight',
+  const {dialog,body,footer,status,close,show}=createManagementDialog('Project preflight',
     'Find mapping gaps and test layout selection on a few sample PDFs before running the full set. This does not change your review.','profile-preflight-dialog');
   const counts=el('p',!layouts.length?'No mapped layouts yet. Save a title block layout first.':
     `${amount(layouts.length,'layout')} · ${amount(rules.drawingChecks?.length??0,'applied check')} · ${report.missingCount} check/layout combinations need mapping`,'register-note');

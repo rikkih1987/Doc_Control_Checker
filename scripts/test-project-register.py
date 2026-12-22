@@ -56,6 +56,9 @@ init="""(() => {
     window.showDirectoryPicker=async()=>dir('/');
 })()"""
 profile['rules']['referenceComparisonMode']='required'
+profile['standardsProfile']={'type':'hdr-doc-control-standards','version':1,'id':'11111111-1111-4111-8111-111111111111',
+ 'revision':2,'name':'Riverside client standards','fields':[],
+ 'rules':{'drawingChecks':profile['rules']['drawingChecks'],'referenceComparisonMode':'required'}}
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('DCW_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
     ctx=browser.new_context(accept_downloads=True)
@@ -74,7 +77,7 @@ with sync_playwright() as p:
     first.locator('#import-profile').set_input_files(dict(name='project.profile.json',mimeType='application/json',buffer=json.dumps(profile).encode()))
     expect(first.locator('#profile-file')).to_contain_text('Riverside QA')
     first.locator('#publish-project-profile').click()
-    expect(first.locator('#status')).to_contain_text('Published profile v1')
+    expect(first.locator('#status')).to_contain_text('Published project setup v1')
     page=app()
     page.locator('#launch-shared').click()
     expect(page.locator('#profile-file')).to_contain_text('v1')
@@ -155,12 +158,14 @@ with sync_playwright() as p:
     with page.expect_download() as event: reg.get_by_role('button',name='Download final QA report').click()
     content=Path(event.value.path()).read_text()
     assert 'QA complete · not proof of issue' in content
+    assert 'Riverside client standards' in content
+    assert all(json.loads(v)['standardsProfile']['revision']==2 for k,v in fs.items() if k.startswith('/Issue Register/') and v)
     reg.get_by_role('button',name='Close dialog').click()
     # A second publisher may update the shared rules without repinning the first review.
     # A no-op publishing action must retain v1.
     first.locator('#step-template').click()
     first.locator('#publish-project-profile').click()
-    expect(first.locator('#status')).to_contain_text('Published profile v1')
+    expect(first.locator('#status')).to_contain_text('Published project setup v1')
     reread=app();reread.locator('#launch-shared').click()
     expect(reread.locator('#profile-file')).to_contain_text('v1')
     reread.locator('#open-issue-register').click()

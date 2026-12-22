@@ -27,7 +27,7 @@ function selectRole(member, change, {unassigned = false} = {}) {
 export function editTeamDirectory(directory, onSave, onClose) {
   return openListDialog({
     id:'team-directory-dialog', title:'Team',
-    description:'Names from your profiles appear here automatically. Add new people here and set their roles in each profile using Edit team.',
+    description:'Names from your projects appear here automatically. Add new people here and set their roles in each project using Edit team.',
     item:'Member', inputLabel:'Name', addEntryLabel:'Add member', columns:['Name','Status'], initial:directory,
     display:member => [member.name, member.archived ? 'Archived' : 'Available'],
     textOf:member => member.name, makeEntry:(name,old) => old ? {...old,name} : {id:newMemberId(),name},
@@ -49,7 +49,7 @@ export function editProfileTeam({name, roster, directory, onSave, onClose, onMan
   search.type = 'search'; search.placeholder = 'Find team members…'; search.setAttribute('aria-label','Search team members');
   const list = el('div','','management-table'), summary = el('span','','hint');
   const toolbar = el('div','','management-toolbar');
-  const allowedToClose = () => !saving && (!dirty() || window.confirm('Discard the unsaved profile team changes?'));
+  const allowedToClose = () => !saving && (!dirty() || window.confirm('Discard the unsaved project team changes?'));
   toolbar.append(search, ...(onManage ? [action('Manage team list', () => {
     if (!allowedToClose()) return;
     dialog.close('manage'); onManage();
@@ -58,7 +58,7 @@ export function editProfileTeam({name, roster, directory, onSave, onClose, onMan
   assignedFilter.append(new Option('All team members','all'),new Option('Assigned only','assigned'),new Option('Not assigned','unassigned'));
   toolbar.append(assignedFilter);
   const pageControls = el('div','','actions');
-  body.append(toolbar,list,pageControls,el('p','Names are self-declared. Add a Lead reviewer before publishing a shared review. A solo profile can have an empty team.','hint'));
+  body.append(toolbar,list,pageControls,el('p','Names are self-declared. Add a Lead reviewer before publishing a shared review. A solo project can have an empty team.','hint'));
   let page = 0, saving = false;
   function values() { return [...selected.values()]; }
   function dirty() { return JSON.stringify(values()) !== JSON.stringify([...original.values()]); }
@@ -67,7 +67,7 @@ export function editProfileTeam({name, roster, directory, onSave, onClose, onMan
       (assignedFilter.value === 'all' || (assignedFilter.value === 'assigned') === selected.has(person.id)));
     const pages = Math.max(1,Math.ceil(visible.length/30)); page = Math.min(page,pages-1);
     const table = el('table'), head = el('thead'), header = el('tr'), tbody = el('tbody');
-    header.append(el('th','Name'),el('th','Role in this profile'));
+    header.append(el('th','Name'),el('th','Role in this project'));
     head.append(header); table.append(head,tbody);
     for (const person of visible.slice(page*30,(page+1)*30)) {
       const row = el('tr'), role = el('td'), member = selected.get(person.id);
@@ -92,7 +92,7 @@ export function editProfileTeam({name, roster, directory, onSave, onClose, onMan
     summary.textContent = `${selected.size} assigned · ${count} lead ${count === 1 ? 'reviewer' : 'reviewers'}`;
   }
   const cancel = action('Cancel', () => dialog.dispatchEvent(new Event('cancel',{cancelable:true})));
-  const save = action('Save profile team', async () => {
+  const save = action('Save project team', async () => {
     if (saving) return;
     saving = true; body.inert = true; save.disabled = cancel.disabled = true; status.textContent = '';
     try {
@@ -113,7 +113,7 @@ export function editProfileTeam({name, roster, directory, onSave, onClose, onMan
 export function editLiveTeam({team, onSave, readOnly, publishing = false, onClose}) {
   return openListDialog({
     id:'team-members-dialog', title:publishing ? 'Team for this review' : 'Team members',
-    description:publishing ? 'Choose at least one Lead reviewer. These changes apply to this review only, not the profile.' :
+    description:publishing ? 'Choose at least one Lead reviewer. These changes apply to this review only, not the project.' :
       readOnly ? 'Names are self-declared. Only a Lead reviewer can edit the shared team.' :
         'Names are self-declared. Inactive members keep their history and assignments. Reassign their work in Review.',
     item:'Member', columns:['Name','Role','Status'], initial:team,

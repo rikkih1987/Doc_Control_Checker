@@ -49,3 +49,21 @@ export async function updateTeamDirectory(update) {
   }
   return directory;
 }
+
+export const readStandardsProfiles = () => operation('readonly', store => store.get('standards-profiles'));
+export async function updateStandardsProfiles(update) {
+  let next, error;
+  try {
+    await operation('readwrite', store => {
+      const request=store.get('standards-profiles');
+      request.onsuccess=()=>{
+        try {
+          next=update(Array.isArray(request.result)?request.result:[]);
+          store.put(next,'standards-profiles');
+        } catch(e) { error=e; store.transaction.abort(); }
+      };
+      return request;
+    });
+  } catch(e) { throw error??e; }
+  return next;
+}

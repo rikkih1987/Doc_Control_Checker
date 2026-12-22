@@ -4,7 +4,7 @@ import { draftFromExamples, exampleFields, exampleLines, maxExampleCount } from 
 import { revisionFormats, revisionFormatResult, revisionSequenceResult } from './revision-rules.js';
 import { editNumberSegments } from './number-format-editor.js';
 
-export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields, getRows, getLayouts, isBusy, changed, openMapping, canTestSetup, readSetup }) {
+export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields, getRows, getLayouts, isBusy, changed, openMapping, canTestSetup, readSetup, standardsMode = false }) {
   const byId = id => ui[`drawing-check-${id}`];
   const dialog = byId('dialog');
   const list = ui['extra-checks'];
@@ -57,7 +57,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     const body = table.createTBody();
     for (const { check, index } of visible) {
       const name = fields.get(check.field) ?? `${fieldName(check)} (unavailable)`;
-      const setup = !fields.has(check.field) ? 'Field unavailable' : drawingCheckSetup(check, getLayouts());
+      const setup = !fields.has(check.field) ? 'Field unavailable' : standardsMode ? '' : drawingCheckSetup(check, getLayouts());
       const note = testNotes.get(key(check));
       const status = cell('span', setup || note || 'Not tested', 'check-test-badge');
       status.dataset.kind = setup ? 'attention' : note ? 'tested' : 'neutral';
@@ -370,7 +370,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     if (draft.kind === 'titlePattern') parts.push(renderTitlePattern());
     if (draft.kind === 'revisionFormat') parts.push(renderRevisionFormat());
     if (draft.kind === 'revisionSequence') parts.push(cell('p', 'Compares against the matching drawing from the previous drawing set, or the previous row in mapped revision history if the latest row agrees with the title block. A gap within the same format warns; it does not block. If no comparison is possible, the check is not evaluated.', 'hint'));
-    const setup = drawingCheckSetup(draft, getLayouts());
+    const setup = standardsMode ? '' : drawingCheckSetup(draft, getLayouts());
     if (setup) {
       const hint = cell('div', '', 'check-mapping-note');
       hint.append(cell('strong', setup),
@@ -453,15 +453,16 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     });
     runPack.disabled = !draft.field || !getRows().length;
     testControls.push(runPack);
-    if (!getRows().length) testControls.push(cell('p', 'Extract drawings in Step 3 to test this rule on the drawing set.', 'hint'));
+    if (!getRows().length) testControls.push(cell('p', standardsMode ? 'Test the PDF-dependent rules after mapping fields in a project.' : 'Extract drawings in Step 3 to test this rule on the drawing set.', 'hint'));
     byId('test-controls').replaceChildren(...testControls);
   }
 
-  function open(at, duplicate = false, trigger = document.activeElement) {
+  function open(at, duplicate = false, trigger = document.activeElement, field = '') {
     if (isBusy() || dialog.open || ((at == null || duplicate) && getChecks().length >= 100)) return;
     const source = at == null ? null : getChecks()[at];
     index = duplicate ? null : at;
     draft = source ? structuredClone(source) : newDrawingCheck();
+    if (!source && field && labels().has(field)) {draft.field=field; if (['keyPlanPresence','northArrow'].includes(field)) draft.kind='exists';}
     original = JSON.stringify(draft);
     exampleText = '';
     maskHelp = makeMaskHelp();
@@ -533,6 +534,6 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     const edited = restoreIndex == null ? null : list.querySelector(`[data-check-edit="${restoreIndex}"]`);
     (edited ?? (restore?.isConnected ? restore : ui['add-check'])).focus();
   });
-  return { draw, clearTestNotes: () => testNotes.clear() };
+  return { draw, openForField: field => open(null,false,ui['add-check'],field), clearTestNotes: () => testNotes.clear() };
 }
 

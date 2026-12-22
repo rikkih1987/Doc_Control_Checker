@@ -16,17 +16,18 @@
     </header>
     <main>
       <section id="project-launch" class="panel project-launch" aria-labelledby="project-launch-title" hidden>
-        <h2 id="project-launch-title">Choose project profile</h2>
-        <p>Open the shared project folder for the latest published setup, or use a standalone profile.</p>
+        <h2 id="project-launch-title">Choose a project</h2>
+        <p>Open a project to load its standards, layout mappings and team, or create a project from a reusable standards profile.</p>
         <div class="actions">
           <button type="button" id="launch-shared" class="primary">Open shared project</button>
-          <button type="button" id="launch-new">New profile</button>
-          <button type="button" id="launch-import">Open profile file</button>
+          <button type="button" id="launch-new">Create project</button>
+          <button type="button" id="launch-import">Open project file</button>
+          <button type="button" id="launch-standards">Manage profiles</button>
           <button type="button" id="launch-backup">Open review backup</button>
           <button type="button" id="launch-resume" hidden>Resume last review</button>
           <button type="button" id="launch-shared-review">Open shared review</button>
         </div>
-        <label class="stack">Recent profiles<select id="launch-recent" aria-label="Recent profiles"><option value="">Choose a recent profile</option></select></label>
+        <label class="stack">Recent projects<select id="launch-recent" aria-label="Recent projects"><option value="">Choose a recent project</option></select></label>
       </section>
       <nav class="workflow" aria-label="Workflow">
         <div class="actions workflow-steps">
@@ -48,7 +49,7 @@
           <button id="clear-checkpoint" class="destructive-action" type="button">Discard checkpoint</button></div>
       </div>
       <div class="feedback">
-        <p id="status" class="status" role="status" aria-live="polite">Choose or create a project profile.</p>
+        <p id="status" class="status" role="status" aria-live="polite">Choose or create a project.</p>
         <progress id="progress" aria-label="Extraction progress" hidden></progress>
         <button id="review-loaded-batches" type="button" hidden>Review loaded drawings</button>
         <button id="stop-pdf-intake" type="button" hidden>Stop loading PDFs</button>
@@ -84,7 +85,7 @@
           <section id="files-panel">
             <h2 class="screen-heading">Add PDFs</h2>
             <h3 class="section-heading">Drawing set</h3>
-            <p id="single-page-pdf-note" class="hint" hidden>This profile requires one drawing per PDF. Multi-page PDFs are skipped and flagged below.</p>
+            <p id="single-page-pdf-note" class="hint" hidden>This project requires one drawing per PDF. Multi-page PDFs are skipped and flagged below.</p>
             <details class="section-card" id="extraction-performance">
               <summary class="section-heading">Extraction performance</summary>
               <label class="stack">OCR workers
@@ -98,7 +99,7 @@
             <div class="section-card">
               <p id="drawing-intake-summary" class="hint"></p>
               <button id="open-drawing-manager" class="selection-action" type="button">Manage drawings</button>
-              <button type="button" id="intake-profile-preflight">Profile preflight</button>
+              <button type="button" id="intake-profile-preflight">Project preflight</button>
             </div>
             <div hidden><div id="drawing-intake-pickers">
             <label class="drop-zone" id="drop-zone">
@@ -132,18 +133,24 @@
             </div>
             <div id="project-setup-controls">
               <section class="section-card" aria-labelledby="profile-heading">
-                <h3 id="profile-heading" class="section-heading">Project profile</h3>
-                <label class="stack">Choose profile<select id="saved-profiles" aria-label="Choose profile"></select></label>
+                <h3 id="profile-heading" class="section-heading">Project</h3>
+                <label class="stack">Choose project<select id="saved-profiles" aria-label="Choose project"></select></label>
                 <p class="hint" id="profile-file"></p>
                 <div class="actions">
-                  <button id="save-profile" class="save-action" type="button">Save profile</button>
+                  <button id="save-profile" class="save-action" type="button">Save project</button>
                   <button id="publish-project-profile" type="button">Publish to project folder</button>
                   <button id="connect-project-folder" type="button">Open shared project</button>
-                  <button id="check-project-version" type="button" hidden>Check for newer profile</button>
+                  <button id="check-project-version" type="button" hidden>Check for newer project setup</button>
                   <button id="start-new-submission" type="button" hidden>Start a new submission</button>
                   <button id="resume-project-checkpoint" type="button" hidden>Resume drawing set</button>
-                  <input id="import-profile" type="file" accept=".json" aria-label="Import project profile" hidden>
+                  <input id="import-profile" type="file" accept=".json" aria-label="Import project file" hidden>
                 </div>
+              </section>
+              <section class="section-card" aria-labelledby="standards-heading">
+                <h3 id="standards-heading" class="section-heading">Standards profile</h3>
+                <p id="standards-status" class="hint">Project-only rules. Choose a reusable standards profile if needed.</p>
+                <div class="actions"><button id="manage-standards" type="button">Manage profiles / apply standards</button></div>
+                <p class="hint">Changes to company standards never silently change an existing project or submission.</p>
               </section>
               <section class="section-card" aria-labelledby="review-team-heading">
                 <h3 class="section-heading" id="review-team-heading">Review team (optional)</h3>
@@ -152,7 +159,7 @@
               </section>
             </div>
             <div id="checks-need-profile" class="section-card" hidden>
-              <p class="hint">Choose or create a profile in Project setup before adding drawing checks.</p>
+              <p class="hint">Choose or create a project in Project setup before adding drawing checks.</p>
               <div class="actions"><button id="checks-open-setup" type="button">Go to Project setup</button></div>
             </div>
             <section id="extraction-settings" aria-labelledby="step-template">
@@ -177,7 +184,7 @@
               <p class="hint" id="template-size"></p>
               <div class="actions">
                 <button type="button" id="edit-layout-recognition" class="selection-action">Identify this layout</button>
-                <button type="button" id="open-profile-preflight">Profile preflight</button>
+                <button type="button" id="open-profile-preflight">Project preflight</button>
               </div>
               <p id="layout-recognition-status" class="hint"></p>
               <label class="stack">Expected printed sheet size<select id="sheet-format">
@@ -191,6 +198,7 @@
               <details class="section-card" open>
                 <summary class="section-heading">Mapped fields &amp; OCR</summary>
                 <div id="fields" class="fields"></div>
+                <p class="hint">QA check = used by an applied drawing rule (including dependent fields). Metadata = extracted for information, grouping or comparison; no drawing-check rule currently uses it. Metadata may still be required for Compare or submission records. Configure checks in Step 2.</p>
               </details>
               <details class="section-card">
                 <summary class="section-heading">Key plan &amp; north arrow</summary>
@@ -238,7 +246,7 @@
                       <option value="optional">Optional</option><option value="required">Required for submission</option>
                     </select>
                   </label>
-                  <p class="hint">If required, submitted drawings must match the mapped register before QA completion. Save or publish the profile to keep this setting.</p>
+                  <p class="hint">If required, submitted drawings must match the mapped register before QA completion. Save or publish the project to keep this setting.</p>
                   <div class="actions">
                     <label class="file-button selection-action">Choose reference register<input id="reference-file" type="file" accept=".xlsx,.csv" aria-label="Choose reference register"></label>
                     <button type="button" id="reference-link-setup">Use register link or path</button>
@@ -538,9 +546,10 @@
       </dialog>
       <dialog id="new-profile-dialog" aria-labelledby="new-profile-title">
         <form id="new-profile-form">
-          <h2 id="new-profile-title">New profile</h2>
-          <label class="stack">Profile name<input id="new-profile-name" maxlength="80" required></label>
-          <p class="hint">Choose a local or shared folder for the profile file.</p>
+          <h2 id="new-profile-title">Create project</h2>
+          <label class="stack">Project name<input id="new-profile-name" maxlength="80" required></label>
+          <label class="stack">Standards profile<select id="new-project-standards"><option value="">Build project-only rules</option></select></label>
+          <p class="hint">The project saves a copy of the selected standards. Layouts, packages, register and team are configured separately. Choose a save location for the project file.</p>
           <p id="new-profile-error" class="review" role="alert" hidden></p>
           <div class="actions editor-actions">
             <button type="submit" class="save-action" id="create-profile">Choose save location</button>
@@ -558,6 +567,8 @@
             <option value="text">Text or multiple lines</option><option value="line">Single line</option>
           </select></label>
           <label id="capture-read-mode-label" class="stack">Reading mode<select id="capture-read-mode"></select></label>
+          <p id="capture-purpose-note" class="hint"></p>
+          <button type="button" id="configure-field-check" hidden>Use in a drawing check</button>
           <p id="capture-editor-error" class="review" role="alert" hidden></p>
           <div class="actions editor-actions">
             <button type="submit" class="primary">Apply</button>

@@ -24,7 +24,7 @@
   function nodeOptions(target,list) {
     for(const [key,text] of list) $(target).add(new Option(text,key));
   }
-  $('report-meta').textContent=[report.profile,date(report.exportedAt)].filter(Boolean).join(' · ');
+  $('report-meta').textContent=[report.profile,report.standards?('Standards: '+report.standards.name+' v'+report.standards.revision+(report.standards.overrides?' (project overrides)':'')):'',date(report.exportedAt)].filter(Boolean).join(' · ');
   $('report-state').textContent=report.shared?.status || (report.coverage.incomplete || report.coverage.pending ? 'DRAFT · drawing processing incomplete' : 'QA snapshot');
   if (report.comparison && $('report-comparison')) {
     const item=report.comparison;
