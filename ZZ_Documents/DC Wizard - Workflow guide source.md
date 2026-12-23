@@ -15,7 +15,7 @@ Start with a project and a representative PDF. Project setup holds the selected 
 
 1. **Choose a project.** In the **Projects** card select **Open shared project**, **Create project**, **Open project file** or a recent project. **Standards profiles** is separate. A shared project reads the latest published setup; DC Wizard does not silently use a cached version. Under **Continue a review**, resume the last review or expand **More review options** to open a shared review or backup.
 2. **Open a setup drawing.** Choose **Choose setup PDF** and use a representative sheet. The setup drawing is for mapping; it is not automatically part of the drawing set.
-3. **Map the evidence.** Select **Set title block area** and drag around the block. Select each named field in **Mapped fields & OCR**, then draw a tight box around its value. Map drawing number, title, revision and status first. Pause over small text for a sharper magnifier. This does not change OCR. Add custom fields when needed.
+3. **Map the evidence.** Select **Set title block area** and drag around the block. Select each named field in **Mapped fields & OCR**, then draw a tight box around its value. Map drawing number, title, revision and status first. Pause over small text for a sharper magnifier. This does not change OCR. Use **Add field** at the top of **Mapped fields & OCR** to add custom fields.
 4. **Test and save.** Use **Test setup drawing** and check the values against the PDF. Correct the box or its reading mode if necessary. Save the layout and **Save project** to retain its mappings. Repeat for each materially different title block or orientation.
 
 {pair setup magnifier|Project setup and a PDF detail rendered directly in the magnifier when the pointer pauses.}

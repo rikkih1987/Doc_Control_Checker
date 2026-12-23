@@ -699,3 +699,7 @@ button.drawing-run-badge { background:#fceced; color:#922a3a; }
 .standards-selection-state[data-tone=active] { background:#e6f4ec; color:#005447; }
 .standards-library-heading { margin:.9rem 0 .35rem; font-size:1rem; }
 #standards-manager .actions button { white-space:normal; overflow-wrap:anywhere; }
+
+/* Add fields where the mapped field list is edited. */
+.mapped-fields-toolbar { gap:.5rem; margin:.45rem 0 .55rem; }
+.mapped-fields-toolbar .hint { flex:1 1 8rem; line-height:1.3; }

@@ -244,9 +244,12 @@
                 <button type="button" id="set-title-block" class="selection-action">Set title block area</button>
                 <button type="button" id="clear-title-block" class="destructive-action">Clear area</button>
               </div>
-              <div class="actions"><button type="button" id="add-capture-field">Add field</button></div>
-              <details class="section-card" open>
+              <details class="section-card" id="mapped-fields-ocr" open>
                 <summary class="section-heading">Mapped fields &amp; OCR</summary>
+                <div class="actions mapped-fields-toolbar">
+                  <button type="button" id="add-capture-field" class="primary">Add field</button>
+                  <span class="hint">Add or map a drawing field.</span>
+                </div>
                 <div id="fields" class="fields"></div>
                 <p class="hint">QA check = used by an applied drawing rule (including dependent fields). Metadata = extracted for information, grouping or comparison; no drawing-check rule currently uses it. Metadata may still be required for Compare or submission records. Configure checks in Step 2.</p>
               </details>
