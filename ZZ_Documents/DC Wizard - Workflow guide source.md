@@ -39,7 +39,7 @@ Keep one project. Save a separate layout for each title block whose capture area
 1. **Separate by size.** Add and map one layout for each sheet size or different field position. Save each layout.
 2. **Identify specialists.** For example, add Civils with a reliable `C-` filename prefix or an exact readable PDF label. Leave Default without recognition rules. It is used only after every compatible specialist is ruled out. Save the layouts and project.
 3. **Run Project preflight.** Check mapping gaps and competing rules. Test up to 12 example PDFs and their expected layouts or QA outcomes. Samples do not change the drawing set.
-4. **Review mixed drawings together.** Filter by **Title block layout**. **Unassigned** includes sheets with unreadable or ambiguous clues or no unique compatible layout. Expand the row to inspect evidence, then **Assign and re-extract** if needed.
+4. **Review mixed drawings together.** Click **Show unassigned drawings** to filter sheets whose layout cannot be recognised. Expand evidence, select drawings, choose the layout, then **Assign and re-extract**.
 
 {img layout-recognition|Recognition uses an independent mapped label area, read before selecting the title block. The same-sized layouts can reuse one box.}
 
@@ -99,7 +99,7 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 1. **Open Manage drawings.** Use **Choose PDFs**, drop files in or select **Pick folder**. Go straight to the folder of single sheets. Clear **Include subfolders** for a flat folder. Reopen the dialogue to add more without replacing your drawings.
 2. **Find and organise PDFs.** Search by filename, drawing number or package. Filter by status or package. Tick individual rows, use the page checkbox, or **Select all filtered**. Choose a package **From project rules** or enter a drawing-set label, then choose **Assign package**. Manual and automatic packages can coexist; neither is required. **Remove manual package** leaves automatic matches intact. **Remove selected PDFs** removes them from the set, not from disk.
 3. **Set the expected list if needed.** Choose **Done**, then open **Expected drawings**. Add filenames, **Paste list** or **Import CSV**, review the preview and choose **Save expected list**.
-4. **Extract the new sheets.** With automatic extraction off, choose **Extract drawing data** after PDFs connect. Only **Re-extract loaded sheets** reruns existing results. A single-sheet rule skips multi-page files.
+4. **Extract.** Choose **Extract drawing data** for new PDFs. **Re-extract loaded sheets** resets old decisions; Review shows refreshed rows as they finish. The single-sheet rule skips multi-page PDFs.
 
 **Review while loading:** **Start review while PDFs load** is on by default in Manage drawings. Untick to connect only. Select **Review loaded drawings** as soon as text results arrive. All native text is read before OCR or graphical checks. Draft reports remain provisional; final QA waits for the full set.
 
@@ -121,10 +121,10 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 1. **Review the fields that are ready.** Text is read first, including native package labels. If the layout is known, review text findings while OCR and graphical checks queue. Key plan and north arrow checks run only after the text pass. Partial sheets cannot be signed off.
 2. **Prioritise OCR** moves a matching filename, drawing number, or known package ahead of queued work. The text pass always finishes first. Required text fallback and graphical checks run before optional package OCR.
 3. **Extraction performance.** Choose 2/4/6 text workers (default 6), 1/2/3 independent PDF parsers (default 3), and 1/2 OCR workers (default 1). **OCR and graphical renders** reuses nearby same-resolution crops by default; choose **Render each crop separately** to compare a reading. The 256/512 MB memory cache lasts for the session. Optional **Local disk staging** copies verified connected PDFs into a private local scratch folder (4 GB maximum); shared reviews still use original drawing identities. Clear staging when finished; manually remove the named scratch folder after an unexpected close. **Download last run timings** separates PDF rendering, image preparation, OCR and graphical matching.
-4. **Finish or resume.** After stopping, use **Extract drawing data** to continue pending sheets. **Retry skipped extraction** is available when OCR actually failed. Keep the original PDFs if you save a review backup to resume later.
+4. **Finish or resume.** After stopping, use **Extract drawing data** for pending new sheets and **Retry skipped extraction** for unfinished re-extractions or failed reads. Old results cannot be approved as current. Keep the original PDFs if you save a review backup to resume later.
 
 {img ocr-workers|Worker counts and memory budget are remembered by this browser; disk staging is opt-in each session.}
-{img ocr-live|Text checks are reviewable while the OCR and graphical queue is processing.}
+{img ocr-live|Re-extraction allows Review of refreshed sheets while previous results stay hidden.}
 
 # Verify a field manually
 

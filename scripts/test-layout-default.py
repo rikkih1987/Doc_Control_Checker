@@ -62,6 +62,12 @@ with sync_playwright() as p:
     expect(rows.filter(has_text='C-002.pdf')).to_contain_text('Civils')
     expect(rows.filter(has_text='C-002.pdf')).to_contain_text('Passed')
     expect(rows.filter(has_text='X-003.pdf')).to_contain_text('Needs layout',timeout=90000)
+    expect(page.locator('#review-layout-attention-title')).to_contain_text('1 drawing needs a title block layout')
+    page.locator('#show-unassigned-layouts').click()
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text('X-003.pdf')
+    expect(page.locator('#review-template')).to_have_value('Unassigned')
+    page.locator('#review-template').select_option('')
     rows.filter(has_text='S-001.pdf').get_by_role('button',name='Show details',exact=False).click()
     expect(page.locator('.drawing-detail-row')).to_contain_text('Default layout selected')
     assert not errors,errors

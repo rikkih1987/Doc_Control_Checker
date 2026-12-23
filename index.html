@@ -390,6 +390,11 @@
             <div class="review-processing-copy" role="status"><span class="review-badge" data-kind="pending">↻ Processing</span> <span id="review-processing-detail">Review available drawings now. Results are provisional while processing continues.</span></div>
             <div class="actions"><button type="button" id="review-progress-open">Drawing progress</button><button type="button" id="review-prioritise-ocr" hidden>Prioritise OCR</button></div>
           </div>
+          <div id="review-layout-attention" class="register-note" hidden>
+            <strong id="review-layout-attention-title"></strong>
+            <p class="hint">Choose the correct layout, select the drawings and use Assign and re-extract.</p>
+            <button id="show-unassigned-layouts" type="button" class="selection-action">Show unassigned drawings</button>
+          </div>
           <div class="actions"><button type="button" id="review-package-lookalikes" hidden>Review possible package lookalikes</button></div>
           <p id="package-grouping-status" class="register-note hint" role="status" hidden>Package rules changed. In Step 2, choose Refresh package groups to regroup connected drawings without clearing reviews.</p>
           <details id="package-scan-issues" class="register-note" hidden>
