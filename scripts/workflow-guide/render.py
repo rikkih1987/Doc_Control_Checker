@@ -43,11 +43,6 @@ def paragraph(text,width,size=10.2,leading=15,tone=ink):
  return Paragraph(inline(text),ParagraphStyle('g',fontName='Body',fontSize=size,leading=leading,textColor=color(tone)))
 def para(x,y,text,width=usable,size=10.2,leading=15,tone=ink):
  p=paragraph(text,width,size,leading,tone);_,h=p.wrap(width,1000);p.drawOn(c,x,y-h);return y-h
-def button(x,top,txt,href):
- width=pdfmetrics.stringWidth(txt,'Bold',10.5)+30
- c.setFillColor(color(accent));c.roundRect(x,top-30,width,30,6,fill=1,stroke=0)
- word(x+15,top-19,txt,10.5,'Bold','#FFFFFF')
- c.linkURL(href,(x,top-30,x+width,top),relative=0)
 def callout(y,txt):
  p=paragraph(txt,usable-26,9.4,14);_,h=p.wrap(usable-26,1000)
  c.setFillColor(color(soft));c.roundRect(L,y-h-20,usable,h+20,7,fill=1,stroke=0)
@@ -157,7 +152,7 @@ c.setFillColor(color(dark));c.rect(0,H-218,W,218,fill=1,stroke=0)
 word(L,H-53,'HDR  /  DIGITAL DELIVERY',11,'Bold','#A2DCCB')
 word(L,H-112,'DC Wizard',48,'Bold','#FFFFFF')
 word(L,H-152,'Step-by-step visual guide',22,'Body','#E0F1EB')
-para(L,H-172,'Drawing quality checks, from project setup to QA completion.',usable,12,17,'#E0F1EB')
+para(L,H-172,'Open DC Wizard. Create a new project or open an existing one from the welcome screen.',usable,12,17,'#E0F1EB')
 word(L,H-247,'THE WORKFLOW AT A GLANCE',10,'Bold',accent)
 quick=[
  ('1','Open project','Choose your project and test the title block.',2),
@@ -177,20 +172,19 @@ for number,title,desc,idx in quick:
  c.linkRect('',f'p{idx}',(L,y-48,R,y),relative=0,thickness=0)
  y-=54
 y=callout(y-4,'**Already set up?** Start at Add PDFs. Reviewing with others? Open the shared review instead. Click any step above to jump to its instructions.')
-button(L,y-2,'Download a build','https://github.com/rikkih1987/Doc_Control_Checker/actions/workflows/standalone-html.yml')
-c.setFillColor(color(accent));c.roundRect(L+172,y-32,118,30,6,fill=1,stroke=0)
-word(L+187,y-21,'Find a topic',10.5,'Bold','#FFFFFF')
-c.linkRect('','contents',(L+172,y-32,L+290,y-2),relative=0,thickness=0)
+c.setFillColor(color(accent));c.roundRect(L,y-32,118,30,6,fill=1,stroke=0)
+word(L+15,y-21,'Find a topic',10.5,'Bold','#FFFFFF')
+c.linkRect('','contents',(L,y-32,L+118,y-2),relative=0,thickness=0)
 # Internal contents link rather than relying on an external navigation link.
 commit=json.loads((root/'build.json').read_text())['commit']
 today=datetime.now(UTC)
 date=f'{today.day} {today.strftime("%B %Y")}'
-word(L,61,f'Workflow build {commit} · {date} · Fictional sample data',8.2,'Body',muted)
+word(L,61,f'User guide · {date} · Fictional sample data',8.2,'Body',muted)
 chrome(1,total);c.showPage()
 c.bookmarkPage('contents');c.addOutlineEntry('Find a topic','contents')
 word(L,H-47,'QUICK REFERENCE',10,'Bold',accent)
 word(L,H-85,'Find a topic',31,'Bold')
-y=para(L,H-105,'Choose the latest successful build on main, download the DC Wizard artifact, unzip it and open **DC_Wizard.html** in desktop Edge. Use the same verified build across a team.',usable,10.5,15)-13
+y=para(L,H-105,'Open DC Wizard and choose the project you want to work on. Use this index to jump to any task. If your project is already set up, start at **Add PDFs** or join a shared review.',usable,10.5,15)-13
 groups=[('SET UP ONCE',0,9),('REVIEW EACH SUBMISSION',9,19),('SHARED PROJECTS AND COMPLETION',19,26)]
 for label,first,last in groups:
  word(L,y,label,9,'Bold',accent);y-=19
