@@ -1,4 +1,5 @@
 import { drawingNumberKey } from './drawing-identity.js';
+import { uncertainReading } from './ocr-review.js';
 import { canonical, fields, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 
 export const drawingOutcomes = {
@@ -58,14 +59,15 @@ function fieldEntries(row, reference, mapped, compare) {
       mode === 'exact' ? String : mode === 'compact' ? value => canonical(value).replace(/\s/g, '') : canonical;
     const a = normalise(expected);
     const b = normalise(extracted);
+    const uncertain=Boolean(evidenceField&&(uncertainReading(row,evidenceField)||row.pendingOcr?.includes(evidenceField)));
     let kind = 'unchecked';
-    if (compare && reference[id] !== undefined) {
+    if (compare && reference[id] !== undefined && !uncertain) {
       if (!a && !b) kind = 'blank';
       else if (!a) kind = 'referenceBlank';
       else if (!b) kind = 'pdfBlank';
       else kind = a === b ? 'match' : 'differs';
     }
-    return { id, label, kind, expected, extracted, evidenceField };
+    return { id, label, kind, expected, extracted, evidenceField, ...(uncertain?{uncertain:true}:{}) };
   });
 }
 
@@ -103,7 +105,10 @@ export function compareAgainstReference(rows, baseline, pending = 0, mapping, ex
   const add = (kind, row, reference, detail = '', candidates = [], referenceAmbiguous = false) => {
     const checks = fieldEntries(row, reference, mapped, kind === 'paired');
     const matched = checks.filter(check => check.kind === 'match').length;
-    if (kind === 'paired') kind = matched === checks.length ? 'complete' : 'partial';
+    if (kind === 'paired') {
+      kind=checks.some(check=>check.uncertain)?'review':matched===checks.length?'complete':'partial';
+      if(kind==='review')detail='One or more PDF readings require verification before comparison.';
+    }
     drawings.push({ kind, row, reference, number: row ? valueOf(row, 'number') : reference?.number ?? '',
       checks, matched, detail, candidates, referenceAmbiguous });
   };
@@ -114,9 +119,9 @@ export function compareAgainstReference(rows, baseline, pending = 0, mapping, ex
       add('review', row, null, `Extraction failed: ${row.error}`);
       continue;
     }
-    if (!number) {
+    if (!number || uncertainReading(row,'number') || row.pendingOcr?.includes('number')) {
       unidentified++;
-      add('review', row, null, 'Drawing number unread. Check the drawing number in Step 4.');
+      add('review', row, null, 'Drawing number unread or unverified. Check the drawing number in Step 4.');
       continue;
     }
     const group = current.get(number) ?? [];

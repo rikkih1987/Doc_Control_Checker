@@ -38,12 +38,24 @@ Keep one project. Save a separate layout for each title block whose capture area
 
 1. **Separate by size.** Add and map one layout for each sheet size or different field position. Save each layout.
 2. **Identify specialists.** For example, add Civils with a reliable `C-` filename prefix or an exact readable PDF label. Leave Default without recognition rules. It is used only after every compatible specialist is ruled out. Save the layouts and project.
-3. **Run Project preflight.** Check mapping gaps and competing rules. Test up to 12 example PDFs and their expected layouts or QA outcomes. Samples do not change the drawing set.
-4. **Review mixed drawings together.** Click **Show unassigned drawings** to filter sheets whose layout cannot be recognised. Expand evidence, select drawings, choose the layout, then **Assign and re-extract**.
+3. **Run Project preflight.** Saved setup PDFs are checked automatically. See the next page for readiness and also try up to 12 additional sample PDFs.
+4. **Review mixed drawings together.** Click **Show unassigned drawings** to filter sheets whose layout cannot be recognised. Expand evidence, select drawings, choose the layout, then **Assign and re-extract**. Manual choices stay with the exact PDF page for this submission.
 
 {img layout-recognition|Recognition uses an independent mapped label area, read before selecting the title block. The same-sized layouts can reuse one box.}
 
 {img layout-preflight|Sample results show that the same-size Default and Civils layouts select their own mapped fields.}
+
+# Check layout readiness
+Use Project preflight before loading hundreds or thousands of PDFs.
+
+1. **Open Project preflight.** Each saved PDF and selected page is tested automatically without adding drawings to the submission.
+2. **Read the status.** Ready means the expected layout and required native readings were found. Verify readings means inspect uncertain values. Missing or unreadable PDFs and mapping gaps need attention. Expand rows for field sources; sample QA outcomes are separate.
+3. **Correct and retest.** Fix the example PDF or capture boxes and save. Select Test saved setup PDFs again. Try a known good and bad sample to test project rules.
+4. **Remember manual choices.** Assign and re-extract saves the layout for that PDF page. Sheet review → Title block layout → Use automatic layout recognition resets it. A corrected PDF or new submission is assessed independently.
+
+{img setup-readiness|Automatic readiness evaluates every saved layout, with explicit status for missing and unreadable examples.}
+
+{img manual-layout|The sheet inspector identifies the remembered manual layout and lets you return to automatic recognition.}
 
 # Drawing checks
 Checks determine which issues reviewers see. A new project uses its chosen standards checks; project-only rules start blank.
@@ -128,12 +140,12 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 
 # Verify a field manually
 
-1. **Open the field that is waiting.** In **Review → Drawings**, select **Waiting for OCR** in the field cell, or expand the row and choose **Verify manually**. The **Quick review** drawing card also offers verification for waiting fields. This also works for a fully scanned sheet once its title-block layout is known.
+1. **Open the field that needs verification.** Select Waiting for OCR or expand a conflicting reading in Review → Drawings and choose **Verify manually**. The tool never chooses an OCR value just because it passes QA. Competing plausible readings are shown together.
 2. **Read the mapped PDF crop.** Enter the printed value and your name, or explicitly tick **Confirm the field is blank on the drawing**. Choose **Verify value**. For revision history, enter the latest printed revision and, if visible, its predecessor.
-3. **Check the result separately.** Manual verification records the value, reviewer and time. It replaces OCR for that field, not the drawing rules. The check can still fail. Other unread fields remain queued, and any OCR already running cannot overwrite the verified value.
+3. **Check the result separately.** A conflicting QA reading cannot pass until verified. Verification records the value, alternatives, reviewer and time. The field can still fail its actual drawing rule. Waiting OCR cannot overwrite verified values.
 4. **Keep the record.** Save a review backup if you need to resume later. In the HTML QA report, open **Manually verified fields** to see the recorded details for the drawing.
 
-{img manual-ocr|Read the actual PDF crop, enter the value and record who verified it.}
+{img reading-conflict|Read the actual PDF crop, compare the competing native and SHX readings, and record the printed value and reviewer.}
 
 # Review
 Quick review uses your selection or filters, not just the current page.
@@ -172,18 +184,29 @@ Send one offline report rather than a spreadsheet and separate screenshots.
 > An HTML report is read-only. Shared drafts and verified final reports are labelled. Missing crops never hide the check result.
 
 # Compare
-Compare checks the submitted drawings against the mapped reference register. It is optional unless set to **Required for submission** in the project profile.
+The **Reference register** tab within Compare checks submitted drawings against a mapped register. Optional unless set to **Required for submission** in project rules.
 
-1. **Map the register.** In **Drawing checks → Reference register**, choose Excel or CSV, map drawing number and other fields, then select **Use mapped register**. **Saved mapping** lists the file, sheet, rows, columns and scope. Choose whether register comparison is **Optional** or **Required for submission**, then save or publish the project.
-2. **Set the scope.** Optionally filter register rows by milestone or discipline. For a signed-in SharePoint or OneDrive link, download the workbook first and choose the saved file.
-3. **Find paired drawings.** **All PDFs** starts with the PDFs you extracted. Choose **Paired** to see every sheet paired to one unique register row. **All fields match** and **Field differences** split those pairs by the result of their mapped checks. Choose **Reference only** to see rows with no PDF in the set.
-4. **Inspect like-for-like values.** Select a drawing in the list. The panel beside it shows **Reference register** and **Extracted from PDF** side by side. Switch between **Differences only** and **All fields**. Click a PDF value to inspect it, then use **Back to comparison** to return to the same drawing and filters.
-5. **Investigate unpaired drawings.** **No match** means no matching register row; its fields are **Not compared**; **Needs review** includes duplicates or unread drawing numbers. When nothing pairs, **Check what DC Wizard read** samples both sides. Check the mapped worksheet, number column, rows and scope. Similar numbers are suggestions only. Use **Export comparison Excel** to export the comparison.
+1. **Map the register.** In Drawing checks → Reference register choose Excel or CSV; map worksheet, rows, drawing number and fields. Use mapped register. Saved mapping shows the source, scope and mappings. Set Optional or Required for submission, then save or publish.
+2. **Find paired drawings.** All PDFs lists the extracted set. Paired shows unique register matches; All fields match and Field differences split them. Reference only shows rows with no submitted PDF.
+3. **Inspect values.** Select a drawing and compare Reference register with Extracted from PDF. Switch between Differences only and All fields. Click a PDF value to inspect it; Back to comparison retains your selection.
+4. **Investigate unpaired drawings.** No match means fields are not compared. Needs review includes duplicate or unverified numbers/readings. Check what DC Wizard read samples both sides, including mapped columns and scope. Use Export comparison Excel if needed.
 
 {img compare|Select a paired drawing on the left. Here Revision is P02 in the register and P01 on the PDF.}
 
 > **Vandelay:** A prepared issue-register export can support membership checks. This is not a live DDI status audit or a combined PDF index check.
 
+
+# Compare previous submissions
+This optional Compare tab uses the verified central Issue Register. It does not carry forward previous QA approvals.
+
+1. Open a published project and start the current submission. Extract the new drawing set and resolve unidentified numbers.
+2. Choose **Compare → Previous submission**. Select **Load / refresh completed submissions**, then choose the completed QA record to compare against.
+3. Filter **New drawing**, **Revised**, **Unchanged**, **Same revision · PDF changed**, **Missing from current set**, or **Needs review**. Pairings use drawing numbers. A missing result is provisional while identities or intake are incomplete; partial submissions can intentionally omit sheets.
+4. Select a drawing to see previous/current revision, comparable mapped fields and PDF identity. A changed SHA-256 hash proves the PDF bytes changed, not that its design or graphical content changed. For visual evidence, use the existing Compare previous PDFs option in Review. Export comparison CSV if needed.
+
+{img previous-submission|The new Previous submission tab separates current and historical drawings and records the reason for each outcome.}
+
+> Reference register comparison remains a separate tab. A new submission starts fresh; previous completion is a comparison baseline only.
 
 # Corrected drawings
 Keep the submission intact when the design team returns corrected PDFs.

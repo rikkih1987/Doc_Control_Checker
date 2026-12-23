@@ -1,4 +1,5 @@
-import { checkDependencies, ocrDependencyState } from './ocr-review.js';
+import { checkDependencies, mappedReading, ocrDependencyState, uncertainReading } from './ocr-review.js';
+import { readingConflictText } from './ocr-evidence.js';
 import { parseDrawingPackages } from './drawing-packages.js';
 import { canonical, drawingNumberKey } from './drawing-identity.js';
 import { numberSegmentIssue, parseNumberSegments } from './number-format.js';
@@ -277,7 +278,7 @@ export function checkConfiguredDrawings(rows, rules, { only, annotate = false, p
   const counts = new Map();
   if (checks.some(check => check.kind === 'unique')) {
     for (const row of rows) {
-      if (row.error) continue;
+      if (row.error || uncertainReading(row,'number')) continue;
       const key = drawingNumberKey(valueOf(row, 'number'));
       if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
     }
@@ -300,7 +301,7 @@ export function checkConfiguredDrawings(rows, rules, { only, annotate = false, p
         { id: check.field, label: check.field.slice(7), value: '' };
       const group = `${label} · ${checkKinds[check.kind]}`;
       const readState = drawingCheckReadState(check,row,sources);
-      if (readState) return readState.pending ? [] : [stamp({field:readState.id,group,text:'Not checked. '+readState.reason,blocking:false})];
+      if (readState) return readState.pending ? [] : [stamp({field:readState.id,group,text:'Not checked. '+readState.reason,blocking:Boolean(readState.blocking)})];
       if (check.kind === 'filenameComposition') {
         if (row.input.pages !== 1) return [];
         const result = filenameComposition(row, check);
@@ -347,6 +348,7 @@ export function checkRegister(rows, rules, baseline, previousPack) {
   const prior = new Map((baseline ?? []).map(row => [canonical(row.number), row]));
   const configured = checkConfiguredDrawings(rows, rules, {annotate:true, previousByNumber:prior});
   const seen = new Set();
+  const requiredReads=new Set(['number','revision',...(rules.drawingChecks??[]).flatMap(checkDependencies)]);
   for (const [index, row] of rows.entries()) {
     const issues = [...configured[index]];
     const flag = (field, text, group, blocking = true) => issues.push({ field, text, group, blocking });
@@ -354,16 +356,19 @@ export function checkRegister(rows, rules, baseline, previousPack) {
     if (row.templateWarning) flag('', row.templateWarning, 'Title block layout');
     for (const field of reviewFields(row.template)) {
       const source = row.values[field.id];
-      if (source?.review && source.override === undefined) flag(field.id, `Check ${field.label.toLowerCase()} from ${source.source}.`, `${field.label} extraction review`, false);
+      if (uncertainReading(row,field.id)) flag(field.id,`Conflicting extracted readings: ${readingConflictText(source)}. Verify the PDF value before accepting it.`,`${field.label} reading conflict`,requiredReads.has(ruleFieldKey(field)));
+      else if (source?.review && source.override === undefined) flag(field.id, `Check ${field.label.toLowerCase()} from ${source.source}.`, `${field.label} extraction review`, false);
     }
     const history = row.history;
     // Historical phrase metadata may remain in a saved session; package classification never creates issues.
-    const number = canonical(valueOf(row, 'number'));
-    if (history?.source?.startsWith('OCR ·')) flag('history', 'Check the revision history read by OCR.', 'Revision history extraction review', false);
+    const number = uncertainReading(row,'number')?'':canonical(valueOf(row, 'number'));
+    if (uncertainReading(row,'history')) flag('history','Conflicting revision history readings: '+readingConflictText(history)+'. Verify the printed revision.','Revision history reading conflict',requiredReads.has('history'));
+    else if (history?.source?.startsWith('OCR ·')) flag('history', 'Check the revision history read by OCR.', 'Revision history extraction review', false);
+    if(uncertainReading(row,'sheetSize'))flag('sheetSize','Conflicting printed size readings: '+readingConflictText(mappedReading(row,'sheetSize'))+'. Verify the printed size.','Printed sheet size reading conflict',requiredReads.has('sheetSize'));
     const previous = prior.get(number);
-    const changes = previous ? ['revision', 'title', 'status'].filter(id => previous[id] !== undefined &&
+    const changes = previous ? ['revision', 'title', 'status'].filter(id => !uncertainReading(row,id) && previous[id] !== undefined &&
       canonical(previous[id]) !== canonical(valueOf(row, id))) : [];
-    row.comparison = !baseline || !number || row.pendingOcr?.length ? '' : !previous ? (previousPack?.ambiguous.has(number) || previousPack?.unread ? 'Prior match uncertain' : 'New') : changes.includes('revision') ? 'Revised'
+    row.comparison = !baseline || !number || row.pendingOcr?.length || ['revision','title','status'].some(id=>uncertainReading(row,id)) ? '' : !previous ? (previousPack?.ambiguous.has(number) || previousPack?.unread ? 'Prior match uncertain' : 'New') : changes.includes('revision') ? 'Revised'
       : changes.length ? (previous.revision === undefined ? 'Changed' : 'Changed without revision') : 'Unchanged';
     if (number) seen.add(number);
     if (row.comparison === 'Changed without revision') {

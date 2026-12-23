@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { captureFields, parseRules } from '../src/checks.js';
-import { profilePreflight } from '../src/profile-preflight.js';
+import { profilePreflight, setupFieldReadiness } from '../src/profile-preflight.js';
 const box={x:.1,y:.2,width:.2,height:.15}, otherBox={...box,x:.5};
 const firstMilestone='field-11111111-1111-4111-8111-111111111111', secondMilestone='field-22222222-2222-4222-8222-222222222222';
 const layout=(name,options={})=>({name,boxes:{},fields:captureFields,...options});
@@ -51,4 +51,31 @@ test('different page sizes or orientations are not same-size recognition risks',
   const b=layout('A0',{sheetFormat:'A0'});
   const c=layout('Portrait',{size:{width:594,height:841},sheetFormat:'A1'});
   assert.deepEqual(profilePreflight([a,b,c]).recognitionRisks,[]);
+});
+
+
+test('setup readiness tests distinct applied dependencies, including set-wide unique number',()=>{
+  const a=layout('A1',{boxes:{number:box,title:box,[firstMilestone]:box},
+    fields:[...captureFields,{id:firstMilestone,label:'Milestone'}]});
+  const rules=parse([{field:'number',kind:'unique'},{field:'title',kind:'required'},
+    {field:'filename',kind:'filenameComposition',filenameParts:[{field:'number'},{field:'custom:MILESTONE',separator:'-'}]}]);
+  const row={template:a,input:{name:'S-01.pdf',pages:1},values:{
+    number:{value:'S-01',source:'PDF text'},
+    title:{value:'',source:'PDF text missing'},
+    [firstMilestone]:{value:'PRE-IFC',source:'OCR · 85%',review:true}}};
+  assert.deepEqual(setupFieldReadiness(a,rules,row).map(field=>[field.key,field.state]),
+    [['number','readable'],['title','missing'],['filename','readable'],['custom:MILESTONE','verify']]);
+  assert.deepEqual(setupFieldReadiness(a,rules,{...row,template:layout('B')}),[]);
+  const noBoxes=layout('A1');
+  assert.equal(setupFieldReadiness(noBoxes,rules,{...row,template:noBoxes})[0].state,'missing');
+});
+test('setup readiness distinguishes PDF metadata, revision and graphical reads',()=>{
+  const a=layout('A1',{boxes:{history:box,sheetSize:box,keyPlanPresence:box},
+    presenceReferences:{keyPlanPresence:'reference'}});
+  const rules=parse([{field:'pdfPages',kind:'singlePage'},{field:'pdfSize',kind:'required'},
+    {field:'sheetSize',kind:'printedSize'},{field:'history',kind:'required'},{field:'keyPlanPresence',kind:'exists'}]);
+  const row={template:a,input:{name:'test.pdf',pages:1},values:{},sheetSize:{pdf:{width:841,height:594},printed:{code:'A1',source:'PDF text'}},
+    presence:{keyPlanPresence:{status:'uncertain'}},history:{source:'OCR could not read a revision row'}};
+  assert.deepEqual(setupFieldReadiness(a,rules,row).map(field=>[field.key,field.state]),
+    [['pdfPages','readable'],['pdfSize','readable'],['sheetSize','readable'],['history','missing'],['keyPlanPresence','verify']]);
 });

@@ -390,3 +390,17 @@ test('any active reviewer can publish, including a member with a historical revi
   assert.ok(pack.team.every(member=>member.role==='reviewer'));
   await assert.rejects(publishSharedReview(new Directory(),{snapshot,publisher:'review-sam',team:roles.map(member=>member.id==='review-sam'?{...member,active:false}:member)}),/valid publishing reviewer/);
 });
+
+test('explicit verification metadata is preserved across competing reviewers and conflict resolution', async()=>{
+  const {folder,other,pack}=await fixture();
+  const verify=(actor,value)=>({kind:'correction',actor,sheetKey:a,issueKey:'field:revision',correction:{field:'revision',value,verify:true}});
+  await Promise.all([writeSharedReviewEvent(folder,pack,verify('Alex','P01')),writeSharedReviewEvent(other,pack,verify('Priya','P02'))]);
+  const state=await readSharedReview(folder,{verify:true});
+  assert.equal(state.conflicts.length,1);
+  assert.equal(state.corrections[sharedDecisionKey(a,'field:revision')],undefined);
+  await writeSharedReviewEvent(folder,pack,{...verify('Rikki','P01'),resolve:state.conflicts[0].events.map(event=>event.id)});
+  const second=await readSharedReview(other,{verify:true});
+  assert.equal(second.conflicts.length,0);
+  assert.equal(second.corrections[sharedDecisionKey(a,'field:revision')].correction.verify,true);
+  assert.equal(second.corrections[sharedDecisionKey(a,'field:revision')].correction.value,'P01');
+});

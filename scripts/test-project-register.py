@@ -228,6 +228,46 @@ with sync_playwright() as p:
     assert not any(k.startswith('/local-scratch/') for k in fs)
     assert sum(bool(v) for k,v in fs.items() if k.startswith('/Issue Register/'))==2
 
+
+    # Central completed-submission baseline remains separate from the required
+    # register and works against a fresh drawing set with no carried decisions.
+    page.locator('#step-compare').click()
+    page.locator('#compare-previous-tab').click()
+    page.locator('#load-previous-submissions').click()
+    pick=page.locator('#previous-submission-picker')
+    expect(pick.locator('option').filter(has_text='Structures 01')).to_have_count(1,timeout=30000)
+    prior=pick.locator('option').filter(has_text='Structures 01').get_attribute('value')
+    pick.select_option(prior)
+    expect(page.locator('#previous-submission-rows')).to_contain_text('Unchanged')
+    expect(page.locator('#previous-submission-details')).to_contain_text('Identical recorded PDF SHA-256 hash and page')
+    page.locator('#compare-reference-tab').click()
+    expect(page.locator('#compare-policy-status')).to_contain_text('All submitted drawings match')
+
+    fresh=app()
+    fresh.locator('#launch-shared').click()
+    expect(fresh.locator('#profile-file')).to_contain_text('v1')
+    fresh.locator('#start-new-submission').click()
+    fresh.locator('#open-drawing-manager').click()
+    fresh.locator('#extract-in-batches').uncheck()
+    fresh.locator('#files').set_input_files(pdf('A-003.pdf','A-003','P01'))
+    expect(fresh.locator('#drawing-manager').get_by_text('1 PDF connected',exact=False)).to_be_visible()
+    fresh.locator('#drawing-manager').get_by_role('button',name='Done',exact=True).click()
+    fresh.locator('#scan').click()
+    expect(fresh.locator('#results-summary')).to_contain_text('1 sheet',timeout=30000)
+    fresh.locator('#step-compare').click()
+    fresh.locator('#compare-previous-tab').click()
+    expect(fresh.locator('#previous-submission-results')).not_to_be_visible()
+    fresh.locator('#load-previous-submissions').click()
+    expect(fresh.locator('#previous-submission-picker option').filter(has_text='Structures 01')).to_have_count(1)
+    fresh.locator('#previous-submission-picker').select_option(prior)
+    expect(fresh.locator('#previous-submission-rows')).to_contain_text('New drawing')
+    expect(fresh.locator('#previous-submission-rows')).to_contain_text('Missing from current set')
+    if os.environ.get('DCW_GUIDE_WORK'):
+        fresh.locator('#compare-panel').screenshot(path=shots/'previous-submission.jpg',type='jpeg',quality=90)
+    fresh.locator('#compare-reference-tab').click()
+    expect(fresh.locator('#compare-policy-status')).to_contain_text('Required')
+    assert sum(bool(v) for k,v in fs.items() if k.startswith('/Issue Register/'))==2
+
     assert not errors,errors
     ctx.close();browser.close()
     print('Shared profile, Compare freshness, fail/retry, idempotency, register and final report passed.')

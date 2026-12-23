@@ -122,7 +122,9 @@ function validateEvent(pack, context, event) {
   if (event.kind === 'correction') {
     const correction = event.correction;
     if (!object(correction) || !limit(correction.field, 160) || !correction.field ||
-        event.issueKey !== `field:${correction.field}` || !limit(correction.value, 4000)) return 'Invalid field correction.';
+        event.issueKey !== `field:${correction.field}` || !limit(correction.value, 4000) ||
+        (correction.verify!==undefined&&correction.verify!==true) ||
+        (correction.previousRevision!==undefined&&(!correction.verify||correction.field!=='history'||!limit(correction.previousRevision,120)))) return 'Invalid field correction.';
     return '';
   }
   if (!object(event.decision) || !outcomes.has(event.decision.outcome) || !limit(event.decision.reason, 1000) ||
@@ -585,7 +587,8 @@ function prepareEvent(current, expectedPack, action, context, seenByDrawing) {
     }
     else {
       event.issueKey = action.issueKey;
-      if (event.kind === 'correction') event.correction = { field: action.correction?.field, value: action.correction?.value };
+      if (event.kind === 'correction') event.correction = { field: action.correction?.field, value: action.correction?.value,
+        ...(action.correction?.verify===true?{verify:true,...(action.correction.field==='history'?{previousRevision:action.correction.previousRevision??''}:{})}:{}) };
       else event.decision = { outcome: event.kind === 'return' ? 'return' : action.decision?.outcome, reason: action.decision?.reason ?? '' };
     }
   }

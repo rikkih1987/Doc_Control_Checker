@@ -78,9 +78,9 @@ export function openLayoutRecognition({layout,layouts,hasSetup,loadPreview,save}
   draw();show();
 }
 
-export function openProfilePreflight({report,layouts,rules,checkLabel,withSamples,onClose}) {
+export function openProfilePreflight({report,layouts,rules,checkLabel,withSamples,onClose,savedSamples=[]}) {
   const {dialog,body,footer,status,close,show}=createManagementDialog('Project preflight',
-    'Find mapping gaps and test layout selection on a few sample PDFs before running the full set. This does not change your review.','profile-preflight-dialog');
+    'Automatically check your saved setup PDFs and find mapping gaps before running the set. This does not change your review.','profile-preflight-dialog');
   const counts=el('p',!layouts.length?'No mapped layouts yet. Save a title block layout first.':
     `${amount(layouts.length,'layout')} · ${amount(rules.drawingChecks?.length??0,'applied check')} · ${report.missingCount} check/layout combinations need mapping`,'register-note');
   counts.id='profile-preflight-summary';
@@ -114,9 +114,79 @@ export function openProfilePreflight({report,layouts,rules,checkLabel,withSample
   outputs.setAttribute('aria-live','polite');
   let list=[],running=false;
   const controller=new AbortController();
+  const setup=el('section','','preflight-sample-settings');
+  setup.append(el('h3','Saved setup PDF readiness'),
+    el('p','Each current layout is tested using its saved setup PDF and page. Readiness checks automatic layout selection and required readings; the sample QA result is separate. Inspect OCR values before trusting them.','hint'));
+  const readinessSummary=el('p','','hint');readinessSummary.id='preflight-setup-summary';readinessSummary.setAttribute('aria-live','polite');
+  const readinessList=el('div','','preflight-sample-results');readinessList.id='preflight-setup-results';
+  const readiness=new Map();
+  const display={
+    waiting:['– Waiting','neutral'], checking:['Checking…','neutral'],
+    missing:['! Missing setup PDF','warning'], unreadable:['! Unreadable setup PDF','warning'],
+    attention:['! Needs attention','warning'], verify:['! Verify readings','warning'],
+    ready:['✓ Ready','pass'], 'no-checks':['Layout detected · no applied checks','neutral'],
+  };
+  function drawReadiness() {
+    const results=savedSamples.map(sample=>readiness.get(sample.layout)??{
+      expected:sample.layout,name:sample.name,page:sample.page,
+      readiness:sample.attachment?'waiting':'missing',
+      reason:sample.example?'Saved example PDF unavailable. Reconnect or reattach it.':'No setup PDF saved. Attach one in Project setup.'
+    });
+    const checked=results.filter(item=>!['waiting','checking'].includes(item.readiness)).length;
+    const ready=results.filter(item=>item.readiness==='ready').length;
+    const noChecks=results.filter(item=>item.readiness==='no-checks').length;
+    readinessSummary.textContent=results.length
+      ? checked+' of '+results.length+' assessed · '+ready+' ready'+(noChecks?' · '+noChecks+' with no applied checks':'')+
+        (checked-ready-noChecks?' · '+(checked-ready-noChecks)+' need attention':'')
+      : 'No mapped layouts to test.';
+    const opened=new Set([...readinessList.querySelectorAll('details[open]')].map(card=>card.dataset.setupLayout));
+    readinessList.replaceChildren(...results.map(item=>{
+      const card=el('details','','section-card');card.dataset.setupLayout=item.expected;card.dataset.readiness=item.readiness;
+      card.open=opened.has(item.expected);
+      const [label,kind]=display[item.readiness]??display.attention;
+      const summary=el('summary');const badge=el('span',label,'review-badge');badge.dataset.kind=kind;
+      summary.append(el('strong',item.expected),document.createTextNode(' · '),badge);card.append(summary);
+      if(item.name)card.append(el('p',item.name+' · Page '+item.page,'hint'));
+      if(item.layout)card.append(el('p','Layout selected: '+item.layout));
+      if(item.reason&&item.readiness!=='waiting'&&item.readiness!=='checking')card.append(el('p',item.reason,'hint'));
+      if(item.qa)card.append(el('p','Sample drawing checks: '+item.qa+'.'));
+      if(item.fields?.length){
+        const fields=el('ul');
+        for(const field of item.fields){
+          const mark=field.state==='readable'?'Readable':field.state==='verify'?'Verify':'Not ready';
+          fields.append(el('li',field.label+': '+mark+(field.value?' · '+field.value:'')+(field.source?' · '+field.source:'')+(field.reason?' · '+field.reason:'')));
+        }
+        card.append(fields);
+      }
+      if(item.findings?.length){const issues=el('ul');item.findings.forEach(value=>issues.append(el('li',value)));card.append(issues);}
+      return card;
+    }));
+  }
+  let checkingSaved=false;
+  async function checkSaved(){
+    if(checkingSaved||running||!savedSamples.length)return;
+    checkingSaved=true;
+    readiness.clear();drawReadiness();
+    run.disabled=true;recheck.disabled=true;
+    try{
+      await withSamples(savedSamples,controller.signal,(n,total)=>{
+        const sample=savedSamples[n-1];
+        if(sample.attachment)readiness.set(sample.layout,{expected:sample.layout,name:sample.name,page:sample.page,readiness:'checking'});
+        drawReadiness();
+        status.textContent='Testing saved setup PDFs: '+n+' of '+total+'…';
+      },item=>{readiness.set(item.expected,item);drawReadiness();});
+      if(!controller.signal.aborted)status.textContent='Saved setup checks finished. Your review is unchanged.';
+    }catch(error){if(!controller.signal.aborted)status.textContent='Could not finish saved setup checks. '+error.message;}
+    finally{
+      checkingSaved=false;
+      if(!controller.signal.aborted){run.disabled=!list.length;recheck.disabled=false;drawReadiness();}
+    }
+  }
+  const recheck=action('Test saved setup PDFs again',checkSaved);recheck.disabled=!savedSamples.length;
+  setup.append(readinessSummary,readinessList,recheck);
   const run=action('Run sample tests',async()=>{
-    if(running||!list.length)return;
-    running=true;run.disabled=true;picker.disabled=true;
+    if(running||checkingSaved||!list.length)return;
+    running=true;run.disabled=true;picker.disabled=true;recheck.disabled=true;
     for(const c of sampleList.querySelectorAll('select'))c.disabled=true;
     outputs.replaceChildren();status.textContent='Reading sample PDFs…';
     try {
@@ -138,7 +208,7 @@ export function openProfilePreflight({report,layouts,rules,checkLabel,withSample
     }catch(error){if(!controller.signal.aborted)status.textContent='Could not finish the samples. '+error.message;}
     finally{
       if(!controller.signal.aborted){
-        running=false;picker.disabled=false;run.disabled=!list.length;
+        running=false;picker.disabled=false;run.disabled=!list.length;recheck.disabled=!savedSamples.length;
         for(const c of sampleList.querySelectorAll('select'))c.disabled=false;
       }
     }
@@ -146,7 +216,7 @@ export function openProfilePreflight({report,layouts,rules,checkLabel,withSample
   run.disabled=true;
   picker.addEventListener('change',()=>{
     const picked=[...picker.files];list=picked.length<=12?picked.map(file=>({file,layout:'',qa:'layout'})):[];
-    run.disabled=!list.length;outputs.replaceChildren();status.textContent=picked.length>12?'Choose no more than 12 sample PDFs. Each is tested on its first page.':'';
+    run.disabled=checkingSaved||!list.length;outputs.replaceChildren();if(!checkingSaved)status.textContent=picked.length>12?'Choose no more than 12 sample PDFs. Each is tested on its first page.':'';
     sampleList.replaceChildren(...list.map(item=>{
       const card=panel();card.append(el('strong',item.file.name));
       const expected=el('select');expected.setAttribute('aria-label','Expected layout');expected.add(new Option('Show detected layout',''));layouts.forEach(layout=>expected.add(new Option(layout.name,layout.name)));
@@ -157,11 +227,11 @@ export function openProfilePreflight({report,layouts,rules,checkLabel,withSample
     }));
   });
   samples.append(field('Sample PDFs (first page each)',picker),sampleList,run,outputs);
-  body.append(counts,saved,samples);
+  body.append(counts,setup,saved,samples);
   close.addEventListener('click',()=>dialog.close());
   dialog.addEventListener('cancel',event=>{event.preventDefault();dialog.close();});
   dialog.addEventListener('close',()=>{controller.abort();onClose?.();},{once:true});
   footer.append(action('Done',()=>dialog.close()));
-  show();
+  show();drawReadiness();void checkSaved();
   return dialog;
 }

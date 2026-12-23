@@ -117,7 +117,7 @@
           value('Reference register',field.expected)+value('Extracted / reviewed drawing value',field.extracted,'red')+'</div>').join('')+'</details>';
     }
     if(row.fields.length)body+='<details class="audit"><summary>Export fields</summary><dl>'+row.fields.map(([name,x])=>'<dt><strong>'+e(name)+'</strong></dt><dd>'+e(x || '–')+'</dd>').join('')+'</dl></details>';
-    if(row.manualVerifications?.length)body+='<details class="audit"><summary>Manually verified fields</summary><ul class="check-list">'+row.manualVerifications.map(item=>'<li>'+[item.field,(item.value || '(blank)'),item.actor,date(item.at)].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>';
+    if(row.manualVerifications?.length)body+='<details class="audit"><summary>Manually verified fields</summary><ul class="check-list">'+row.manualVerifications.map(item=>'<li>'+[item.field,(item.value || '(blank)'),item.actor,date(item.at),item.previousReadings?.length?'Competing readings: '+item.previousReadings.map(reading=>reading.source+(reading.confidence==null?'':' '+reading.confidence+'%')+' “'+reading.value+'”').join(' vs '):''].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>';
     if(row.audit.length)body+='<details class="audit"><summary>Shared review history</summary><ul class="check-list">'+row.audit.map(item=>'<li>'+[date(item.at),item.actor,labels[item.outcome]||item.outcome||item.kind,item.reason].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>';
     $('details').innerHTML=body;
   }

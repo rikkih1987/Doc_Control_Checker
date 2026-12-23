@@ -716,3 +716,25 @@ button.drawing-run-badge { background:#fceced; color:#922a3a; }
 .layout-pdf-ready { color:#14673c; }
 .layout-example-panel { margin:.55rem 0; padding:.5rem .6rem; background:#f4f7f8; border:1px solid #d1dde1; border-radius:6px; }
 .layout-example-panel p { margin:.25rem 0; overflow-wrap:anywhere; }
+
+.previous-compare-modes { padding: .65rem .8rem; border-bottom: 1px solid var(--border); }
+.previous-submission-view { min-width: 0; }
+.previous-submission-picker { align-items: flex-end; }
+.previous-submission-picker label { flex: 1 1 15rem; min-width: 0; }
+.previous-submission-picker select { width: 100%; }
+#previous-submission-status,#previous-submission-description,#previous-submission-coverage { margin: .5rem .8rem; }
+#previous-submission-filters { flex-wrap: wrap; justify-content: flex-start; }
+#previous-submission-filters button { background: var(--outcome-bg,#fff); color: var(--outcome-ink,inherit); }
+#previous-submission-filters button[aria-pressed=true] { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; font-weight: 700; }
+#previous-submission-filters button[aria-pressed=true]::before { content: '✓ '; }
+#previous-submission-table { width: 100%; table-layout: fixed; }
+#previous-submission-table th:first-child { width: 32%; }
+#previous-submission-table th:nth-child(2) { width: 33%; }
+.previous-submission-view .register-controls label.stack { flex:1 1 15rem; }
+#previous-submission-search { width:100%; }
+#previous-submission-table td,#previous-submission-table .value-link { overflow-wrap: anywhere; white-space: normal; }
+#previous-submission-table .result-selected { background: #e3f3ed; }
+#previous-submission-details { padding: .75rem; overflow-wrap: anywhere; scroll-margin-top: 1rem; }
+#previous-submission-details > * + * { margin-top: .55rem; }
+.previous-submission-hash { overflow-wrap: anywhere; font-size: .74rem; }
+.previous-field-different { background: #fff0d9; }

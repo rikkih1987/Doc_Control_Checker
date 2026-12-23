@@ -1,8 +1,9 @@
 import { canonical, captureFields, extractionFields, metadataFields, ruleFieldKey } from './checks.js';
-import { checkDependencies } from './ocr-review.js';
+import { checkDependencies, uncertainReading } from './ocr-review.js';
 import { presenceFields } from './presence-fields.js';
 import { pdfPaperSize } from './sheet-size.js';
 import { layoutRecognitionBox } from './layout-recognition.js';
+import { describeReadSource } from './ocr-evidence.js';
 
 const intrinsic = new Set(['filename', 'pdfPages', 'pdfSize']);
 const presence = new Set(presenceFields.map(field => field.id));
@@ -20,6 +21,50 @@ function missingDependency(layout,mapped,fieldLabels,key) {
   if(needsReference)return {key,label,reason:'Save a reference image for this layout.'};
   return null;
 }
+// A correctly read sample value can legitimately fail a QA rule.
+// This readiness measure tests whether required readings are mapped and readable.
+export function setupFieldReadiness(layout, rules, row) {
+  if (!layout || row?.template?.name!==layout.name || row.error) return [];
+  const fields=new Map(extractionFields(layout).map(field=>[ruleFieldKey(field),field.id]));
+  const fieldLabels=new Map(labels);
+  for(const field of extractionFields(layout))fieldLabels.set(ruleFieldKey(field),field.label);
+  const required=new Set((rules.drawingChecks??[]).filter(check=>check.kind!=='revisionSequence').flatMap(checkDependencies));
+  return [...required].map(key=>{
+    const label=fieldLabels.get(key)??key.replace(/^custom:/,'');
+    const id=fields.get(key)??key;
+    const missing=missingDependency(layout,fields,fieldLabels,key);
+    if(missing)return {key,label,state:'missing',reason:missing.reason};
+    if(row.pendingOcr?.includes(id))return {key,label,state:'missing',reason:row.ocrError||'Reading did not finish.'};
+    const item={key,label,state:'readable',value:'',source:''};
+    const fail=reason=>({...item,state:'missing',reason});
+    if(key==='filename') {
+      item.value=row.input?.name??''; item.source='PDF metadata';
+    }else if(key==='pdfPages'){
+      if(!Number.isSafeInteger(row.input?.pages)||row.input.pages<1)return fail('PDF page count unavailable.');
+      item.value=String(row.input.pages); item.source='PDF metadata';
+    }else if(key==='pdfSize'){
+      const {width,height}=row.sheetSize?.pdf??{};
+      if(!Number.isFinite(width)||width<=0||!Number.isFinite(height)||height<=0)return fail('Measured PDF size unavailable.');
+      item.value=pdfPaperSize(row.sheetSize.pdf)||'Measured'; item.source='PDF metadata';
+    }else if(presence.has(key)){
+      const status=row.presence?.[key]?.status;
+      item.value=status==='present'?'Detected':status==='missing'?'Not detected':status==='uncertain'?'Uncertain':'Not checked';
+      item.source='Graphical check';
+      if(status!=='present')return {...item,state:status==='uncertain'?'verify':'missing',reason:'Inspect this graphical area and its saved reference.'};
+    }else{
+      const reading=key==='history'?row.history:key==='sheetSize'?row.sheetSize?.printed:row.values?.[id];
+      item.value=key==='history'?String(reading?.revision??'').trim():key==='sheetSize'?String(reading?.code??'').trim():String(reading?.value??'').trim();
+      item.source=describeReadSource(reading);
+      if(!item.value)return fail('No readable value in the mapped area.');
+      if(uncertainReading(row,id)||reading?.review===true||!['PDF text','SHX comment'].includes(reading?.source)||
+        (reading?.ocrAgreement&&reading.ocrAgreement.matching<reading.ocrAgreement.total)){
+        return {...item,state:'verify',reason:'Verify this reading against the setup PDF.'};
+      }
+    }
+    return item.value?item:fail('No readable value.');
+  });
+}
+
 function overlappingSize(a,b) {
   const aFormat=a.sheetFormat || pdfPaperSize(a.size);
   const bFormat=b.sheetFormat || pdfPaperSize(b.size);

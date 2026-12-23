@@ -486,7 +486,12 @@
             </div>
           </section>
         </section>
-        <section id="compare-panel" class="panel" aria-labelledby="compare-title" hidden>
+        <section id="compare-panel" class="panel" aria-label="Compare drawings" hidden>
+          <nav class="review-modes previous-compare-modes" aria-label="Compare views">
+            <button type="button" id="compare-reference-tab" aria-pressed="true">Reference register</button>
+            <button type="button" id="compare-previous-tab" aria-pressed="false">Previous submission</button>
+          </nav>
+          <div id="compare-reference-view">
           <div class="panel-header">
             <div><h2 id="compare-title">Compare</h2><p class="review-purpose">Check drawings against the reference register</p><p class="hint" id="compare-policy-status"></p><p id="compare-source" class="hint"></p><p id="compare-mapping" class="hint" hidden></p></div>
             <div class="actions">
@@ -541,6 +546,30 @@
             </div>
             <section id="compare-inspector" class="panel" aria-label="Selected drawing comparison"></section>
           </div>
+          </div>
+          <section id="previous-submission-view" class="previous-submission-view" aria-label="Previous submission comparison" hidden>
+            <div class="panel-header"><div><h2>Previous submission</h2><p class="review-purpose">Compare current drawings with a completed QA record</p><p class="hint">Optional comparison · no approvals carry forward.</p></div></div>
+            <div class="register-controls previous-submission-picker">
+              <label class="stack">Completed submission<select id="previous-submission-picker" disabled><option value="">Choose a completed submission</option></select></label>
+              <button type="button" class="selection-action" id="load-previous-submissions">Load / refresh completed submissions</button>
+            </div>
+            <p class="register-note" role="status" id="previous-submission-status"></p>
+            <div id="previous-submission-results" hidden>
+              <p class="hint" id="previous-submission-description"></p>
+              <p class="register-note" id="previous-submission-coverage"></p>
+              <div class="register-controls" id="previous-submission-filters" role="group" aria-label="Filter previous submission comparison"></div>
+              <div class="register-controls">
+                <label class="stack">Search drawings <input type="search" id="previous-submission-search" placeholder="Drawing number, revision, title or filename"></label>
+                <button type="button" id="previous-submission-export">Export previous comparison CSV</button>
+              </div>
+              <div class="compare-workbench">
+                <div class="panel"><div class="table-wrap">
+                  <table id="previous-submission-table" aria-label="Previous submission matches"><thead><tr><th>Drawing</th><th>Outcome</th><th>Previous rev.</th><th>Current rev.</th></tr></thead><tbody id="previous-submission-rows"></tbody></table>
+                </div><div class="register-controls"><span class="hint" role="status" id="previous-submission-page"></span><div class="actions"><button type="button" id="previous-submission-prev">Previous results</button><button type="button" id="previous-submission-next">Next results</button></div></div></div>
+                <section class="panel" id="previous-submission-details" aria-label="Selected previous drawing comparison"></section>
+              </div>
+            </div>
+          </section>
         </section>
         <section id="drawing-pdf-viewer" class="panel viewer" aria-labelledby="preview-title">
           <div class="panel-header">

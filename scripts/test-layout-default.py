@@ -44,7 +44,7 @@ with sync_playwright() as p:
     expect(pre.locator('#preflight-results')).to_contain_text('Default layout selected')
     if os.environ.get('DCW_GUIDE_WORK'):
         out=Path(os.environ['DCW_GUIDE_WORK'])/'img'
-        pre.locator('.preflight-sample-results').screenshot(path=out/'layout-preflight.jpg',type='jpeg',quality=90)
+        pre.locator('#preflight-results').screenshot(path=out/'layout-preflight.jpg',type='jpeg',quality=90)
     pre.get_by_role('button',name='Done',exact=True).click()
     page.locator('#step-files').click()
     page.locator('#open-drawing-manager').click()

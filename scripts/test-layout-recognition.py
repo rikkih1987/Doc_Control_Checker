@@ -89,7 +89,7 @@ with sync_playwright() as p:
     expect(out).to_contain_text('Blocking check failed')
     expect(out).to_contain_text('Layout selected: Structural A0')
     if os.environ.get('DCW_GUIDE_WORK'):
-        pre.locator('.preflight-sample-results').screenshot(path=shots/'layout-preflight.jpg',type='jpeg',quality=82)
+        pre.locator('#preflight-results').screenshot(path=shots/'layout-preflight.jpg',type='jpeg',quality=82)
     pre.get_by_role('button',name='Done',exact=True).click()
     page.locator('#step-files').click()
     expect(page.locator('#drawing-intake-summary')).to_contain_text('0 PDFs connected')

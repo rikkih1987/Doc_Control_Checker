@@ -1,5 +1,6 @@
 import { drawingNumberKey } from './drawing-identity.js';
-import { currentManualOcrVerification } from './ocr-review.js';
+import { capturedSubmissionFields } from './previous-submission-comparison.js';
+import { currentManualOcrVerification, manualOcrVerifications } from './ocr-review.js';
 import { checkEvaluationBlocker } from './check-builder-model.js';
 import { canonical, valueOf } from './checks.js';
 
@@ -97,14 +98,15 @@ export function submissionBlockers({rows,rules,readiness,expected,excludedCount,
 export function submissionDrawings(rows) {
   return rows.map(row=>({key:drawingNumberKey(valueOf(row,'number')),number:valueOf(row,'number'),
     title:valueOf(row,'title'),revision:valueOf(row,'revision'),filename:row.input.name,page:row.number,
-    hash:row.input.hash,packages:row.packages??[],manualReads:[
+    hash:row.input.hash,packages:row.packages??[],fieldValues:capturedSubmissionFields(row),manualReads:[
       ...Object.entries(row.values??{}).flatMap(([field,v])=>{
-        if(v?.override===undefined) return [];
-        const verification=currentManualOcrVerification(row,field);
-        return [{field,original:v.value,confirmed:v.override,...(verification?{verifiedBy:verification.actor,verifiedAt:verification.at}:{})}];
+        if(v?.override===undefined||currentManualOcrVerification(row,field))return [];
+        return [{field,original:v.value,confirmed:v.override}];
       }),
-      ...[currentManualOcrVerification(row,'history')].filter(Boolean).map(verification=>({
-        field:'history',confirmed:verification.value,verifiedBy:verification.actor,verifiedAt:verification.at,
+      ...manualOcrVerifications(row).map(verification=>({
+        field:verification.field,original:row.values?.[verification.field]?.value,
+        confirmed:verification.value,verifiedBy:verification.actor,verifiedAt:verification.at,
+        ...(verification.previousReadings?.length?{previousReadings:verification.previousReadings}:{})
       })),
     ]})).sort((a,b)=>a.key.localeCompare(b.key));
 }

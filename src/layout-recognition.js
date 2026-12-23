@@ -1,4 +1,5 @@
 import { paperSizes, pdfPaperSize } from './sheet-size.js';
+import { parseManualLayoutAssignment } from './manual-layout.js';
 const regionKeys=['x','y','width','height'];
 const normalize=value=>String(value??'').normalize('NFKC').trim().replace(/\s+/g,' ').toUpperCase();
 const validSize=size=>[size?.width,size?.height].every(n=>Number.isFinite(n)&&n>0);
@@ -111,7 +112,10 @@ export async function recogniseLayout(candidates,{size,name='',readText=()=>'',r
 export function parseRecognitionEvidence(raw) {
   if(!raw || !['matched','default','unreadable','no-match','conflict','manual'].includes(raw.why))return undefined;
   const clean=(v,max)=>typeof v==='string'?v.slice(0,max):'';
-  return {why:raw.why,evidence:(Array.isArray(raw.evidence)?raw.evidence:[]).slice(0,maxEvidence).flatMap(item=>{
+  const assignment=raw.why==='manual'?parseManualLayoutAssignment(raw.assignment):undefined;
+  // An explicitly malformed assignment cannot be migrated as a legacy manual choice.
+  if(raw.why==='manual' && Object.hasOwn(raw,'assignment') && !assignment)return undefined;
+  return {why:raw.why,...(assignment?{assignment}:{}),evidence:(Array.isArray(raw.evidence)?raw.evidence:[]).slice(0,maxEvidence).flatMap(item=>{
     if(!item || !['filename','area'].includes(item.source) || !['match','different','unreadable'].includes(item.state))return [];
     return [{layout:clean(item.layout,80),source:item.source,expected:clean(item.expected,100),value:clean(item.value,200),
       method:['filename','pdf-text','ocr','none'].includes(item.method)?item.method:'none',state:item.state,

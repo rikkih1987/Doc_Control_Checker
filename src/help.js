@@ -7,7 +7,7 @@ const guidance = new Map(Object.entries({
   'check-project-version': 'Check the shared folder without silently changing this drawing set’s pinned profile.',
   'complete-submission': 'Verify the reviewed drawing set and record QA completion in the Issue Register. This does not issue the drawings.',
   'open-issue-register': 'Find the latest completed revision by drawing, or browse completed submission history and final reports.',
-  'step-compare': 'Compare submitted drawings with the mapped reference register. This blocks completion only if Required for submission is set in the published profile.',
+  'step-compare': 'Compare with the mapped reference register or a completed previous submission. Only the configured Required reference comparison can block completion.',
   'step-verification': 'Configure drawing checks, drawing packages and reference-register mappings.',
   'step-template': 'Choose a saved project or configure its layout mappings, team and standards.',
   'step-files': 'Open Manage drawings to load individual PDFs or pick a folder.',
@@ -154,7 +154,7 @@ const stepHelp = {
   template: ['Map your layout', [
     'Add layout: name it, choose an example PDF, map fields, then Save layout. Save project to retain every layout and its setup PDF. Keep one rule-free default for each size; identify specialist layouts.',
     'Choose a representative setup PDF and map the title-block fields. Pause over fine text to sharpen the magnifier. This only changes the preview, not OCR.',
-    'Map the printed sheet size on each layout and choose its expected size, or use the saved PDF dimensions. Run Test setup drawing to see what each crop reads.',
+    'Map the printed sheet size on each layout and choose its expected size, or use the saved PDF dimensions. Run Project preflight to check every saved setup PDF and required reading automatically.',
     'Use Drawing checks to choose required fields and validation rules. Manage export columns in Review.',
   ]],
   verification: ['Configure drawing checks', [
@@ -175,21 +175,22 @@ const stepHelp = {
   review: ['Review the register', [
     'Use Export QA report to share an offline Action list and Drawing register with highlighted PDF crops. Export data CSV is optional for importing results elsewhere.',
     'Select a value or a flagged check to see its evidence. Printed size comes from the mapped title block. PDF size comes from the page dimensions.',
-    'Filter by Title block layout, or use Show unassigned drawings to isolate sheets needing a layout. If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract.',
+    'Filter by Title block layout, or use Show unassigned drawings to isolate sheets needing a layout. If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract. The manual choice is kept for that PDF page during this submission.',
     'Group by check or use Quick review for repeated issues. Quick review locks the starting queue; the filter controls stay visible but cannot be changed until you exit. Reject closes the check (or advances Quick review), marks it pale red, and leaves it blocking until corrected. Approve exception records why one issue is acceptable; Mark drawing reviewed records completion for the whole drawing.',
     'Active filters appear as removable labels. In Drawings, expand the arrow beside the drawing number to see the full fields, source PDF and checks.',
     'In Drawings, green fields passed, amber fields have warnings or recorded exceptions, red fields block or were rejected, blue awaits processing, and plain fields are not checked. Use Columns to show, hide or reorder on-screen fields. Manage exports controls register exports separately.',
-    'OCR confidence comes from the text reader. A reference-match percentage describes visual similarity for a key plan or north arrow.',
+    'OCR confidence and agreement come from the reader, not the QA rule. If plausible readings disagree, Verify manually from the crop. A reference-match percentage describes graphical similarity.',
   ]],
   compare: ['Compare', [
-    'Step 5 uses the workbook selected in Drawing checks. Choose a register here if you need to load or replace it.',
+    'Reference register uses the workbook selected in Drawing checks. Previous submission compares against a completed central QA record and is optional.',
+    'Previous submission: load completed submissions, choose one, and filter new, revised, unchanged, same-revision PDF changes and missing drawings. Different PDF bytes do not prove a visual change. Missing remains provisional if identity or intake is incomplete.',
     'Start in All PDFs, or choose Paired to see every drawing with a unique reference row. Field differences shows paired drawings with mismatches. No match means there was no matching row and the fields have not been compared.',
     'Select a drawing on the left to see Reference register and Extracted from PDF side by side. Take a closer look with View PDF or click a PDF value. Back to comparison keeps your drawing and filters.',
     'Duplicate drawing numbers appear under Needs review. If nothing pairs, Check what DC Wizard read shows sample values from the PDFs and the mapped register column. Similar numbers are suggestions only. Next difference navigates the mapped-field discrepancies; the CSV and Excel exports cover the comparison, not just your current filter.',
   ]],
   sheet: ['Review this sheet', [
     'Use Previous sheet and Next sheet above the PDF to move through the starting filtered drawing list, including separate single-sheet PDFs. Back to register restores the list. Fit sheet and Fit title block only change the view.',
-    'Choose a title block layout and re-extract if the fields are empty or misaligned. Expand Title block layout to access these settings.',
+    'Choose a title block layout and re-extract if fields are empty or misaligned. Manual choices stay with this exact PDF page; use automatic layout recognition to reset.',
     'Select a source to inspect the mapped crop. Correct extracted values against the drawing then use Mark drawing reviewed. This does not approve open issues.',
   ]],
 };

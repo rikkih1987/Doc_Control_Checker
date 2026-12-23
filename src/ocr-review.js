@@ -1,4 +1,6 @@
 import { presenceFields } from './presence-fields.js';
+import { checkedReadingConflict, readingConflictText } from './ocr-evidence.js';
+import { parsePaperSize } from './sheet-size.js';
 const graphicIds=new Set(presenceFields.map(field=>field.id));
 export const isGraphicalField = id => graphicIds.has(id);
 export const awaitingGraphics = row => (row?.pendingOcr??[]).some(isGraphicalField);
@@ -21,7 +23,8 @@ export function checkDependencies(check) {
 export function ocrDependencyState(row, dependencies) {
   const pending = row.pendingOcr ?? [];
   for (const id of dependencies) {
-    const reading = id === 'history' ? row.history : row.values?.[id];
+    const reading = mappedReading(row,id);
+    if(uncertainReading(row,id))return {pending:false,id,blocking:true,reason:'Conflicting extracted readings: '+readingConflictText(reading)+'. Verify the PDF value before using this check.'};
     if (reading?.override !== undefined) continue;
     if (pending.includes(id)) return {pending:true,id,reason:row.ocrError || (isGraphicalField(id)?'Waiting for graphical check.':'Waiting for OCR.')};
     if (reading?.source === 'PDF text missing') return {pending:false,id,reason:'PDF text was not found in a text-only field. Check the capture area or enable OCR fallback.'};
@@ -58,28 +61,40 @@ export function parseManualOcrVerification(record) {
   return {actor,value,at:new Date(millis).toISOString()};
 }
 
+export function mappedReading(row,field) {
+  return field==='history'?row.history:field==='sheetSize'?row.sheetSize?.printed:row.values?.[field];
+}
 export function currentManualOcrVerification(row, field) {
-  const reading=field==='history' ? row.history : row.values?.[field];
+  const reading=mappedReading(row,field);
   const record=parseManualOcrVerification(reading?.manualVerification);
-  const value=field==='history' ? reading?.revision : reading?.override ?? reading?.value;
+  const value=field==='history' ? reading?.revision : field==='sheetSize'?reading?.code:reading?.override ?? reading?.value;
   return record && record.value===value ? record : null;
+}
+export function uncertainReading(row,field) {
+  return Boolean(checkedReadingConflict(mappedReading(row,field)?.readingConflict) && !currentManualOcrVerification(row,field));
 }
 
 export function manualOcrVerifications(row) {
-  return [...Object.keys(row.values??{}), 'history'].flatMap(field=>{
+  return [...Object.keys(row.values??{}), 'history','sheetSize'].flatMap(field=>{
     const record=currentManualOcrVerification(row,field);
-    return record ? [{field,...record}] : [];
+    const previousReadings=checkedReadingConflict(mappedReading(row,field)?.readingConflict);
+    return record ? [{field,...record,...(previousReadings?{previousReadings}:{})}] : [];
   });
 }
 
 export function verifyWaitingOcrField(row, id, input, {allowAlreadyRead=false}={}) {
-  if (isGraphicalField(id) || id==='sheetSize' || !row.template?.boxes?.[id] || (!row.pendingOcr?.includes(id) && !allowAlreadyRead)) {
+  if (isGraphicalField(id) || (id==='sheetSize'&&!uncertainReading(row,id)) || !row.template?.boxes?.[id] || (!row.pendingOcr?.includes(id) && !allowAlreadyRead)) {
     throw new Error('This field is no longer waiting for OCR.');
   }
   const record=parseManualOcrVerification(input);
   if (!record) throw new Error('Enter your name and the value you read on the drawing.');
   if (!record.value && input.blank!==true) throw new Error('Enter the value or explicitly confirm the field is blank.');
-  if (id==='history') {
+  if (id==='sheetSize') {
+    const code=parsePaperSize(record.value);
+    if(!code)throw new Error('Enter the printed size (A0–A6).');
+    record.value=code;
+    row.sheetSize.printed={...row.sheetSize.printed,code,source:'Manually verified',manualVerification:record};
+  } else if (id==='history') {
     const previous=typeof input.previousRevision==='string' ? input.previousRevision.trim().slice(0,120) : '';
     row.history={...(row.history??{}),revision:record.value,previousRevision:previous,source:'Manually verified',manualVerification:record};
   } else {

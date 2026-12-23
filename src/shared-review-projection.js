@@ -1,10 +1,11 @@
 import { checkRegister, reviewFields } from './checks.js';
 import { issueKey, openIssues } from './review-decisions.js';
 import { sharedSheetKey, sharedSheetReviewBasis } from './shared-review.js';
+import { uncertainReading, verifyWaitingOcrField } from './ocr-review.js';
 
 export function captureSharedBaseline(rows) {
   return new Map(rows.map(row => [sharedSheetKey(row), structuredClone({
-    values: row.values, decisions: row.decisions ?? {}, confirmed: row.confirmed ?? null,
+    values: row.values, history:row.history,sheetSize:row.sheetSize,decisions: row.decisions ?? {}, confirmed: row.confirmed ?? null,
   })]));
 }
 
@@ -16,13 +17,23 @@ export function applySharedReviewState(rows, baseline, state, rules, previousPac
     const row = rowMap.get(key);
     if (!row) continue;
     row.values = structuredClone(original.values);
+    row.history=structuredClone(original.history);row.sheetSize=structuredClone(original.sheetSize);
     row.decisions = structuredClone(original.decisions);
     row.confirmed = structuredClone(original.confirmed);
   }
   for (const event of Object.values(state.corrections ?? {})) {
     const row = rowMap.get(event.sheetKey);
     const { field, value } = event.correction;
-    if (!row || row.error || !reviewFields(row.template).some(item => item.id === field)) { stale++; continue; }
+    if(!row||row.error){stale++;continue;}
+    if(event.correction.verify===true){
+      if(!uncertainReading(row,field)){stale++;continue;}
+      try{
+        verifyWaitingOcrField(row,field,{value,blank:value==='',previousRevision:event.correction.previousRevision,
+          actor:event.actorName??event.actor,at:event.at},{allowAlreadyRead:true});
+      }catch{stale++;}
+      continue;
+    }
+    if(!reviewFields(row.template).some(item=>item.id===field)){stale++;continue;}
     const reading = row.values[field] ??= { value: '', source: 'Not mapped' };
     reading.override = value === reading.value ? undefined : value;
     row.confirmed = null;

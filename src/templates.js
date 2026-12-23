@@ -166,7 +166,7 @@ export function toCsv(rows) {
 
 export function matchTemplate(candidates, evidence, sizes = new Map()) {
   if (!candidates.length) return { warning: 'No mapped layout is available. Save a title block layout before extracting.' };
-  const printedCodes = new Set([...sizes.values()].filter(size => size && size.confidence >= 65).map(size => size.code));
+  const printedCodes = new Set([...sizes.values()].filter(size => size && size.confidence >= 65 && !size.readingConflict).map(size => size.code));
   const measured = pdfPaperSize(evidence.size);
   const text=candidates.some(layout=>(layout.criteria??[]).some(c=>c.purpose!=='verify'))?canonical(evidence.text):'';
   const scores = candidates.flatMap(template => {
@@ -174,7 +174,7 @@ export function matchTemplate(candidates, evidence, sizes = new Map()) {
     const matchesSize = template.size && ['width', 'height'].every(axis =>
       Math.abs(evidence.size[axis] - template.size[axis]) / template.size[axis] < 0.03);
     const printed = sizes.get(template);
-    const usePrinted = expected && printedCodes.size === 1 && printed?.confidence >= 65;
+    const usePrinted = expected && printedCodes.size === 1 && printed?.confidence >= 65 && !printed.readingConflict;
     const matchesPrinted = usePrinted && printed.code === expected;
     let points = matchesSize || (expected && measured === expected) ? 3 : template.size ? -2 : 0;
     if (usePrinted) points += matchesPrinted ? 12 : -6;

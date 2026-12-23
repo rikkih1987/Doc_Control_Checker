@@ -3,7 +3,7 @@ import { validatePackageDiscoveries } from './drawing-packages.js';
 import { combinePackageNames, manualPackageLimit } from './drawing-manager-model.js';
 import { roleLabel } from './team-model.js';
 import { drawingNumberKey } from './reference-comparison.js';
-import { checkedAgreement, describeReadSource } from './ocr-evidence.js';
+import { checkedAgreement, checkedReadingConflict, describeReadSource } from './ocr-evidence.js';
 import { checkedPresence, presenceFields, presenceLabel } from './presence-fields.js';
 import { parseReferenceMapping, referenceFieldKey } from './reference-mapping.js';
 import { parseSheetSizeEvidence, pdfSizeLabel, sizeCheck } from './sheet-size.js';
@@ -356,13 +356,13 @@ export function parseSession(data) {
         value: short(value.value), source: short(value.source, 120), review: value.review === true,
         ...(value.ocrFallback ? {ocrFallback:short(value.ocrFallback)} : {}),
         ...(parseManualOcrVerification(value.manualVerification) ? {manualVerification:parseManualOcrVerification(value.manualVerification)} : {}),
-        ocrAgreement: checkedAgreement(value.ocrAgreement),
+        ocrAgreement: checkedAgreement(value.ocrAgreement), readingConflict:checkedReadingConflict(value.readingConflict),
         override: typeof value.override === 'string' ? short(value.override) : undefined,
       }]] : [];
     }));
     const history = item.history && {
       ...Object.fromEntries(['revision', 'previousRevision', 'date', 'description', 'source'].map(key => [key, short(item.history[key])])),
-      ocrAgreement: checkedAgreement(item.history.ocrAgreement),
+      ocrAgreement: checkedAgreement(item.history.ocrAgreement), readingConflict:checkedReadingConflict(item.history.readingConflict),
       ...(parseManualOcrVerification(item.history.manualVerification) ? {manualVerification:parseManualOcrVerification(item.history.manualVerification)} : {}),
     };
     const mappedIds = new Set([...reviewFields(template).map(field=>field.id),'history','sheetSize',...presenceFields.map(field=>field.id)].filter(id=>template?.boxes?.[id]));

@@ -2,13 +2,13 @@ import { createSheetRegionRenderer, ocrRegionScale } from './sheet-region-render
 import { createPdfParserPool } from './pdf-parser-pool.js';
 import { whileDrawingActive } from './drawing-deadline.js';
 import { deferDrawingOcr } from './drawing-pipeline.js';
-import { selectOcrReading } from './ocr-evidence.js';
+import { competingEmbeddedReadings, selectOcrReading } from './ocr-evidence.js';
 import { AnnotationMode, getDocument, GlobalWorkerOptions, PDFDataRangeTransport, PDFWorker, Util } from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker, OEM, PSM } from 'tesseract.js';
 import { parsePaperSize } from './sheet-size.js';
 import { classifyPackageReadings, discoveredPackageLabel, resolvePackageAreas } from './drawing-packages.js';
-import { extractionFields, parseRevisionHistory, validFormat } from './checks.js';
+import { extractionFields, parseRevisionHistory } from './checks.js';
 
 const standalone = document.getElementById('standalone-assets');
 GlobalWorkerOptions.workerSrc = pdfWorker;
@@ -251,16 +251,15 @@ export async function readPageEvidence(page) {
 }
 
 export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto', signal, renderScope) {
-  for (const [items, source] of mode === 'ocr' ? [] : mode === 'text' ? [[evidence.items, 'PDF text']] :
-    [[evidence.items, 'PDF text'], [evidence.shxItems, 'SHX comment']]) {
-    const code = parsePaperSize(readRegion(items, box));
-    if (code) return { code, source, confidence: 100 };
-  }
+  const native=mode==='ocr'?'':parsePaperSize(readRegion(evidence.items,box));
+  const shx=['ocr','text'].includes(mode)?'':parsePaperSize(readRegion(evidence.shxItems,box));
+  const readingConflict=competingEmbeddedReadings(native,shx);
+  if(native||shx)return {code:native||shx,source:native?'PDF text':'SHX comment',confidence:100,readingConflict};
   if (mode === 'text') return undefined;
   try {
     const ocr = await readCrop(page, box, 'sheetSize', await whileDrawingActive(signal,getOcr), parsePaperSize, text => parsePaperSize(text) || text, signal, renderScope);
     const code = parsePaperSize(ocr.text);
-    if (code) return { code, source: 'OCR', confidence: Math.round(ocr.confidence), ocrAgreement: ocr.ocrAgreement };
+    if (code) return { code, source: 'OCR', confidence: Math.round(ocr.confidence), ocrAgreement: ocr.ocrAgreement, readingConflict: ocr.readingConflict };
   } catch (error) {
     if (error === deferDrawingOcr) throw error;
     /* The missing size is reported with the other drawing checks. */
@@ -377,16 +376,20 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
     const native = seed ? '' : readMode === 'ocr' ? '' : cleanValue(readRegion(items, boxes[id]), id);
     const shx = seed ? '' : ['ocr', 'text'].includes(readMode) ? '' : cleanValue(readRegion(shxItems, boxes[id]), id);
     const backup = seed?.values[id]?.ocrFallback || native || shx;
-    const accepts = value => validValue(value, id) && validFormat(value, id, rules);
-    if (accepts(native) || accepts(shx)) {
-      values[id] = accepts(native) ? { value: native, source: 'PDF text' } : { value: shx, source: 'SHX comment' };
+    // Embedded PDF text remains the preferred evidence. Never select an SHX
+    // annotation because it happens to satisfy the drawing checks.
+    const readingConflict=competingEmbeddedReadings(native,shx);
+    if(readingConflict) {
+      values[id]={value:native,source:'PDF text',review:true,readingConflict};
       continue;
     }
-    // Preserve embedded text that fails project validation so OCR cannot overwrite a real discrepancy.
-    if (validValue(native, id) || validValue(shx, id)) {
-      values[id] = validValue(native, id) ? { value: native, source: 'PDF text' } : { value: shx, source: 'SHX comment' };
+    const readable=value=>/[\p{L}\p{N}]/u.test(value)&&!value.includes('\ufffd');
+    if (readable(native) || readable(shx)) {
+      const preferNative=readable(native),value=preferNative?native:shx;
+      values[id]={value,source:preferNative?'PDF text':'SHX comment',...(validValue(value,id)?{}:{review:true})};
       continue;
     }
+    const accepts = value => validValue(value,id);
     if (readMode === 'text') {
       values[id] = { value: native, source: native ? 'Unverified PDF text' : 'PDF text missing', review: Boolean(native) };
       continue;
@@ -402,7 +405,7 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
       values[id] = {
         value: value || backup,
         source: value ? `OCR · ${Math.round(ocr.confidence)}%` : (backup ? 'Unverified text' : 'Missing'),
-        review: true, ocrAgreement: ocr.ocrAgreement,
+        review: true, ocrAgreement: ocr.ocrAgreement, readingConflict: ocr.readingConflict,
       };
     } catch (error) {
       if (error === deferDrawingOcr) throw error;
@@ -414,8 +417,10 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
     const mode = template.fields?.find(field => field.id === 'history')?.readMode;
     const native = mode === 'ocr' ? null : parseRevisionHistory(readRegion(items, boxes.history), historyOrder, true);
     const shx = ['ocr', 'text'].includes(mode) ? null : parseRevisionHistory(readRegion(shxItems, boxes.history), historyOrder, true);
+    const historyValue=result=>result?[result.revision,result.previousRevision?('previous '+result.previousRevision):''].filter(Boolean).join(' · '):'';
     if (native || shx) {
-      history = { ...(native ?? shx), source: native ? 'PDF text' : 'SHX comment' };
+      history = { ...(native ?? shx), source: native ? 'PDF text' : 'SHX comment',
+        readingConflict:competingEmbeddedReadings(historyValue(native),historyValue(shx)) };
     } else if (mode === 'text') {
       history = { source: 'PDF text missing' };
     } else if (textFirst) {
@@ -424,10 +429,10 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
     } else {
       try {
         const ocr = await readCrop(page, boxes.history, 'history', await whileDrawingActive(signal,getOcr),
-          text => Boolean(parseRevisionHistory(text, historyOrder, true)), undefined, signal, renderScope);
+          text => Boolean(parseRevisionHistory(text, historyOrder, true)), text=>historyValue(parseRevisionHistory(text,historyOrder,true)), signal, renderScope);
         const parsed = parseRevisionHistory(ocr.text, historyOrder, true);
-        history = parsed ? { ...parsed, source: `OCR · ${Math.round(ocr.confidence)}%`, ocrAgreement: ocr.ocrAgreement } :
-          { source: 'OCR could not read a revision row' };
+        history = parsed ? { ...parsed, source: `OCR · ${Math.round(ocr.confidence)}%`, ocrAgreement: ocr.ocrAgreement, readingConflict:ocr.readingConflict } :
+          { source: 'OCR could not read a revision row', readingConflict:ocr.readingConflict };
       } catch (error) {
         if (error === deferDrawingOcr) throw error;
         history = { source: 'OCR unavailable' };
@@ -515,16 +520,16 @@ async function readCrop(page, box, field, worker, accepts, normalise = text => t
     const initial = await recognise(0, false, primaryMode);
     if (initial.confidence >= 90 && accepts(initial.text)) return initial;
     const attempts = [initial, await recognise(0, true, alternateMode)];
-    const firstTwo = selectOcrReading(attempts, accepts, normalise);
+    const firstTwo = selectOcrReading(attempts, normalise);
     if (firstTwo.ocrAgreement?.matching === 2 && firstTwo.confidence >= 80 && accepts(firstTwo.text)) return firstTwo;
     if (canvas.height > canvas.width * 1.35) {
       for (const angle of [90, -90]) attempts.push(await recognise(angle, true, primaryMode));
     } else {
       attempts.push(await recognise(0, true, primaryMode));
-      const best = selectOcrReading(attempts, accepts, normalise);
+      const best = selectOcrReading(attempts, normalise);
       if (!accepts(best.text)) attempts.push(await recognise(180, true, primaryMode));
     }
-    return selectOcrReading(attempts, accepts, normalise);
+    return selectOcrReading(attempts, normalise);
   } finally {
     canvas.width = canvas.height = image.width = image.height = 0;
   }

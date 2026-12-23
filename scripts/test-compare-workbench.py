@@ -93,6 +93,8 @@ with sync_playwright() as p:
     field = inspector.locator('.comparison-field').filter(has_text='Values differ')
     expect(field.locator('.comparison-reference-value')).to_contain_text('P02')
     expect(field.locator('.comparison-pdf-value')).to_contain_text('P01')
+    if os.environ.get('DCW_GUIDE_WORK'):
+        page.locator('#compare-panel').screenshot(path=Path(os.environ['DCW_GUIDE_WORK'])/'img'/'compare.jpg',type='jpeg',quality=90)
     inspector.get_by_role('button',name='All fields', exact=True).click()
     expect(inspector.locator('.comparison-field')).to_have_count(3)
     field.locator('button').click()

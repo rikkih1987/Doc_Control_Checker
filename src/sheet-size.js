@@ -1,4 +1,5 @@
-import { checkedAgreement } from './ocr-evidence.js';
+import { checkedAgreement, checkedReadingConflict } from './ocr-evidence.js';
+import { parseManualOcrVerification } from './ocr-review.js';
 export const paperSizes = {
   A0: [1189, 841], A1: [841, 594], A2: [594, 420], A3: [420, 297],
   A4: [297, 210], A5: [210, 148], A6: [148, 105],
@@ -44,9 +45,11 @@ export function parseSheetSizeEvidence(value) {
   return {
     pdf: { width: pdf.width, height: pdf.height },
     ...(region ? { box: { x: box.x, y: box.y, width: box.width, height: box.height } } : {}),
-    ...(Object.hasOwn(paperSizes, printed?.code) && ['PDF text', 'SHX comment', 'OCR'].includes(printed?.source) ? {
+    ...(Object.hasOwn(paperSizes, printed?.code) && ['PDF text', 'SHX comment', 'OCR', 'Manually verified'].includes(printed?.source) ? {
       printed: { code: printed.code, source: printed.source, confidence: Math.max(0, Math.min(100, Number(printed.confidence) || 0)),
-        ocrAgreement: checkedAgreement(printed.ocrAgreement) },
+        ocrAgreement: checkedAgreement(printed.ocrAgreement),
+        ...(checkedReadingConflict(printed.readingConflict)?{readingConflict:checkedReadingConflict(printed.readingConflict)}:{}),
+        ...(parseManualOcrVerification(printed.manualVerification)?{manualVerification:parseManualOcrVerification(printed.manualVerification)}:{}) },
     } : {}),
   };
 }
