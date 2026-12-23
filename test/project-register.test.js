@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {digest, findPublication, latestDrawings, latestPublication, listSubmissions, openProject, publishProfile, readSubmissionReport, saveSubmission, submissionBlockers} from '../src/project-register.js';
+import {digest, findPublication, latestDrawings, latestPublication, listSubmissions, openProject, publishProfile, readSubmissionReport, saveSubmission, submissionBlockers, submissionDrawings} from '../src/project-register.js';
+
+import {saveDecision,issueKey} from '../src/review-decisions.js';
 
 function memory() {
   let fail;
@@ -77,16 +79,45 @@ test('a partial reissue updates only the included drawing; both submissions stay
   assert.deepEqual(latestDrawings(all).map(({drawing,submission})=>[drawing.number,drawing.revision,submission.id]),
     [['S01','P02','second'],['S02','P01','first']]);
 });
-test('strict completion does not count approved blocking failures as a pass',async()=>{
-  const row={input:{name:'S01.pdf',hash:await digest('foo'),pages:1},values:{number:{value:'S01'},revision:{value:'P01'}},issues:[],confirmed:{}};
+test('explicitly approved exceptions count, but ignored blocking, rejected, unverified and incomplete checks do not',async()=>{
+  const row={input:{name:'S01.pdf',hash:await digest('foo'),pages:1},number:1,values:{number:{value:'S01'},revision:{value:'P01'}},issues:[],confirmed:{}};
   const opts={rows:[row],rules:{drawingChecks:[{kind:'exists',field:'filename'}]},expected:['S01.pdf'],
     readiness:{missingPdfs:[],coverage:{failed:0}},excludedCount:0};
   assert.deepEqual(submissionBlockers(opts),[]);
-  row.issues=[{blocking:true,decision:{outcome:'approve'}}];
+  const finding={field:'filename',text:'Filename did not meet the pattern',group:'Filename',blocking:true,qaCheck:0};
+  row.issues=[finding];
+  assert.ok(submissionBlockers(opts).some(s=>s.includes('blocking finding')));
+  saveDecision(row,finding,'approve','');
+  assert.ok(submissionBlockers(opts).some(s=>s.includes('blocking finding')));
+  saveDecision(row,finding,'ignore','Skipped');
+  assert.ok(submissionBlockers(opts).some(s=>s.includes('blocking finding')));
+  saveDecision(row,finding,'approve','Confirmed intentional exception');
+  row.decisions[issueKey(row,finding)].actor='Named reviewer';
+  assert.deepEqual(submissionBlockers(opts),[]);
+  const record=submissionDrawings([row])[0].exceptions[0];
+  assert.equal(record.finding,finding.text);
+  assert.equal(record.severity,'blocking');
+  assert.equal(record.reason,'Confirmed intentional exception');
+  assert.equal(record.reviewer,'Named reviewer');
+  assert.ok(record.decidedAt);
+  saveDecision(row,finding,'reject','Incorrect');
   assert.ok(submissionBlockers(opts).some(s=>s.includes('blocking finding')));
   row.issues=[];
   assert.ok(submissionBlockers({...opts,referenceRequired:true}).some(s=>s.includes('reference register')));
   opts.rules.drawingChecks[0].field='sheetSize';
+  assert.ok(submissionBlockers(opts).some(s=>s.includes('not run')));
+
+  const graphic={field:'keyPlanPresence',text:'Uncertain graphic',group:'Key plan',blocking:false,qaCheck:0};
+  row.issues=[graphic];row.template={name:'A1',boxes:{keyPlanPresence:{x:0,y:0,width:.1,height:.1}}};
+  opts.rules.drawingChecks[0]={kind:'exists',field:'keyPlanPresence'};
+  row.presence={keyPlanPresence:{status:'uncertain'}};
+  saveDecision(row,graphic,'approve','Checked mapped PDF evidence');
+  assert.deepEqual(submissionBlockers(opts),[]);
+  assert.equal(submissionDrawings([row])[0].exceptions[0].attestedByCompletionReviewer,true);
+  saveDecision(row,graphic,'ignore','Skipped');
+  assert.ok(submissionBlockers(opts).some(s=>s.includes('not run')));
+  row.presence.keyPlanPresence.status='untested';
+  saveDecision(row,graphic,'approve','Claimed checked');
   assert.ok(submissionBlockers(opts).some(s=>s.includes('not run')));
 });
 

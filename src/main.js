@@ -3,7 +3,7 @@ import {replacementMatches,replacementRecord,deriveReplacementSnapshot,rawDrawin
 import {writeSharedReplacements} from './shared-review.js';
 import { openStandardsManager } from './standards-controls.js';
 import { addStandardsVersion, adoptStandards, hasProjectOverrides, latestStandards, mappedFieldPurpose, parseStandardsProfile, standardsFields, standardsRules, standardsUsage, projectType } from './standards-profile.js';
-import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, loadPublishedLayoutExamples, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings } from './project-register.js';
+import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, loadPublishedLayoutExamples, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings, submissionExceptions } from './project-register.js';
 import { drawingNumberKey } from './drawing-identity.js';
 import { recogniseLayout, layoutSizeCompatible, layoutDefaultKind, defaultLayoutConflicts } from './layout-recognition.js';
 import { AUTOMATIC_LAYOUT, manualLayoutAssignment, resolveManualLayout } from './manual-layout.js';
@@ -4606,7 +4606,7 @@ async function downloadQaSnapshot(final = false, save, completion, duringProcess
   }
   const coverage = exportCoverage(scopedExportCoverage(currentCoverage(),globalScope),final);
   if (completion) coverage.sharedExport = { ...coverage.sharedExport,
-    final:true, submission:true, status:'QA complete · not proof of issue', pack:completion.id, actor:completion.actor };
+    final:true, submission:true, status:completion.approvedCount?'QA complete · approved exceptions recorded · not proof of issue':completion.exceptionCount?'QA complete · recorded exceptions · not proof of issue':'QA complete · not proof of issue', pack:completion.id, actor:completion.actor };
   const expectedMissing = globalScope ? currentReadiness().missingPdfs : [];
   if (!duringProcessing) message('Preparing QA report…');
   const result = await exportQaReport({
@@ -6702,6 +6702,15 @@ function openCompleteSubmission() {
   const showReasons=()=>{ const ul=el('ul');ul.append(...reasons.map(reason=>el('li',reason)));return ul; };
   body.append(el('p',projectPin.name+' · project v'+projectPin.version+' · '+results.length+' drawings','hint'));
   if (reasons.length) body.append(el('p','Resolve these items before completing:'),showReasons());
+  const accepted=results.flatMap(row=>submissionExceptions(row).map(exception=>({row,exception})));
+  if(accepted.length) {
+    const details=el('details','','section-card');
+    details.append(el('summary',accepted.length+' recorded exception(s) · included in QA completion'),
+      el('p','Approved exceptions count as passed for completion. The original finding, approval, reason and time remain in the central record and final QA report. Saving completion confirms these exceptions; unnamed local decisions are attested by the completion reviewer.','hint'));
+    const list=el('ul');list.append(...accepted.slice(0,50).map(({row,exception})=>el('li',(valueOf(row,'number')||row.input.name)+' · '+exception.severity+' · '+exception.finding+' · '+(exception.reviewer||'Local decision; completion reviewer attests')+(exception.reason?' · '+exception.reason:''))));
+    if(accepted.length>50)list.append(el('li',String(accepted.length-50)+' more recorded in the final report.'));
+    details.append(list);body.append(details);
+  }
   body.append(field('Submission name / package',label),field('Issue purpose',purpose),field('Completed by (self-declared)',actor));
   const compare=currentRegisterComparison();
   body.append(el('p','Register comparison: '+compare.label+'. '+(compare.mode==='optional'?
@@ -6771,7 +6780,7 @@ function openCompleteSubmission() {
         sharedReview:sharedActive()?{id:sharedReview.state.pack.id,version:sharedReview.state.pack.version}:null,
         ...(replacementHistory.length?{replacementHistory}:{})};
       // Identify the review basis independently of retry time and the rendering of its HTML evidence.
-      const identity={...basis,reference:reference?{digest:refDigest,mapping:reference.mapping,outcomes:reference.outcomes}:null,
+      const identity={...basis,drawings:basis.drawings.map(({exceptions,...drawing})=>drawing),reference:reference?{digest:refDigest,mapping:reference.mapping,outcomes:reference.outcomes}:null,
         findings:await digest(JSON.stringify(results.map(r=>[r.input.hash,r.number,r.issues,r.decisions,r.values])))};
       let saved;
       const submissionId=await digest(JSON.stringify(identity));
@@ -6785,7 +6794,7 @@ function openCompleteSubmission() {
         if (compare.mode==='required' && referenceInput?.web) await verifyReference();
         if (completionReasons().length) throw new Error('Drawing set is no longer ready. Nothing was completed.');
         saved=await saveSubmission(project,{basis,identity,actor:actor.value.trim(),html});
-      },{id:submissionId.slice(0,12),actor:actor.value.trim()});
+      },{id:submissionId.slice(0,12),actor:actor.value.trim(),exceptionCount:basis.drawings.reduce((sum,d)=>sum+d.exceptions.length,0),approvedCount:basis.drawings.reduce((sum,d)=>sum+d.exceptions.filter(e=>e.outcome==='approve').length,0)});
       dialog.close();
       message((saved.existing?'Already recorded':'QA complete')+' · '+basis.drawings.length+' drawings · '+saved.record.id.slice(0,12)+' · Not issued.');
     } catch (e) { if (e.name!=='AbortError') status.textContent=e.message; }
@@ -6827,7 +6836,8 @@ ui['open-issue-register'].onclick=()=>{
     head.append(headings);table.append(head,rowBody);
     for(const {drawing,submission:r} of rows.slice(page*50,(page+1)*50)){
       const tr=el('tr'), td=el('td');
-      const date=new Date(r.completedAt).toLocaleString('en-GB')+' · '+r.actor;
+      const count=(drawing?[drawing]:r.drawings).reduce((sum,d)=>sum+(d.exceptions?.length??0),0);
+      const date=new Date(r.completedAt).toLocaleString('en-GB')+' · '+r.actor+(count?' · '+count+' recorded exception'+(count===1?'':'s'):'');
       if(drawing) tr.append(el('td',drawing.number+' · '+drawing.title),el('td',drawing.revision||'—'),el('td',r.name),el('td',date),td);
       else {
         const details=el('details');details.append(el('summary',r.drawings.length+' drawings'));

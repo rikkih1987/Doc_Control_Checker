@@ -14,15 +14,15 @@ export function fieldReviewIssues(row,id,checks=[]) {
 
 // Review can accept the warning from a completed yet uncertain graphic match.
 // A missing mapping, skipped run, unreadable value or conflicting reading is
-// still not checked even if an exception was recorded. Final submission uses
-// its own, stricter checkEvaluationBlocker and original blocking findings.
-export function reviewCheckBlocker(check,row,index) {
+// still not checked even if an exception was recorded. Submission completion
+// uses the same evidence guard, requiring explicit approval for uncertainty.
+export function reviewCheckBlocker(check,row,index,{approvedOnly=false}={}) {
   const reason=checkEvaluationBlocker(check,row);
   if (!reason) return '';
   if(check.kind==='exists' && row.presence?.[check.field]?.status==='uncertain' &&
      !row.pendingOcr?.includes(check.field) && row.template?.boxes?.[check.field] &&
      (row.issues??[]).some(issue=>issue.qaCheck===index&&issue.field===check.field&&
-       issue.blocking===false&&accepted(issue,row))) return '';
+       issue.blocking===false&&(approvedOnly?decisionFor(row,issue)?.outcome==='approve':accepted(issue,row)))) return '';
   return reason;
 }
 

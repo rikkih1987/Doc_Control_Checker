@@ -1,7 +1,8 @@
 import { drawingNumberKey } from './drawing-identity.js';
 import { capturedSubmissionFields } from './previous-submission-comparison.js';
-import { currentManualOcrVerification, manualOcrVerifications } from './ocr-review.js';
-import { checkEvaluationBlocker } from './check-builder-model.js';
+import { currentManualOcrVerification, manualOcrVerifications, uncertainReading } from './ocr-review.js';
+import { reviewCheckBlocker } from './field-review-status.js';
+import { decisionFor, blockingIssues } from './review-decisions.js';
 import { canonical, valueOf } from './checks.js';
 
 export const projectFolders = {profiles:'Project Profile', examples:'Example Drawings', records:'Issue Register', reports:'HTML Reports'};
@@ -85,9 +86,12 @@ export function submissionBlockers({rows,rules,readiness,expected,excludedCount,
   if (readiness.coverage.failed || readiness.pending || readiness.unassigned) reasons.push('Finish extraction and resolve skipped or unmapped drawings.');
   if (readiness.unreviewed) reasons.push(readiness.unreviewed+' drawing(s) have not been reviewed.');
   if (!rules.drawingChecks.length) reasons.push('Apply at least one drawing check.');
-  const fixed=rows.filter(row=>row.issues?.some(issue=>issue.blocking!==false)).length;
-  if (fixed || readiness.blocked) reasons.push(Math.max(fixed,readiness.blocked)+' drawing(s) have an original blocking finding. An approved exception passes review, but completion still requires correction and recheck of the PDF.');
-  if (rows.some(row=>rules.drawingChecks.some(check=>check.kind !== 'revisionSequence' && checkEvaluationBlocker(check,row)))) reasons.push('One or more configured checks were not run.');
+  // Preserve approved findings as exceptions, but never count an ignored
+  // blocking finding, a rejection, or an unverified required check as passed.
+  const unresolved=rows.filter(row=>blockingIssues(row).length || (row.issues??[]).some(issue=>issue.blocking!==false && decisionFor(row,issue)?.outcome!=='approve')).length;
+  if (unresolved || readiness.blocked) reasons.push(Math.max(unresolved,readiness.blocked??0)+' drawing(s) have an unresolved blocking finding or a rejected warning. Review the evidence and approve an exception or correct and recheck.');
+  if (rows.some(row=>!Array.isArray(row.issues)||rules.drawingChecks.some((check,index)=>check.kind !== 'revisionSequence' && reviewCheckBlocker(check,row,index,{approvedOnly:true})))) reasons.push('One or more configured checks were not run or verified.');
+  if (rows.some(row=>uncertainReading(row,'number')||uncertainReading(row,'revision'))) reasons.push('Verify conflicting drawing numbers and revisions from the PDF.');
   const keys=rows.map(row=>drawingNumberKey(valueOf(row,'number')));
   if (rows.some(row=>!valueOf(row,'revision'))) reasons.push('Every drawing needs a verified revision.');
   if (keys.some(k=>!k) || new Set(keys).size!==keys.length) reasons.push('Every drawing needs a unique drawing number.');
@@ -95,10 +99,22 @@ export function submissionBlockers({rows,rules,readiness,expected,excludedCount,
   if (referencePending || (referenceRequired && !hasReference)) reasons.push('Load the mapped reference register and finish Compare first.');
   return reasons;
 }
+// Store the original finding and decision separately from the effective QA result.
+export function submissionExceptions(row) {
+  return (row.issues??[]).flatMap(issue=>{
+    const decision=decisionFor(row,issue);
+    if(!decision||!['approve','ignore'].includes(decision.outcome))return [];
+    return [{field:issue.field??'',group:issue.group??'',finding:issue.text??'',
+      severity:issue.blocking!==false?'blocking':'warning',expected:issue.expected??'',
+      observed:issue.observed??valueOf(row,issue.field)??'',outcome:decision.outcome,
+      reason:decision.reason??'',reviewer:decision.actor??'',decidedAt:decision.at??'',
+      ...(decision.actor?{}:{attestedByCompletionReviewer:true})}];
+  });
+}
 export function submissionDrawings(rows) {
   return rows.map(row=>({key:drawingNumberKey(valueOf(row,'number')),number:valueOf(row,'number'),
     title:valueOf(row,'title'),revision:valueOf(row,'revision'),filename:row.input.name,page:row.number,
-    hash:row.input.hash,packages:row.packages??[],fieldValues:capturedSubmissionFields(row),manualReads:[
+    hash:row.input.hash,packages:row.packages??[],fieldValues:capturedSubmissionFields(row),exceptions:submissionExceptions(row),manualReads:[
       ...Object.entries(row.values??{}).flatMap(([field,v])=>{
         if(v?.override===undefined||currentManualOcrVerification(row,field))return [];
         return [{field,original:v.value,confirmed:v.override}];

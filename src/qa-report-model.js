@@ -2,7 +2,8 @@
 // reviewer's assigned subset or derive a new result from the displayed text.
 import { manualOcrVerifications } from './ocr-review.js';
 import { fields, metadataFields, reviewFields, ruleFieldKey, valueOf } from './checks.js';
-import { checkEvaluationBlocker, checkRuleSummary } from './check-builder-model.js';
+import { checkRuleSummary } from './check-builder-model.js';
+import { reviewCheckBlocker } from './field-review-status.js';
 import { decisionFor } from './review-decisions.js';
 import { compareReviewText } from './review-workbench.js';
 
@@ -21,8 +22,8 @@ function issueState(row, issue, notChecked) {
   if (row.error || issue.group === 'PDF extraction') return 'unchecked';
   const decision = decisionFor(row,issue);
   if (decision?.outcome === 'reject' || decision?.outcome === 'return') return 'fail';
-  if (['approve','ignore'].includes(decision?.outcome)) return 'exception';
   if (notChecked) return 'unchecked';
+  if (['approve','ignore'].includes(decision?.outcome)) return 'exception';
   return issue.blocking !== false ? 'fail' : 'warning';
 }
 function expectedLabels(check, row, issue, evidence, requirement) {
@@ -132,7 +133,7 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], prio
       return state;
     }
     for (const [i,check] of configured.entries()) {
-      const reason=checkEvaluationBlocker(check,row);
+      const reason=reviewCheckBlocker(check,row,i,{approvedOnly:Boolean(coverage.sharedExport?.submission)});
       const found=(byIndex.get(i) ?? []).map(issue => include(i,issue,checks[i],reason));
       model.cells[i]=found.length ? best(found) : reason ? 'unchecked' : 'pass';
       if (!found.length && reason && !row.error) model.issues.push({

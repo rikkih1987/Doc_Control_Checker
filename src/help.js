@@ -178,9 +178,9 @@ const stepHelp = {
     'Use Export QA report to share an offline Action list and Drawing register with highlighted PDF crops. Export data CSV is optional for importing results elsewhere.',
     'Select a value or a flagged check to see its evidence. Printed size comes from the mapped title block. PDF size comes from the page dimensions.',
     'Filter by Title block layout, or use Show unassigned drawings to isolate sheets needing a layout. If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract. The manual choice is kept for that PDF page during this submission.',
-    'Group by check or use Quick review for repeated issues. Quick review locks the starting queue; the filter controls stay visible but cannot be changed until you exit. Reject closes the check (or advances Quick review), marks it pale red, and leaves it blocking until corrected. Approve exception records why one issue is acceptable; Mark drawing reviewed records completion for the whole drawing.',
+    'Group by check or use Quick review for repeated issues. Quick review locks the starting queue; the filter controls stay visible but cannot be changed until you exit. Reject closes the check (or advances Quick review), marks it pale red, and leaves it blocking until corrected. Approve exception turns the resolved check green and keeps the finding in the audit. A blocking exception needs a reason. Mark drawing reviewed records completion for the whole drawing. Approved exceptions count toward Complete submission; rejected, unreadable or unrun required checks do not.',
     'Active filters appear as removable labels. In Drawings, expand the arrow beside the drawing number to see the full fields, source PDF and checks.',
-    'In Drawings, green fields passed, amber fields have warnings or recorded exceptions, red fields block or were rejected, blue awaits processing, and plain fields are not checked. Use Columns to show, hide or reorder on-screen fields. Manage exports controls register exports separately.',
+    'In Drawings, green fields passed or have approved exceptions, amber fields have open warnings, red fields block or were rejected, blue awaits processing, and plain fields are not checked. Use Columns to show, hide or reorder on-screen fields. Manage exports controls register exports separately.',
     'OCR confidence and agreement come from the reader, not the QA rule. If plausible readings disagree, Verify manually from the crop. A reference-match percentage describes graphical similarity.',
   ]],
   compare: ['Compare', [
@@ -193,7 +193,7 @@ const stepHelp = {
   sheet: ['Review this sheet', [
     'Use Previous sheet and Next sheet above the PDF to move through the starting filtered drawing list, including separate single-sheet PDFs. Back to register restores the list. Fit sheet and Fit title block only change the view.',
     'Choose a title block layout and re-extract if fields are empty or misaligned. Manual choices stay with this exact PDF page; use automatic layout recognition to reset.',
-    'Select a source to inspect the mapped crop. Correct extracted values against the drawing then use Mark drawing reviewed. This does not approve open issues.',
+    'Click a field status to approve or reject its check, or verify a mapped reading from the crop. Metadata-only fields are not checks. Mark drawing reviewed does not approve open issues.',
   ]],
 };
 

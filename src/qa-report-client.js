@@ -12,6 +12,8 @@
   const byId=new Map(report.rows.map(row=>[row.id,row]));
   const date=value=>value ? value.replace('T',' ').slice(0,16)+' UTC' : '';
   const stats=report.stats;
+  const completed=Boolean(report.shared?.submission);
+  const acceptedPass=row=>row.status==='pass'||(completed&&row.status==='exception');
   let mode='action',filter=stats.fail?'fail':stats.unchecked?'unchecked':stats.warning?'warning':stats.exception?'exception':'all';
   let page=0,selected=report.rows[0]?.id,detailKey='';
   const pageSize=20;
@@ -19,6 +21,7 @@
     const [icon,label]=states[state] ?? ['–','Not flagged'];
     return '<span class="pill '+e(state)+'"><span aria-hidden="true">'+icon+'</span>'+e(short && state==='pass'?'Pass':short && state==='fail'?'Fail':label)+'</span>';
   };
+  const rowPill=row=>completed&&row.status==='exception'?'<span class="pill pass">✓ Passed · exceptions</span>':pill(row.status);
   const value=(label,text,state='')=>'<div class="value '+state+'"><span>'+e(label)+'</span><strong>'+e(text || 'Not available')+'</strong></div>';
   function norm(txt){return String(txt ?? '').normalize('NFKC').replace(/[–—]/g,'-').toLocaleLowerCase('en-GB');}
   function nodeOptions(target,list) {
@@ -28,9 +31,9 @@
   $('report-state').textContent=report.shared?.status || (report.coverage.incomplete || report.coverage.pending ? 'DRAFT · drawing processing incomplete' : 'QA snapshot');
   if (report.comparison && $('report-comparison')) {
     const item=report.comparison;
-    const checkState=stats.fail?'Failures found':stats.unchecked || report.coverage.pending || report.coverage.incomplete || !report.rows.length?'Not complete':stats.warning || stats.exception?'No blocking failures; see warnings and exceptions':'Passed';
+    const checkState=stats.fail?'Failures found':stats.unchecked || report.coverage.pending || report.coverage.incomplete || !report.rows.length?'Not complete':stats.warning?'No blocking failures; see warnings and exceptions':stats.exception?(completed?'Passed · recorded exceptions':'No blocking failures; see exceptions'):'Passed';
     const compareState=item.status==='matched'?'pass':item.status==='differences'?(item.mode==='required'?'fail':'warning'):'unchecked';
-    const drawingState=checkState==='Passed'?'pass':stats.fail?'fail':stats.warning || stats.exception?'warning':'unchecked';
+    const drawingState=checkState.startsWith('Passed')?'pass':stats.fail?'fail':stats.warning || stats.exception?'warning':'unchecked';
     const count=item.checked?(' · '+num(item.matches)+' of '+num(item.checked)+' submitted drawings match.'):'';
     const untied=item.referenceOnly ? '<details><summary>'+countLabel(item.referenceOnly,'register-only drawing')+' (outside this submission)</summary><p>'+item.registerOnly.map(e).join(', ')+'</p></details>':'';
     const source=item.source?'<p class="subtle">'+e(item.source)+' · '+e(item.readAt?'Snapshot read '+date(item.readAt):'Read time not recorded')+'</p>':'';
@@ -39,21 +42,26 @@
   }
   $('metric-total').textContent=num(report.rows.length);
   $('metric-failed').textContent=num(stats.fail);
-  $('metric-passed').textContent=num(stats.pass);
-  $('metric-other').textContent=num(stats.warning+stats.exception+stats.unchecked);
+  $('metric-passed').textContent=num(stats.pass+(completed?stats.exception:0));
+  $('metric-other').textContent=num(stats.warning+stats.unchecked+(completed?0:stats.exception));
+  if(completed){
+    $('metric-passed').parentElement.querySelector('span').textContent='Passed / accepted';
+    $('metric-passed').parentElement.querySelector('small').textContent=num(stats.exception)+' drawing(s) with recorded exceptions';
+    $('metric-other').parentElement.querySelector('small').textContent='Unresolved warnings or not checked';
+  }
   $('metric-issues').textContent=countLabel(report.failingChecks,'failing check');
   const supplementary=['warning','exception','unchecked'];
   const hasResult=(row,key,check='')=>{
     if (key==='register-differences') return Boolean(row.registerComparison && row.registerComparison.kind!=='complete');
     if (key==='all') return !check || Object.hasOwn(row.cells,check);
     if (key==='pass'||key==='fail') {
-      if (row.status!==key) return false;
-      return !check || row.cells[check]===key || row.issues.some(issue=>issue.key===check&&issue.state===key);
+      if (key==='pass'?!acceptedPass(row):row.status!==key) return false;
+      return !check || row.cells[check]===key || (completed&&key==='pass'&&row.cells[check]==='exception') || row.issues.some(issue=>issue.key===check&&issue.state===key);
     }
     return (!check&&row.status===key) || (check&&row.cells[check]===key) ||
       row.issues.some(issue=>issue.state===key&&(!check||issue.key===check));
   };
-  const filterCounts={...stats};
+  const filterCounts={...stats,pass:stats.pass+(completed?stats.exception:0)};
   for(const key of supplementary)filterCounts[key]=report.rows.filter(row=>hasResult(row,key)).length;
   filterCounts['register-differences']=report.comparison?.unresolved??0;
   const filterOptions=[['fail','✕ Failed'],['pass','✓ Passed'],['all','All drawings'],['warning','Warnings'],['exception','Exceptions'],['unchecked','Not checked'],['register-differences','Register differences']];
@@ -95,7 +103,7 @@
       (isJpeg?'<img loading="lazy" src="'+image+'" alt="Cropped source PDF with the mapped field outlined">':
         '<p class="no-image">'+e(issue.evidenceNote || 'No drawing crop is included for this check.')+'</p>')+
       '<div class="source"><span><strong>Source:</strong> '+e(row.filename)+'</span></div></div>'+
-      (issue.decision?'<p class="subtle"><strong>'+e(labels[issue.decision.outcome] || issue.decision.outcome)+'</strong> · '+[issue.decision.actor,date(issue.decision.at),issue.decision.reason].filter(Boolean).map(e).join(' · ')+'</p>':'')+
+      (issue.decision?'<p class="subtle"><strong>'+e(labels[issue.decision.outcome] || issue.decision.outcome)+'</strong> · '+[issue.decision.actor||((completed&&['approve','ignore'].includes(issue.decision.outcome))?'Unnamed local decision; attested at completion by '+report.shared.actor:''),date(issue.decision.at),issue.decision.reason].filter(Boolean).map(e).join(' · ')+'</p>':'')+
       (issue.action?'<div class="action-box"><strong>What to do</strong>'+e(issue.action)+'</div>':'')+'</div></details>';
   }
   function details(row,check){
@@ -104,7 +112,7 @@
     const issue=selectedPass ? null : selectedFinding(row,check);
     const checkTitle=report.checks.find(item=>item.id===check)?.title;
     const summary=(selectedPass ? (checkTitle||'Selected check')+' · Passed' : issue?.title) || (row.status==='pass'?'All drawing checks passed':'There is no completed QA result');
-    let body=pill(row.status)+'<h3>'+e(summary)+'</h3><div class="identity"><strong>'+e(row.number || 'No drawing number')+'</strong> · '+e(row.title || row.filename)+'</div>';
+    let body=rowPill(row)+'<h3>'+e(summary)+'</h3><div class="identity"><strong>'+e(row.number || 'No drawing number')+'</strong> · '+e(row.title || row.filename)+'</div>';
     body+='<p class="subtle">'+[row.filename,'Page '+row.page,row.layout,...row.packageNames].filter(Boolean).map(e).join(' · ')+'</p>';
     if(row.reviewed)body+='<p class="subtle">Reviewed · '+[row.reviewed.actor,date(row.reviewed.at)].filter(Boolean).map(e).join(' · ')+'</p>';
     if(selectedPass)body+='<p class="subtle">The selected check passed. The drawing’s overall result is shown above.</p>';
@@ -126,13 +134,13 @@
     if(mode==='action')return rows.map(row=>{
       const issue=selectedFinding(row,check);
       const count=row.issues.filter(item=>item.state==='fail').length;
-      return '<button type="button" class="item" data-id="'+row.id+'" aria-current="'+(row.id===selected)+'"><span class="row-top"><span class="mono">'+e(row.number || row.filename)+'</span>'+pill(row.status)+'</span>'+
+      return '<button type="button" class="item" data-id="'+row.id+'" aria-current="'+(row.id===selected)+'"><span class="row-top"><span class="mono">'+e(row.number || row.filename)+'</span>'+rowPill(row)+'</span>'+
         '<h4>'+e(row.title || 'Drawing title unavailable')+'</h4><span class="row-sub">'+e(filter==='register-differences'?'Register: '+row.registerComparison.label:(issue?.title || (row.status==='pass'?'All checks passed':'No completed check')))+
         (count>1?' · '+countLabel(count,'failure'):'')+'<span class="arrow" aria-hidden="true">›</span></span></button>';
     }).join('');
     return '<div class="grid-wrap"><table class="matrix"><thead><tr><th scope="col">Drawing</th><th scope="col">QA result</th>'+
       report.checks.map(item=>'<th scope="col" title="'+e(item.requirement)+'">'+e(item.title)+'<br>'+e(item.requirement)+'</th>').join('')+'</tr></thead><tbody>'+
-      rows.map(row=>'<tr aria-current="'+(row.id===selected)+'"><td><button class="number" type="button" data-id="'+row.id+'">'+e(row.number || row.filename)+'</button><div class="title">'+e(row.title)+'</div></td><td>'+pill(row.status)+'</td>'+
+      rows.map(row=>'<tr aria-current="'+(row.id===selected)+'"><td><button class="number" type="button" data-id="'+row.id+'">'+e(row.number || row.filename)+'</button><div class="title">'+e(row.title)+'</div></td><td>'+rowPill(row)+'</td>'+
         report.checks.map(item=>{
           const state=row.cells[item.id];if(!state)return '<td>—</td>';
           const [icon,name]=states[state] ?? ['',''];

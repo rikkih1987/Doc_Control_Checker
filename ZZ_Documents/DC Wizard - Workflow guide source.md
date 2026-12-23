@@ -177,7 +177,7 @@ Send one offline report rather than a spreadsheet and separate screenshots.
 
 1. **Export in Review.** Choose **Export draft QA report**. If processing is still running, the report is a snapshot of the results available so far; pending drawings are not passes. Keep the original PDFs connected if you want evidence crops. Open the downloaded HTML in Edge.
 2. **Find the action.** **Action list** opens on **Failed** when there are failures. Click a drawing to see each reason, expected and observed values, and the highlighted title-block crop when available. Metadata-only findings explain the comparison instead.
-3. **See the full picture.** Use **Drawing register**, **Passed** or **All drawings**. Search or filter by check or package. Warnings, exceptions and not-checked filters include secondary findings even on failed drawings. Drawing-check results and register results are shown separately. If Compare ran, use **Register differences** to find its unmatched drawings and mismatched fields. Read **Coverage and exclusions** before relying on the report.
+3. **See the full picture.** Use **Drawing register**, **Passed** or **All drawings**. In a completed report, Passed includes recorded approved exceptions; filter Exceptions to see their original findings and decisions. Search or filter by check or package. Warnings, exceptions and not-checked filters include secondary findings even on failed drawings. Drawing-check results and register results are shown separately. If Compare ran, use **Register differences** to find its unmatched drawings and mismatched fields. Read **Coverage and exclusions** before relying on the report.
 4. **Share the snapshot.** The HTML contains crops, not whole PDFs. Send it through the approved project channel. Use **Export data CSV** only for data import; **Compare** still has its own exports.
 
 {img qa-report|An actual draft HTML report. Drawing-check results and register comparison are labelled separately.}
@@ -268,18 +268,18 @@ The master folder is for DC Wizard records. Reference spreadsheets or online wor
 # Complete a submission
 A draft report can be exported at any point. A completed submission is a separate, checked record of the drawings reviewed.
 
-1. **Clear blockers.** Check every expected PDF, reconnect the sources, resolve failures by correcting and rechecking the drawings, and mark them reviewed. Passed · approved exceptions is a review result. Under the current completion policy, original blocking findings still need correction and recheck before completing the submission.
+1. **Clear blockers.** Check every expected PDF, reconnect the sources, resolve findings by correcting and rechecking or explicitly approving an exception, and mark them reviewed. Approved exceptions count toward completion; skipped, rejected or genuinely unchecked requirements do not.
 2. **Verify required Compare.** If required, every submitted drawing must match. Reselect the current local/network register or let DC Wizard re-read the connected direct link. Changed required data blocks completion. For a shared review, load the register before publishing; if it changes, update and republish the review. Optional Compare does not block; the QA report records whether you ran it and any differences found.
-3. **Record it.** In Review choose **Complete submission**, confirm the name/package, purpose and reviewer, and select **Save QA completion**. In a shared review any active reviewer can complete. DC Wizard verifies the saved report and submission record. Retry if saving is interrupted. **QA complete** does not mean drawings were issued.
+3. **Record it.** In Review choose **Complete submission**, confirm the name/package, purpose and reviewer, and select **Save QA completion**. In a shared review any active reviewer can complete. DC Wizard lists accepted exceptions and retains the reason, reviewer and time. The completion reviewer attests unnamed local decisions. Retry if saving is interrupted. **QA complete** does not mean issued.
 
-{img complete-submission|The completion dialogue checks the submission details and the reference file without changing the source register.}
+{img complete-submission-exceptions|The completion dialogue shows accepted findings and the named reviewer. Required Compare still checks the reference file without changing it.}
 
 # Drawing Issue Register
 Open **Issue Register** from a shared project. Use it to answer both “what is the latest revision?” and “what was checked together?”
 
 1. **Latest by drawing** shows the newest completed entry for each drawing. A partial reissue changes only the drawings included in that later submission.
 2. **Submission history** lists each completed set. Expand the drawing list or download the linked final HTML report. Use **Refresh** to read changes from the project folder.
-3. **Check distribution scope.** The final report covers the entire submission, not just the current filters. Before sending one outside the review team, test the intended open/download route with a fictional report and confirm the recipient may see the full record.
+3. **Check distribution scope.** The final report covers the entire submission, not just the current filters. Before sending one outside the review team, test the intended open/download route with a fictional report and confirm the recipient may see the full record. The completed report also records approved exceptions.
 
 {img issue-register|Latest by drawing shows the revision, submission and saved QA report.}
 
