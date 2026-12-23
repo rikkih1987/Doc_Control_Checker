@@ -57,28 +57,87 @@ def step(y,number,txt):
  c.setFillColor(color(soft));c.circle(L+10,y-8,9,fill=1,stroke=0)
  c.setFillColor(color(accent));c.setFont('Bold',9);c.drawCentredString(L+10,y-11,str(number))
  return para(L+27,y,txt,usable-27)-9
-def fig(y,key,note,cap=300):
+# Numbered outlines point to real controls (normalised to capture size).
+# Keep these coordinates aligned with capture.py and test screenshots.
+annotations={
+ 'add-layout':[(1,.02,.32,.98,.42),(2,.015,.50,.38,.62),(3,.83,.86,.985,.97)],
+ 'review-filter-empty':[(1,.005,.005,.995,.23),(2,.30,.71,.70,.90)],
+ 'compare':[(1,.011,.47,.455,.625),(2,.617,.50,.778,.68),(3,.797,.50,.98,.68)],
+ 'progress-details':[(1,.448,.49,.765,.78),(2,.80,.49,.962,.78)],
+ 'sheet-approval-review':[(1,.035,.115,.732,.158),(2,.75,.477,.967,.582),(3,.035,.477,.298,.525)]
+}
+def annotate(key,x,y,w,h):
+ for n,a,b,d,e in annotations.get(key,[]):
+  c.setStrokeColor(color('#1664A7'));c.setLineWidth(1.5)
+  c.roundRect(x+a*w,y+(1-e)*h,(d-a)*w,(e-b)*h,3,stroke=1,fill=0)
+  xx=x+a*w+5; yy=y+(1-b)*h+3
+  c.setFillColor(color('#1664A7'));c.circle(xx,yy,7,stroke=0,fill=1)
+  c.setFillColor(color('#FFFFFF'));c.setFont('Bold',8);c.drawCentredString(xx,yy-2.8,str(n))
+def flow(y,text,arrows=True):
+ items=text.split('|')
+ assert len(items)%2==0
+ n=len(items)//2; gap=18; ww=(usable-gap*(n-1))/n; hh=66
+ for i in range(n):
+  x=L+i*(ww+gap)
+  c.setFillColor(color('#EAF3F1'));c.setStrokeColor(color('#BCD6CE'));c.roundRect(x,y-hh,ww,hh,7,fill=1,stroke=1)
+  t=para(x+9,y-10,'**'+items[i*2]+'**',ww-18,10,13,accent)
+  para(x+9,t-5,items[i*2+1],ww-18,9.2,12,ink)
+  if arrows and i<n-1:
+   a=x+ww+3; b=x+ww+gap-3; mid=y-hh/2
+   c.setStrokeColor(color(accent));c.setLineWidth(1.4);c.line(a,mid,b,mid)
+   c.line(b-4,mid+4,b,mid);c.line(b-4,mid-4,b,mid)
+ return y-hh-15
+def status(y,text):
+ palette={'green':('#E2F4E8','#1B653B'),'red':('#FBE6E6','#9C2934'),'amber':('#FFF1D6','#805415'),'blue':('#E7F1FC','#255C99'),'grey':('#EDF1F3','#4B6065')}
+ items=text.split('|');n=len(items)//2;gap=6;w=(usable-gap*(n-1))/n
+ for i in range(n):
+  x=L+i*(w+gap);bg,fg=palette[items[i*2+1]]
+  c.setFillColor(color(bg));c.roundRect(x,y-34,w,34,5,fill=1,stroke=0)
+  p=paragraph('**'+items[i*2]+'**',w-12,8.5,10.5,fg);_,h=p.wrap(w-12,100);p.drawOn(c,x+6,y-17-h/2)
+ return y-44
+# Focus long or wide captures on the relevant controls. Clip the original
+# image in the PDF so its full-resolution source remains available for reuse.
+crops={
+ 'field-purpose':(0,0,1,.49),
+ 'layout-selector':(0,0,1,.55),
+ 'review-coloured-grid':(.025,.67,.58,.875),
+ 'layout-recognition':(0,.18,1,.89),
+}
+def crop_geometry(key):
  path=root/'img'/f'{key}.jpg'
  with Image.open(path) as im: iw,ih=im.size
- k=min(usable/iw,cap/ih)
- size=(iw*k,ih*k)
- x=L+(usable-size[0])/2
+ a,b,d,e=crops.get(key,(0,0,1,1))
+ return path,iw,ih,a,b,d,e
+def draw_capture(key,x,top,span,cap):
+ path,iw,ih,a,b,d,e=crop_geometry(key)
+ k=min(span/(iw*(d-a)),cap/(ih*(e-b)))
+ w,h=iw*k*(d-a),ih*k*(e-b)
+ c.saveState()
+ clip=c.beginPath();clip.rect(x,top-h,w,h);c.clipPath(clip,stroke=0,fill=0)
+ full_x=x-a*iw*k;full_y=top+b*ih*k-ih*k
+ c.drawImage(ImageReader(str(path)),full_x,full_y,width=iw*k,height=ih*k)
+ annotate(key,full_x,full_y,iw*k,ih*k)
+ c.restoreState()
  c.setStrokeColor(color('#C8D9D3'));c.setLineWidth(.7)
- c.rect(x-.4,y-size[1]-.4,size[0]+.8,size[1]+.8,fill=0,stroke=1)
- c.drawImage(ImageReader(str(path)),x,y-size[1],width=size[0],height=size[1],mask=None)
- return para(L,y-size[1]-7,note,usable,8.7,12,muted)-14
+ c.rect(x-.4,top-h-.4,w+.8,h+.8,fill=0,stroke=1)
+ return w,h
+def dimensions(key,span,cap):
+ _,iw,ih,a,b,d,e=crop_geometry(key)
+ k=min(span/(iw*(d-a)),cap/(ih*(e-b)))
+ return iw*k*(d-a),ih*k*(e-b)
+def fig(y,key,note,cap=300):
+ w,h=dimensions(key,usable,cap)
+ draw_capture(key,L+(usable-w)/2,y,usable,cap)
+ return para(L,y-h-9,note,usable,8.7,12,muted)-14
 def pair(y,left,right,note):
     spans = [(left, usable*.73),(right, usable*.23)] if right == 'magnifier' else [(left, usable*.48),(right, usable*.48)]
-    maxh = 0
+    cap=230 if right=='magnifier' else 190 if right in ['explicit-default-layout','layout-preflight'] else 178
+    maxh=0
     for index,(key,span) in enumerate(spans):
-        path = root/'img'/f'{key}.jpg'
-        with Image.open(path) as im: iw,ih = im.size
-        k = min(span/iw,(230 if right == "magnifier" else 125 if right == "field-purpose" else 150 if right == "explicit-default-layout" else 178)/ih)
-        ww,hh = iw*k,ih*k
-        x = L if index == 0 else R-ww
-        c.setStrokeColor(color('#C8D9D3'));c.setLineWidth(.7)
-        c.rect(x-.4,y-hh-.4,ww+.8,hh+.8,fill=0,stroke=1)
-        c.drawImage(ImageReader(str(path)),x,y-hh,width=ww,height=hh)
+        ww,hh=dimensions(key,span,cap)
+        # Centre inside each column (rather than pinning narrow images to edges).
+        x=L+(span-ww)/2 if index==0 else R-span+(span-ww)/2
+        draw_capture(key,x,y,span,cap)
         maxh=max(maxh,hh)
     return para(L,y-maxh-7,note,usable,8.7,12,muted)-14
 
@@ -86,46 +145,81 @@ def chrome(page,total):
  line(L,45,R,45)
  word(L,29,'DC WIZARD  /  ILLUSTRATED WORKFLOW',8,'Bold',muted)
  c.setFont('Bold',8);c.setFillColor(color(muted));c.drawRightString(R,29,f'{page:02d} / {total:02d}')
+ if page>2:
+  word(R-104,29,'Contents',8,'Bold',accent);c.linkRect('','contents',(R-110,23,R-56,39),relative=0,thickness=0)
 pages=[]
 for heading,body in re.findall(r'^# ([^\n]+)\n(.*?)(?=^# |\Z)',source,re.M|re.S):
  pages.append((heading,body))
-total=len(pages)+1
+total=len(pages)+2
 c.bookmarkPage('cover')
 c.addOutlineEntry('Start here','cover')
-c.setFillColor(color(dark));c.rect(0,H-264,W,264,fill=1,stroke=0)
-word(L,H-65,'HDR  /  DIGITAL DELIVERY',11,'Bold','#A2DCCB')
-word(L,H-131,'DC Wizard',51,'Bold','#FFFFFF')
-word(L,H-173,'Illustrated workflow guide',22,'Body','#E0F1EB')
-para(L,H-199,'Map a title block, check individual drawings, and review a drawing set on your own or with a team.',usable,12,18,'#E0F1EB')
-button(L,H-286,'Download a build', 'https://github.com/rikkih1987/Doc_Control_Checker/actions/workflows/standalone-html.yml')
-y=para(L,H-333,'Choose the latest successful run on <b>main</b>, download the <b>DC Wizard</b> artifact, unzip it and open <b>DC_Wizard.html</b> in desktop Edge. For a team pilot, give everyone the same verified build.'.replace('<b>','**').replace('</b>','**'),usable,10.2,15)
-word(L,y-30,'JUMP TO A STAGE',9,'Bold',accent)
-y-=53
-workflow_tags=['0','1','1a','1b','1c','2','2a','2b','2c','3','3a','3b','3c','4','4a','4b','5','5a','5b','A','B','C','D','E','F','G']
-for i,(heading,_) in enumerate(pages,1):
- word(L,y,workflow_tags[i-1],9,'Bold',accent)
- word(L+34,y,heading,10,'Bold')
- c.setFont('Body',9);c.setFillColor(color(muted));c.drawRightString(R,y,str(i+1))
- c.linkRect('',f'p{i}',(L,y-5,R,y+12),relative=0,thickness=0)
- line(L,y-9,R,y-9,'#DCE6E0')
- y-=11.4
-y=callout(y-5,'**Standards** = reusable checks. **Project** = pinned standards, mappings and team. **Submission** = PDFs and review decisions. A review backup is an optional local recovery copy.')
+c.setFillColor(color(dark));c.rect(0,H-218,W,218,fill=1,stroke=0)
+word(L,H-53,'HDR  /  DIGITAL DELIVERY',11,'Bold','#A2DCCB')
+word(L,H-112,'DC Wizard',48,'Bold','#FFFFFF')
+word(L,H-152,'Step-by-step visual guide',22,'Body','#E0F1EB')
+para(L,H-172,'Drawing quality checks, from project setup to QA completion.',usable,12,17,'#E0F1EB')
+word(L,H-247,'THE WORKFLOW AT A GLANCE',10,'Bold',accent)
+quick=[
+ ('1','Open project','Choose your project and test the title block.',2),
+ ('2','Set up checks','Create or apply rules and optional packages.',6),
+ ('3','Add PDFs','Load the submission, extract fields and track progress.',10),
+ ('4','Review drawings','Resolve findings and verify unread fields.',14),
+ ('5','Compare','Optional reference register or previous submission.',17),
+ ('6','Export and complete','Send findings, recheck corrections, record QA.',16)]
+y=H-262
+for number,title,desc,idx in quick:
+ c.setFillColor(color(soft));c.roundRect(L,y-48,usable,48,6,fill=1,stroke=0)
+ c.setFillColor(color(accent));c.circle(L+19,y-24,12,fill=1,stroke=0)
+ c.setFillColor(color('#FFFFFF'));c.setFont('Bold',11);c.drawCentredString(L+19,y-28,number)
+ word(L+40,y-17,title,12,'Bold')
+ para(L+40,y-23,desc,usable-80,9.2,12,muted)
+ word(R-26,y-28,'>',12,'Bold',accent)
+ c.linkRect('',f'p{idx}',(L,y-48,R,y),relative=0,thickness=0)
+ y-=54
+y=callout(y-4,'**Already set up?** Start at Add PDFs. Reviewing with others? Open the shared review instead. Click any step above to jump to its instructions.')
+button(L,y-2,'Download a build','https://github.com/rikkih1987/Doc_Control_Checker/actions/workflows/standalone-html.yml')
+c.setFillColor(color(accent));c.roundRect(L+172,y-32,118,30,6,fill=1,stroke=0)
+word(L+187,y-21,'Find a topic',10.5,'Bold','#FFFFFF')
+c.linkRect('','contents',(L+172,y-32,L+290,y-2),relative=0,thickness=0)
+# Internal contents link rather than relying on an external navigation link.
 commit=json.loads((root/'build.json').read_text())['commit']
 today=datetime.now(UTC)
 date=f'{today.day} {today.strftime("%B %Y")}'
 word(L,61,f'Workflow build {commit} · {date} · Fictional sample data',8.2,'Body',muted)
 chrome(1,total);c.showPage()
-caps={'standards-editor':196,'standards-usage':182,'layout-recognition':132,'layout-preflight':141,'qa-report':255,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'ocr-workers':208,'ocr-live':155,'manual-ocr':290,'intake-dashboard':180,'progress-checklist':190,'progress-details':180,'intake':115,'timing-download':23,'review':140,'review-recovery':285,'review-filter-empty':107,'review-status':50,'review-signoff':82,'drawing-grid':120,'quick-review':120,'exports':90,'compare':250,'saved-reference':125,'directory':145,'team':175,'assign':195,'publish':95,'queue':165,'project-launch':230,'complete-submission':185,'complete-submission-exceptions':295,'issue-register':235,'corrected-drawings':270,'review-coloured-grid':90,'sheet-review-compact':215,'sheet-approval-review':175,'add-layout':235,'layout-selector':190,'setup-readiness':160,'manual-layout':180,'reading-conflict':300,'previous-submission':285}
+c.bookmarkPage('contents');c.addOutlineEntry('Find a topic','contents')
+word(L,H-47,'QUICK REFERENCE',10,'Bold',accent)
+word(L,H-85,'Find a topic',31,'Bold')
+y=para(L,H-105,'Choose the latest successful build on main, download the DC Wizard artifact, unzip it and open **DC_Wizard.html** in desktop Edge. Use the same verified build across a team.',usable,10.5,15)-13
+groups=[('SET UP ONCE',0,9),('REVIEW EACH SUBMISSION',9,19),('SHARED PROJECTS AND COMPLETION',19,26)]
+for label,first,last in groups:
+ word(L,y,label,9,'Bold',accent);y-=19
+ for i in range(first,last):
+  heading=pages[i][0]
+  word(L+8,y,heading,10,'Bold')
+  c.setFont('Body',9);c.setFillColor(color(muted));c.drawRightString(R-5,y,str(i+3))
+  c.linkRect('',f'p{i+1}',(L,y-5,R,y+11),relative=0,thickness=0)
+  line(L,y-6,R,y-6,'#DCE6E0');y-=16
+ y-=11
+chrome(2,total);c.showPage()
+workflow_tags=['0','1','1a','1b','1c','2','2a','2b','2c','3','3a','3b','3c','4','4a','4b','5','5a','5b','A','B','C','D','E','F','G']
+caps={'project-create':115,'field-purpose':145,'standards-editor':196,'standards-usage':175,'layout-recognition':170,'layout-preflight':150,'qa-report':310,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'ocr-workers':204,'ocr-live':61,'manual-ocr':290,'intake-dashboard':210,'progress-checklist':190,'progress-details':170,'intake':310,'timing-download':23,'review':140,'review-recovery':285,'review-filter-empty':107,'review-status':50,'review-signoff':82,'drawing-grid':120,'quick-review':120,'exports':90,'compare':300,'saved-reference':125,'directory':180,'team':185,'assign':195,'publish':95,'queue':165,'project-launch':305,'complete-submission':185,'complete-submission-exceptions':295,'issue-register':235,'corrected-drawings':270,'review-coloured-grid':104,'sheet-review-compact':215,'sheet-approval-review':221,'add-layout':235,'layout-selector':190,'setup-readiness':160,'manual-layout':180,'reading-conflict':330,'previous-submission':285}
 for i,(heading,body) in enumerate(pages,1):
  c.bookmarkPage(f'p{i}');c.addOutlineEntry(heading,f'p{i}')
- word(L,H-44,('CORE WORKFLOW  /  STEP ' if workflow_tags[i-1][0].isdigit() else 'OPTIONAL RECOVERY  /  ' if workflow_tags[i-1]=='G' else 'SHARED REVIEW  /  ')+workflow_tags[i-1],9,'Bold',accent)
- word(L,H-86,heading,27,'Bold',ink)
+ word(L,H-44,('CORE WORKFLOW  /  STEP ' if workflow_tags[i-1][0].isdigit() else 'OPTIONAL RECOVERY  /  ' if workflow_tags[i-1]=='G' else 'SUBMISSION RECORD  /  ' if workflow_tags[i-1] in ('E','F') else 'SHARED REVIEW  /  ')+workflow_tags[i-1],9,'Bold',accent)
+ word(L,H-86,heading,min(27,27*usable/max(usable,pdfmetrics.stringWidth(heading,'Bold',27))),'Bold',ink)
  line(L,H-103,R,H-103)
  y=H-122
  for raw in body.splitlines():
   t=raw.strip()
   if not t: continue
-  if t.startswith('{pair '):
+  if t.startswith('{flow '):
+   y=flow(y-3,t[6:-1])
+  elif t.startswith('{cards '):
+   y=flow(y-3,t[7:-1],arrows=False)
+  elif t.startswith('{status '):
+   y=status(y-3,t[8:-1])
+  elif t.startswith('{pair '):
    keys,caption=t[6:-1].split('|',1)
    y=pair(y-3,*keys.split(),caption)
   elif t.startswith('{img '):
@@ -137,7 +231,7 @@ for i,(heading,body) in enumerate(pages,1):
    n,txt=t.split('. ',1);y=step(y,n,txt)
   else:
    y=para(L,y,t,usable,10.7,16,muted)-15
- if y<51: raise ValueError(f'Page {i+1} overflows: {y}')
- chrome(i+1,total);c.showPage()
+ if y<51: raise ValueError(f'Page {i+2} {heading} overflows: {y}')
+ chrome(i+2,total);c.showPage()
 c.save()
 print('Saved',dest,dest.stat().st_size)
