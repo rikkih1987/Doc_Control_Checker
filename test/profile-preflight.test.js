@@ -39,7 +39,8 @@ test('presence needs a capture area and reference; printed size needs a print fi
 });
 test('same-size layouts warn for overlap, not mutually exclusive rules',()=>{
   const risks=(a,b)=>profilePreflight([layout('a',{sheetFormat:'A3',recognition:a}),layout('b',{sheetFormat:'A3',recognition:b})]).recognitionRisks;
-  assert.equal(risks([], [prefix('S-')])[0].code,'recognition-missing');
+  assert.deepEqual(risks([], [prefix('S-')]),[]);
+  assert.equal(risks([], [])[0].code,'recognition-missing');
   assert.equal(risks([prefix('S-')],[prefix('s-100')])[0].code,'recognition-overlap');
   assert.equal(risks([label('Structural')],[prefix('S-')])[0].code,'recognition-overlap');
   assert.equal(risks([label('Structural')],[label('Mechanical',otherBox)])[0].code,'recognition-overlap');

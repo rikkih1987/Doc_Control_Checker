@@ -152,7 +152,7 @@ export function installHelp() {
 
 const stepHelp = {
   template: ['Map your layout', [
-    'Add layout: name it, choose an example PDF, map fields, then Save layout. Save project to retain every layout and its setup PDF.',
+    'Add layout: name it, choose an example PDF, map fields, then Save layout. Save project to retain every layout and its setup PDF. Keep one rule-free default for each size; identify specialist layouts.',
     'Choose a representative setup PDF and map the title-block fields. Pause over fine text to sharpen the magnifier. This only changes the preview, not OCR.',
     'Map the printed sheet size on each layout and choose its expected size, or use the saved PDF dimensions. Run Test setup drawing to see what each crop reads.',
     'Use Drawing checks to choose required fields and validation rules. Manage export columns in Review.',

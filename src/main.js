@@ -497,7 +497,7 @@ function drawSetup(background = false) {
   const recognitionCount=template.recognition?.length ?? 0;
   ui['layout-recognition-status'].textContent=recognitionCount
     ? `${recognitionCount} rule${recognitionCount===1?'':'s'} to identify this layout before extraction. Save layout and project to keep edits.`
-    : 'Same sheet size? Identify by PDF label or filename prefix.';
+    : 'No recognition rules. Use this as the default by giving other same-size layouts identifying rules.';
   const failures = currentCoverage().failed;
   ui['drawing-intake-summary'].textContent =
     `${documents.size} PDFs connected${inputs.length > documents.size ? ` · ${inputs.length - documents.size} to reconnect` : ''}${failures ? ` · ${failures} skipped` : ''}`;
@@ -1983,6 +1983,7 @@ const drawingCheckBuilder = makeDrawingCheckBuilder({
 function recognitionReason(row) {
   if(!row.template)return row.templateWarning || row.error || 'No layout could be assigned.';
   if(row.layoutRecognition?.why==='manual')return 'A layout was explicitly assigned; automatic recognition was not used.';
+  if(row.layoutRecognition?.why==='default')return 'Default layout selected: PDF size is compatible and all specialist recognition rules were ruled out.';
   if(row.layoutRecognition?.why==='matched'){
     const clues=row.layoutRecognition.evidence.filter(item=>item.layout===row.template.name && item.state==='match');
     return [pdfSizeLabel(row.sheetSize?.pdf),...clues.map(item=>item.source==='filename'

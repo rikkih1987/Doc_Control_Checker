@@ -61,8 +61,11 @@ export function profilePreflight(layouts=[],rules={}) {
     const b=layouts[second],aRules=recognition[first],bRules=recognition[second];
     if(!overlappingSize(a,b)||aRules.some(rule=>bRules.some(other=>rulesCannotBothMatch(rule,other))))continue;
     const missing=!aRules.length||!bRules.length;
+    const ruleFree=!aRules.length?a:b;
+    if(missing && Boolean(aRules.length)!==Boolean(bRules.length) &&
+      !(ruleFree.criteria??[]).some(criterion=>criterion.purpose!=='verify'))continue; // A single rule-free layout is the default.
     recognitionRisks.push({layouts:[a.name,b.name],code:missing?'recognition-missing':'recognition-overlap',reason:missing?
-      'These layouts can have the same sheet size and at least one has no usable recognition rule. Add distinct filename prefixes or exact labels in the same PDF area.':
+      'These layouts can have the same sheet size and do not have distinct usable recognition rules. Keep only one rule-free default per size; add a filename prefix or exact label to the others.':
       'Both recognition rule sets may match the same drawing. Use non-overlapping filename prefixes or different exact labels in the same PDF area.'});
   }
   return {layouts:layoutReports,missingCount:layoutReports.reduce((sum,layout)=>sum+layout.missingCount,0),recognitionRisks};

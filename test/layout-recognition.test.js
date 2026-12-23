@@ -25,8 +25,8 @@ test('all area and prefix clues must pass exactly; filename mismatch avoids even
   const matched=await recogniseLayout([generic,target],{size:A1,name:'P:\\Drawings\\st-001.pdf',readText:()=>{reads++;return '  Structural\n TEAM ';}});
   assert.equal(matched.template,target);
   assert.equal(reads,1);
-  assert.equal((await recogniseLayout([generic,target],{size:A1,name:'ST-001.pdf',readText:()=> 'STRUCTURAL TEAM / CIVIL'})).why,'no-match');
-  assert.equal((await recogniseLayout([generic,target],{size:A1,name:'ME-001.pdf',readText:()=>assert.fail('filename mismatch rules out crop read')})).why,'no-match');
+  assert.equal((await recogniseLayout([generic,target],{size:A1,name:'ST-001.pdf',readText:()=> 'STRUCTURAL TEAM / CIVIL'})).template,generic);
+  assert.equal((await recogniseLayout([generic,target],{size:A1,name:'ME-001.pdf',readText:()=>assert.fail('filename mismatch rules out crop read')})).why,'default');
 });
 test('measured size narrows recognition and cannot fall back to a recogniser on a different size',async()=>{
   const large=layout('A0','A0',[area('SAME')],A0), intended=layout('A1','A1',[area('SAME')],A1);
@@ -60,4 +60,24 @@ test('a later definite native text mismatch prevents OCR on an earlier unreadabl
   const result=await recogniseLayout([target],{readText:region=>region.y===otherBox.y?'wrong':'',
     readOcr:()=>assert.fail('native mismatch rules out OCR')});
   assert.equal(result.why,'no-match');
+});
+
+test('default selection is restricted to one compatible rule-free layout after definite mismatch',async()=>{
+  const civils=layout('Civils','A1',[area('CIVILS')],A1);
+  const fallback=layout('Default','A1',[],A1);
+  const alternate=layout('Default A0','A0',[],A0);
+  const options={size:A1,readText:()=> 'STANDARD'};
+  const result=await recogniseLayout([civils,fallback,alternate],options);
+  assert.equal(result.template,fallback);
+  assert.equal(result.why,'default');
+  assert.equal(parseRecognitionEvidence(result).why,'default');
+  assert.equal(result.evidence[0].state,'different');
+  assert.equal((await recogniseLayout([civils,fallback],{...options,readText:()=> 'CIVILS'})).template,civils);
+  assert.equal((await recogniseLayout([civils,fallback],{...options,readText:()=> ''})).why,'waiting-ocr');
+  assert.equal((await recogniseLayout([civils,fallback],{...options,readText:()=> '',readOcr:async()=>({value:'STANDARD',confidence:62})})).why,'unreadable');
+  assert.equal((await recogniseLayout([civils,fallback],{...options,readText:()=> '',readOcr:async()=>({value:'STANDARD',confidence:88})})).template,fallback);
+  assert.equal((await recogniseLayout([civils,fallback,layout('Another default','A1')],options)).why,'conflict');
+  assert.equal((await recogniseLayout([civils,alternate],options)).why,'no-match');
+  assert.equal((await recogniseLayout([civils,{...fallback,criteria:[{purpose:'identify',required:true}]}],options)).why,'no-match');
+  assert.equal((await recogniseLayout([civils,layout('Civil duplicate','A1',[area('CIVILS')]),fallback],{...options,readText:()=> 'CIVILS'})).why,'conflict');
 });

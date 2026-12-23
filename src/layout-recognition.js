@@ -95,12 +95,21 @@ export async function recogniseLayout(candidates,{size,name='',readText=()=>'',r
   const matched=possible.filter(({unread})=>!unread.length);
   if(matched.length>1)return conflict(matched);
   if(possible.some(({unread})=>unread.length))return result('unreadable',null,'The layout label could not be verified. Check the mapped area or assign the layout manually.',evidence(possible.map(({layout})=>layout)));
-  return matched.length===1?result('matched',matched[0].layout,'',evidence([matched[0].layout])):
-    result('no-match',null,'No layout matches the recognition rules for this sheet. Check the area label, filename prefix and layout size, or assign the layout manually.',evidence());
+  if(matched.length===1)return result('matched',matched[0].layout,'',evidence([matched[0].layout]));
+  // A single compatible layout with no identifying rules is the default.
+  // Only reach this branch after EVERY specialist is definitively ruled out.
+  // Never override unreadable evidence, ties, incompatible sizes or older
+  // layout-identifying phrase criteria.
+  const ruleFree=eligible.filter(layout=>!layout.recognition?.length);
+  if(ruleFree.length===1 && !(ruleFree[0].criteria??[]).some(criterion=>criterion.purpose!=='verify'))
+    return result('default',ruleFree[0],'',evidence());
+  if(ruleFree.length>1)return result('conflict',null,
+    'More than one rule-free layout could be the default for this sheet size. Identify the specialist layouts or assign the correct layout manually.',evidence());
+  return result('no-match',null,'No layout matches the recognition rules for this sheet. Check the area label, filename prefix and layout size, or assign the layout manually.',evidence());
 }
 
 export function parseRecognitionEvidence(raw) {
-  if(!raw || !['matched','unreadable','no-match','conflict','manual'].includes(raw.why))return undefined;
+  if(!raw || !['matched','default','unreadable','no-match','conflict','manual'].includes(raw.why))return undefined;
   const clean=(v,max)=>typeof v==='string'?v.slice(0,max):'';
   return {why:raw.why,evidence:(Array.isArray(raw.evidence)?raw.evidence:[]).slice(0,maxEvidence).flatMap(item=>{
     if(!item || !['filename','area'].includes(item.source) || !['match','different','unreadable'].includes(item.state))return [];

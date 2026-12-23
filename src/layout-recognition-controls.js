@@ -63,10 +63,10 @@ export function openLayoutRecognition({layout,layouts,hasSetup,loadPreview,save}
       remove.setAttribute('aria-label',`Remove recognition rule ${index+1}`);
       card.append(remove);return card;
     }));
-    if(!rules.length)list.append(el('p','No recognition rules. Layouts without a rule use the existing layout matching where no rule is needed.','hint'));
+    if(!rules.length)list.append(el('p','No recognition rules. This is the default if it is the only rule-free layout for the sheet size.','hint'));
   }
   body.append(el('p',knownSize?`Expected sheet size: ${knownSize}.`:'No standard sheet size is set. In Project setup, use the preview sheet size to narrow matching.','hint'),
-    el('p','All rules for this layout must agree. Map a tight area around a distinctive printed value; the full area reading must match. If two layouts match, or a competing clue is unreadable, the tool asks for a manual assignment. Package grouping is separate.','hint'),list,add);
+    el('p','For specialist layouts, all rules must agree. Keep one rule-free default per sheet size. It is used only when every specialist is ruled out. Ties or unreadable clues require manual assignment.','hint'),list,add);
   footer.append(action('Save recognition rules',()=>{
     try {
       const next=parseLayoutRecognition(rules.map(rule=>rule.source===filename?{source:filename,value:rule.value}:rule));

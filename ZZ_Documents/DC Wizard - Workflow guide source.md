@@ -27,7 +27,7 @@ Keep one project. Add a layout whenever the title block size or field positions 
 
 1. **Add layout.** Click **+ Add layout**, give it a name, and choose a representative PDF. Reuse existing field names if helpful; capture areas start blank.
 2. **Map and save.** The PDF size is detected for this new layout. Map the fields and select **Save layout**. The saved-layout count increases; the previous layout remains in the project.
-3. **Repeat.** Add A0, A1 or discipline-specific layouts. Each saved layout retains its own setup PDF. Click a layout to reopen that PDF and its mappings. **Save project** stores them together; shared publication saves verified PDFs in Example Drawings. If two layouts share a size, configure **Identify this layout**.
+3. **Repeat.** Add A0, A1 or discipline-specific layouts. Each saved layout retains its own setup PDF. Click a layout to reopen that PDF and its mappings. **Save project** stores them together; shared publication saves verified PDFs in Example Drawings. For layouts of the same size, keep one rule-free default and configure **Identify this layout** for each specialist.
 
 {img add-layout|Choose a name and example PDF, then add and map its fields.}
 
@@ -36,14 +36,14 @@ Keep one project. Add a layout whenever the title block size or field positions 
 # Layout recognition and preflight
 Keep one project. Save a separate layout for each title block whose capture areas differ.
 
-1. **Separate by sheet size first.** Choose **+ Add layout** and an A1 example, map it and **Save layout**. Repeat for A0. The example PDF size is detected automatically. If Structural and Mechanical have the same field positions on a size, you can use one layout.
-2. **Identify same-size layouts.** In **Identify this layout**, add **Text in a mapped PDF area** and the exact printed label, such as STRUCTURAL or MECHANICAL. Use **Map an area** or copy a mapped field or another layout’s recognition area. You can also add a reliable filename prefix. All rules on that layout must match. Save the recognition rules, layout and project.
-3. **Run Profile preflight.** Check for missing capture areas and competing rules. Add up to 12 sample PDFs and choose their expected layouts. Optionally test a known pass and fail. Samples use page 1 and do not change the drawing set. Full-set and sequence checks still run on the actual submission.
-4. **Review mixed layouts together.** Upload all PDFs in one submission. Filter the **Title block layout** column in Review → Drawings; **Unassigned** shows unmatched sheets. **Needs layout** appears when the clues are unreadable, do not match or point to more than one layout. Expand the row for the expected/read values and recognition crop. Filter or select the sheets, choose a layout and **Assign and re-extract**.
+1. **Separate by size.** Add and map one layout for each sheet size or different field position. Save each layout.
+2. **Identify specialists.** For example, add Civils with a reliable `C-` filename prefix or an exact readable PDF label. Leave Default without recognition rules. It is used only after every compatible specialist is ruled out. Save the layouts and project.
+3. **Run Project preflight.** Check mapping gaps and competing rules. Test up to 12 example PDFs and their expected layouts or QA outcomes. Samples do not change the drawing set.
+4. **Review mixed drawings together.** Filter by **Title block layout**. **Unassigned** includes sheets with unreadable or ambiguous clues or no unique compatible layout. Expand the row to inspect evidence, then **Assign and re-extract** if needed.
 
 {img layout-recognition|Recognition uses an independent mapped label area, read before selecting the title block. The same-sized layouts can reuse one box.}
 
-{img layout-preflight|Sample results explain the selected layout and show a known format failure and a no-match case.}
+{img layout-preflight|Sample results show that the same-size Default and Civils layouts select their own mapped fields.}
 
 # Drawing checks
 Checks determine which issues reviewers see. A new project uses its chosen standards checks; project-only rules start blank.
