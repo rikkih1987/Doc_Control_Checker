@@ -1,11 +1,11 @@
-import {fieldReviewStatus,rowRejected} from './field-review-status.js';
+import {fieldReviewStatus,rowRejected,drawingReviewStatus,fieldReviewIssues,reviewCheckBlocker} from './field-review-status.js';
 import {replacementMatches,replacementRecord,deriveReplacementSnapshot,rawDrawingNumber,oldDrawingNumber} from './drawing-replacements.js';
 import {writeSharedReplacements} from './shared-review.js';
 import { openStandardsManager } from './standards-controls.js';
 import { addStandardsVersion, adoptStandards, hasProjectOverrides, latestStandards, mappedFieldPurpose, parseStandardsProfile, standardsFields, standardsRules, standardsUsage, projectType } from './standards-profile.js';
 import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, loadPublishedLayoutExamples, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings } from './project-register.js';
 import { drawingNumberKey } from './drawing-identity.js';
-import { recogniseLayout, layoutSizeCompatible } from './layout-recognition.js';
+import { recogniseLayout, layoutSizeCompatible, layoutDefaultKind, defaultLayoutConflicts } from './layout-recognition.js';
 import { AUTOMATIC_LAYOUT, manualLayoutAssignment, resolveManualLayout } from './manual-layout.js';
 import { uniqueExtractionQueue, reviewFresh, interruptedReExtraction } from './reextract-review.js';
 import { profilePreflight, setupFieldReadiness } from './profile-preflight.js';
@@ -15,6 +15,7 @@ import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
 import { drawingProgressItems, drawingProgressOverview, progressPageKey } from './drawing-progress.js';
 import { renderDrawingProgressDialog } from './drawing-progress-dialog.js';
+import { createIntakeDashboard } from './intake-dashboard.js';
 import { createPdfDiskStage } from './pdf-disk-stage.js';
 import { createPdfByteCache } from './pdf-byte-cache.js';
 import { installPerformanceChoice, reviewPublishThreshold } from './text-performance.js';
@@ -71,6 +72,7 @@ ui['capture-read-mode'].replaceChildren(...Object.entries(readModes).map(([mode,
 ui['sheet-format'].append(...Object.keys(paperSizes).map(size => new Option(size, size)));
 const resultsPanel = document.querySelector('.results');
 const setupPanel = document.querySelector('.setup');
+const intakeDashboard = createIntakeDashboard(ui, { drawingNumber: row => valueOf(row,'number'), onPreview: item => openIntakePreview(item) });
 
 const newTemplate = (name = 'HDR title block', size = null) => ({
   version: 4, name, boxes: {}, fields: structuredClone(captureFields),
@@ -213,6 +215,7 @@ ui['local-staging-clear'].addEventListener('click',async()=>{
 drawDiskStage();
 
 let progressiveIntake, progressRun, recentReconnectSkips, recentIntake;
+let reconnectFromDashboard=false;
 let lastProgressPaint = -Infinity, lastProgressDetailPaint = -Infinity, progressPaintTimer;
 const newProgressRun = options => ({ targets:new Set(), pageStates:new Map(), extracted:0, extractFailures:0, ...options });
 const reviewBusy = () => busy && !progressiveIntake;
@@ -429,18 +432,29 @@ function updateControls() {
   ui['review-in-progress'].hidden = !progressRun;
   ui['next-compare'].disabled = busy;
   ui['review-prioritise-ocr'].hidden = !progressRun?.extract || !progressRun.prioritize;
-  ui['extract-in-batches'].disabled = busy || sharedActive();
+  ui['extract-in-batches'].disabled = busy || sharedActive() || reconnectFromDashboard;
   ui['clear-title-block'].disabled = busy || !template.boxes.titleBlock;
   ui['save-profile'].disabled = busy || !profileName || Boolean(projectPin) || isActiveProfileArchived();
   ui['open-expected-pdfs'].disabled = busy;
   ui['open-drawing-manager'].disabled = busy;
+  const missingConnections = inputs.length > documents.size;
+  ui['reconnect-original-pdfs'].hidden = !missingConnections;
+  ui['reconnect-original-pdfs'].disabled = busy;
+  ui['open-drawing-manager'].classList.toggle('primary',!missingConnections);
+  ui['intake-auto-label'].hidden = sharedActive();
+  ui['intake-auto-extract'].checked = ui['extract-in-batches'].checked;
+  ui['intake-auto-extract'].disabled = busy || sharedActive();
+  const canReviewAvailable = results.some(row=>!row.error && reviewAvailable(row) && sharedScope(row));
+  ui['intake-review-available'].hidden = !canReviewAvailable;
+  ui['intake-review-available'].disabled = reviewBusy();
+  ui['intake-review-available'].textContent = progressiveIntake ? 'Review available drawings' : 'Open review';
   const canReplace=!busy&&!draftQaExporting&&!verifyingFinal&&results.some(row=>row.input.pages===1)&&(!sharedActive()||!!sharedReview.actor);
   for(const id of ['upload-corrected-files','upload-corrected-review'])ui[id].disabled=!canReplace;
   ui['replacement-history'].disabled=!replacementHistory.length;
   ui['edit-layout-recognition'].disabled=busy || sharedActive();
   ui['open-profile-preflight'].disabled=ui['intake-profile-preflight'].disabled=busy || sharedActive();
   if (drawingManager?.dialog.open) {
-    for (const control of ui['drawing-intake-pickers'].querySelectorAll('button,input')) control.disabled = busy;
+    for (const control of ui['drawing-intake-pickers'].querySelectorAll('button,input')) control.disabled = busy || (control.id==='extract-in-batches' && (sharedActive()||reconnectFromDashboard));
   }
   ui['open-team-members'].disabled = busy || !profileName;
   ui['single-page-pdf-note'].hidden = !requiresSinglePage(rules);
@@ -450,7 +464,11 @@ function updateControls() {
   ui['add-layout'].disabled=busy||sharedActive();
   ui['saved-templates'].disabled=busy||sharedActive();
   for(const row of ui['saved-layout-list'].querySelectorAll('button'))row.disabled=busy||sharedActive();
-  ui['delete-template'].disabled = busy || !templateSource.startsWith('saved:');
+  const savedLayout=templateSource.startsWith('saved:');
+  ui['set-default-layout'].disabled=busy||sharedActive()||!savedLayout||!mapped;
+  ui['set-default-layout'].textContent=template.defaultLayout?'Clear default':'Set as default';
+  ui['set-default-layout'].setAttribute('aria-pressed',String(template.defaultLayout===true));
+  ui['delete-template'].disabled = busy || sharedActive() || !savedLayout;
   ui['use-sheet-size'].disabled = busy || !setupReady;
   ui['clear-sheet-size'].disabled = busy || !template.size;
   ui.scan.disabled = busy || sharedActive() || !(mapped || templates.length) || !documents.size || pendingSheets() === 0;
@@ -473,7 +491,7 @@ function updateControls() {
   ui['reference-comparison-mode'].disabled = busy || sharedActive();
   ui['review-reference-mapping'].disabled = busy || sharedActive();
   ui['apply-reference'].disabled = busy || !referenceDraftPending || !referenceSelectionReady;
-  ui['pack-count'].textContent = sharedActive() ? `${documents.size}/${inputs.length} published PDFs reconnected · extraction is locked for this drawing set` : documents.size ? `${documents.size} PDFs connected · ${pendingSheets()} sheets awaiting extraction` : 'Choose individual PDFs or a folder to begin.';
+  ui['pack-count'].textContent = sharedActive() ? `${documents.size}/${inputs.length} published PDFs reconnected · extraction is locked for this drawing set` : documents.size ? `${documents.size} PDFs connected · ${pendingSheets()} sheets awaiting extraction` : inputs.length ? `${inputs.length} original PDF${inputs.length===1?'':'s'} to reconnect · saved results retained` : 'Choose individual PDFs or a folder to begin.';
   updateRuleControls();
   drawProjectRulesButton();
   updateProjectControls();
@@ -501,10 +519,18 @@ function drawSetup(background = false) {
     ? `${setupDocument.file.name} · saved with this layout when you save the project`
     : (layoutSetups.get(template.name)?.example ? 'Published setup PDF unavailable. Reconnect or choose it again.' : 'No setup PDF for this layout.');
   const recognitionCount=template.recognition?.length ?? 0;
-  ui['layout-recognition-status'].textContent=recognitionCount
-    ? `${recognitionCount} rule${recognitionCount===1?'':'s'} to identify this layout before extraction. Save layout and project to keep edits.`
-    : 'No recognition rules. Use this as the default by giving other same-size layouts identifying rules.';
+  ui['layout-recognition-status'].textContent=template.defaultLayout
+    ? 'Default for compatible PDF sizes, only after every specialist identifier is conclusively ruled out.'
+    : recognitionCount
+      ? `${recognitionCount} specialist rule${recognitionCount===1?'':'s'} to identify this layout before extraction. Save layout and project to keep edits.`
+      : 'No identifier. Set as default, or identify this specialist. A unique rule-free layout may be the automatic fallback.';
   const failures = currentCoverage().failed;
+  ui['intake-next-action'].textContent = progressRun
+    ? 'Drawing processing is in progress. View the stages and review available drawings.'
+    : inputs.length>documents.size ? 'Reconnect the original PDFs. Previously extracted results stay available; only outstanding sheets need processing.'
+      : !inputs.length ? 'Add PDF files or a folder to start a new drawing set.'
+        : sharedActive() ? 'Published drawing set. Extraction is locked; review connected originals.'
+          : pendingSheets()>0 ? 'Connected drawings are waiting for extraction.' : 'Review the extracted drawing results.';
   ui['drawing-intake-summary'].textContent =
     `${documents.size} PDFs connected${inputs.length > documents.size ? ` · ${inputs.length - documents.size} to reconnect` : ''}${failures ? ` · ${failures} skipped` : ''}`;
   drawingManager?.draw();
@@ -716,11 +742,22 @@ async function showPage(entry, number, result) {
 function drawDrawingProgress(force = false) {
   const board = ui['drawing-run-checklist'];
   const dialog = ui['drawing-progress-dialog'];
+  // The same checklist remains available in Manage drawings and other review
+  // stages. Reparent only when it is not being hosted by the manager dialog.
+  if (!board.closest('dialog')) {
+    if (step==='files') {
+      if (board.parentElement!==ui['intake-progress-mount']) ui['intake-progress-mount'].append(board);
+    } else if (board.parentElement===ui['intake-progress-mount']) ui['drawing-run-home'].after(board);
+  }
   const visible = ['files','review','sheet'].includes(step) &&
     Boolean(inputs.length || skippedLoads.size || excludedLoads.size || progressRun);
   board.hidden = !visible || (step === 'review' && !board.closest('dialog'));
   ui['review-progress-history'].hidden = step !== 'review' || !visible || Boolean(progressRun);
-  if (!visible) {clearTimeout(progressPaintTimer);progressPaintTimer=undefined;return;}
+  if (!visible) {
+    clearTimeout(progressPaintTimer);progressPaintTimer=undefined;
+    if (step==='files') intakeDashboard.update({items:[],files:0,connected:0,extracted:0,partial:0,ready:0,skipped:0,run:null,shared:sharedActive(),canPreview:!reviewBusy(),scopeLimited:false});
+    return;
+  }
   ui['prioritise-ocr'].hidden = step==='review' || !progressRun?.extract || !progressRun.prioritize;
   const now = performance.now();
   if (!force && progressRun && now - lastProgressPaint < 230) {
@@ -758,8 +795,8 @@ function drawDrawingProgress(force = false) {
     if (detail.textContent!==text) detail.textContent=text;
   }
   const ruleCount = rules.drawingChecks.length;
-  const incompleteCheck = row => rules.drawingChecks.find(check =>
-    check.kind !== 'revisionSequence' && checkEvaluationBlocker(check,row));
+  const incompleteCheck = row => rules.drawingChecks.find((check,index) =>
+    check.kind !== 'revisionSequence' && reviewCheckBlocker(check,row,index));
   const requiredIncomplete = !progressRun && !pending && ruleCount && rows.some(row => !row.error && incompleteCheck(row));
   const canComplete = Boolean(projectPin && !shared && !busy && rows.length && !pending && !failed &&
     !skippedLoads.size && !needsReview && !blockedSheets && !requiredIncomplete && readyToCompleteDrawingSet());
@@ -794,6 +831,20 @@ function drawDrawingProgress(force = false) {
   }
   ui['open-drawing-progress-failed'].hidden = !Boolean((allowed ? 0 : skippedLoads.size || excludedLoads.size) ||
     failed || blockedSheets || progressRun?.loadFailures || reconnectSkips?.size);
+  if (step==='files' && !drawingManager?.dialog.open &&
+      (!progressRun || force || intakeDashboard.elapsed(now)>=800)) {
+    const loadFailures = reconnectSkips?.size ? new Map([...(allowed ? [] : skippedLoads),...reconnectSkips]) :
+      allowed ? new Map() : skippedLoads;
+    const items = drawingProgressItems({inputs:scopedInputs,rows,documents,run:progressRun,shared,
+      skippedLoads:loadFailures,excludedLoads:allowed ? new Map() : excludedLoads,ruleCount,
+      unresolved:openIssues,blocking:blockingIssues,reviewStatus:drawingQaStatus,incompleteCheck:row=>{
+        const check=incompleteCheck(row);
+        return check ? checkEvaluationBlocker(check,row) : '';
+      }});
+    intakeDashboard.update({items,files:scopedInputs.length,connected,extracted:rows.length-partial-failed,partial,
+      ready:rows.filter(row=>!row.error&&!rowAwaitingOcr(row)&&documents.has(row.input.key)).length,
+      skipped:loadFailures.size+rows.filter(row=>row.error||row.ocrError).length,run:progressRun,shared,canPreview:!reviewBusy(),scopeLimited:Boolean(allowed)});
+  }
   if (dialog.open && (!progressRun || force || now - lastProgressDetailPaint >= 800)) {
     renderProgressDetails('all', {rows, scopedInputs, allowed, incompleteCheck, reconnectSkips, shared, ruleCount});
   }
@@ -816,9 +867,9 @@ function renderProgressDetails(filter, state) {
     allowed ? new Map() : skippedLoads;
   const items = drawingProgressItems({inputs:scopedInputs,rows,documents,run:progressRun,shared,
     skippedLoads:loadFailures,excludedLoads:allowed ? new Map() : excludedLoads,ruleCount:rules.drawingChecks.length,
-    unresolved:openIssues,blocking:blockingIssues,incompleteCheck:row => {
+    unresolved:openIssues,blocking:blockingIssues,reviewStatus:drawingQaStatus,incompleteCheck:row => {
       const check = state?.incompleteCheck ? state.incompleteCheck(row) :
-        rules.drawingChecks.find(check=>check.kind !== 'revisionSequence' && checkEvaluationBlocker(check,row));
+        rules.drawingChecks.find((check,index)=>check.kind !== 'revisionSequence' && reviewCheckBlocker(check,row,index));
       return check ? checkEvaluationBlocker(check,row) : '';
     }});
   renderDrawingProgressDialog(dialog,{items,initialFilter:filter,onReview:reviewBusy() ? null : item => {
@@ -834,6 +885,42 @@ function openDrawingProgress(filter) {
   ui['drawing-progress-dialog'].showModal();
 }
 ui['open-drawing-progress'].addEventListener('click',()=>openDrawingProgress('all'));
+ui['intake-full-progress'].addEventListener('click',()=>openDrawingProgress('all'));
+ui['reconnect-original-pdfs'].addEventListener('click',()=>{
+  if(busy||drawingManager)return;
+  reconnectFromDashboard=true;
+  ui['open-drawing-manager'].click();
+});
+ui['intake-auto-extract'].addEventListener('change',()=>{if (!busy&&!sharedActive()) ui['extract-in-batches'].checked=ui['intake-auto-extract'].checked;});
+ui['extract-in-batches'].addEventListener('change',()=>{ui['intake-auto-extract'].checked=ui['extract-in-batches'].checked;});
+ui['intake-review-available'].addEventListener('click',()=>{
+  if(reviewBusy()||!results.some(row=>!row.error&&reviewAvailable(row)&&sharedScope(row)))return;
+  if(progressiveIntake) ui['review-loaded-batches'].click();
+  else setStep('review');
+});
+function showIntakePdf(entry, page=1, row) {
+  if(!entry||step!=='files'||reviewBusy())return;
+  ui.workspace.dataset.filesPdf='true';
+  ui['intake-close-pdf'].hidden=false;
+  ui['intake-dashboard'].hidden=true;
+  void showPage(entry,page,row?{row}:undefined);
+}
+function openIntakePreview(item) {
+  if(item.loaded!=='done'||reviewBusy())return;
+  // Item IDs are exact input identity + page, not a filename match.
+  let key,page;
+  try {[key,page]=JSON.parse(item.id);} catch{return;}
+  if(item.row&&!sharedScope(item.row))return;
+  const entry=documents.get(key);
+  showIntakePdf(entry,page,item.row);
+}
+ui['intake-close-pdf'].addEventListener('click',()=>{
+  if(step!=='files')return;
+  delete ui.workspace.dataset.filesPdf;
+  ui['intake-close-pdf'].hidden=true;
+  ui['intake-dashboard'].hidden=false;
+  void showPage(undefined,1);
+});
 ui['review-progress-open'].addEventListener('click',()=>openDrawingProgress('all'));
 ui['review-progress-history'].addEventListener('click',()=>openDrawingProgress('all'));
 ui['open-drawing-progress-failed'].addEventListener('click',()=>openDrawingProgress('failed'));
@@ -959,11 +1046,11 @@ ui['review-loaded-batches'].addEventListener('click', () => {
   if (step !== 'review' && step !== 'sheet') setStep('review');
 });
 
-async function addFiles(files, scanNote = '', discovery = null) {
+async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = reconnectFromDashboard) {
   if (busy || !files.length) return;
   if (pendingFolderPicker) finishFolderPicker(true);
   let candidates;
-  if (!sharedActive() && ui['extract-in-batches'].checked) {
+  if (!reconnectOnly && !sharedActive() && ui['extract-in-batches'].checked) {
     try {
       candidates = availableTemplates();
       if (!candidates.length) candidates=undefined; // A project without mappings may still connect PDFs.
@@ -1019,7 +1106,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
       },undefined,{signal}));
       signal.throwIfAborted();
       const { pdf, hash, close, readable } = opened;
-      if (!sharedActive() && requiresSinglePage(rules) && pdf.numPages !== 1) {
+      if (!sharedActive()&&!reconnectOnly && requiresSinglePage(rules) && pdf.numPages !== 1) {
         throw Object.assign(new Error(singlePageIssue(pdf.numPages)), { name:'SinglePageRequired' });
       }
       const group = byHash.get(hash) ?? [];
@@ -1033,9 +1120,9 @@ async function addFiles(files, scanNote = '', discovery = null) {
         duplicates++;
         return true;
       }
-      if (sharedActive() && !input) {
+      if ((sharedActive()||reconnectOnly) && !input) {
         failures++;
-        run.reconnectFailures.set(label,'This PDF does not match a published drawing in this shared review.');
+        run.reconnectFailures.set(label,sharedActive()?'This PDF does not match a published drawing in this shared review.':'This PDF does not match an original drawing in the saved review. Use Manage drawings to add new PDFs or Upload corrected drawings to replace a version.');
         return true;
       }
       if (!sharedActive()) {
@@ -1057,8 +1144,8 @@ async function addFiles(files, scanNote = '', discovery = null) {
     } catch (error) {
       if (signal.aborted) return false;
       failures++;
-      if (sharedActive()) run.reconnectFailures.set(label,'This PDF could not be read or reconnected to the shared review.');
-      if (!sharedActive()) {
+      if (sharedActive()||reconnectOnly) run.reconnectFailures.set(label,'This PDF could not be read or reconnected to the existing review.');
+      if (!sharedActive()&&!reconnectOnly) {
         excludedLoads.delete(label);
         skippedLoads.set(label, ['TimeoutError','SinglePageRequired'].includes(error.name) || !/\.pdf$/i.test(file.name) ? error.message :
           error.name === 'PasswordException' ? 'This PDF requires a password.' :
@@ -1159,7 +1246,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
       await pipeline.finish();
       publish();
     }
-    if (!sharedActive()) for (const file of unfinished) {
+    if (!sharedActive()&&!reconnectOnly) for (const file of unfinished) {
       const label = sourceLabel(file);
       if (!skippedLoads.has(label) && !excludedLoads.has(label)) skippedLoads.set(label,'Loading stopped before this PDF was checked. Select it again to retry.');
     }
@@ -1179,18 +1266,18 @@ async function addFiles(files, scanNote = '', discovery = null) {
     activePdfIntake = undefined;
     const finishedBatches = progressiveIntake;
     recentIntake = {inputs,counts:{total:run.total,checked:run.checked,connected,duplicates,loadFailures:failures}};
-    if (run.reconnectFailures.size) recentReconnectSkips = {inputs,files:run.reconnectFailures};
+    recentReconnectSkips = run.reconnectFailures.size ? {inputs,files:run.reconnectFailures} : undefined;
     progressRun = undefined;
     progressiveIntake = undefined;
     busy = false;
     intakeStop();
     ui.progress.hidden = true;
-    if (step === 'files' && !activeDocument && documents.size) void showPage(documents.values().next().value, 1);
+    // The dashboard owns Add PDFs; no automatic PDF rendering after intake.
     timings.review(() => refresh(!finishedBatches,Boolean(finishedBatches)));
     if (finishedBatches?.extracted) timings.firstShown();
     finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),renderReuse:Boolean(getRenderReuse()),cacheMb:getCacheMb(),ocrWorkers:candidates ? ocrWorkers : undefined,connected, loadSkipped:failures, processed, extractionSkipped:extractSkipped, packageScansSkipped:packageProblems.size, stopped:signal.aborted, interrupted:Boolean(unexpected)});
     if (skippedLoads.size || extractSkipped) ui['skipped-drawings'].open = true;
-    const outcome = sharedActive() ? `${connected} published PDFs reconnected.${failures ? ` ${failures} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` :
+    const outcome = reconnectOnly&&!sharedActive() ? `${connected} original PDFs reconnected.${failures ? ` ${failures} unmatched or unreadable files were not added.` : ''} Saved results were not extracted again.` : sharedActive() ? `${connected} published PDFs reconnected.${failures ? ` ${failures} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` :
       `${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.`;
     message(outcome + (duplicates ? ` ${duplicates} already connected.` : '') +
       (remaining ? ` Loading stopped: ${remaining} not checked. Previously connected PDFs were kept.` : '') +
@@ -1215,14 +1302,14 @@ ui['open-drawing-manager'].addEventListener('click', () => {
         const packages = combinePackageNames(configuredPackages,
           [...new Set(rows.flatMap(row => row.manual.concat(row.auto)))])
           .sort((a,b) => a.localeCompare(b));
-        return {rows,packages,configuredPackages,shared:sharedActive(),canReset:canResetFailedIntake(),singlePage:requiresSinglePage(rules)};
+        return {rows,packages,configuredPackages,shared:sharedActive(),reconnectOnly:reconnectFromDashboard,canReset:canResetFailedIntake(),singlePage:requiresSinglePage(rules)};
       },
     },
-    preview:input => { const entry = documents.get(input.key); if (entry) void showPage(entry,1); },
+    preview:input => { const entry = documents.get(input.key); if (entry) showIntakePdf(entry,1); },
     remove:removeDocuments, edit:editManualPackages, reset:resetFailedIntake,
     reviewReady:() => ui['review-loaded-batches'].click(),
   });
-  drawingManager.dialog.addEventListener('close', () => { drawingManager = undefined; }, {once:true});
+  drawingManager.dialog.addEventListener('close', () => { drawingManager = undefined; reconnectFromDashboard=false; drawDrawingProgress(true); updateControls(); }, {once:true});
 });
 
 function editManualPackages(selection,rawName,remove) {
@@ -1436,9 +1523,24 @@ function updateTemplateList() {
     const selected=templateSource==='saved:'+item.name;
     const stored=layoutSetups.get(item.name);
     const hasPdf=selected?Boolean(setupDocument):Boolean(stored?.drawing);
-    const row=button('',()=>void selectLayout('saved:'+item.name),{class:'saved-layout-row','aria-pressed':String(selected)});
+    const row=button('',()=>void selectLayout('saved:'+item.name),{class:'saved-layout-row','aria-pressed':String(selected),'aria-label':'Edit layout '+item.name});
     row.disabled=busy || sharedActive();
-    row.append(cell('strong',item.name),cell('span',hasPdf?'✓ '+(selected?setupDocument.file.name:stored.drawing.name):(stored?.example?'PDF unavailable':'No setup PDF'),hasPdf?'layout-pdf-ready':'hint'));
+    const role=layoutDefaultKind(item,templates);
+    const heading=cell('span','','layout-card-title');
+    heading.append(cell('strong',item.name));
+    if(role){
+      const badge=cell('span',role==='explicit'?'Default':'Default (auto)','layout-card-badge default-layout-badge');
+      badge.title=role==='explicit'?'Explicitly designated default':'Automatic fallback; use Set as default to designate explicitly';
+      heading.append(badge);
+    }
+    if(selected)heading.append(cell('span','Editing','layout-card-badge editing-layout-badge'));
+    const count=Object.keys(item.boxes??{}).filter(id=>id!=='titleBlock'&&!id.startsWith('match-')).length;
+    const identifier=(item.recognition??[]).map(rule=>rule.source==='filename'?'Filename: '+rule.value:'Area: '+rule.value).join(' · ');
+    const size=item.sheetFormat||pdfPaperSize(item.size)||pdfSizeLabel(item.size)||'Any size';
+    const meta=cell('span',[size,count+' mapped',identifier|| (role?'Fallback':'No identifier')].join(' · '),'layout-card-meta hint');
+    const pdf=cell('span',hasPdf?'✓ '+(selected?setupDocument.file.name:stored.drawing.name):(stored?.example?'PDF unavailable':'No setup PDF'),hasPdf?'layout-pdf-ready layout-card-file':'hint layout-card-file');
+    pdf.title=pdf.textContent;
+    row.append(heading,meta,pdf);
     return row;
   }));
   list.hidden=!templates.length;
@@ -1584,6 +1686,32 @@ async function selectLayout(selection) {
   finally{busy=false;drawSetup();updateTemplateList();scheduleCheckpoint();}
 }
 ui['saved-templates'].addEventListener('change',event=>void selectLayout(event.target.value));
+ui['set-default-layout'].addEventListener('click',()=>{
+  if(busy||sharedActive()||!templateSource.startsWith('saved:'))return;
+  try{
+    const draft=checkedDraft({allowDefaultConflict:true});
+    const original=templateSource.slice(6);
+    if(draft.defaultLayout){
+      if(!window.confirm('Clear the explicit default for “'+draft.name+'”? A unique rule-free layout may still be used automatically.'))return;
+      delete draft.defaultLayout;
+      rememberTemplate(draft,original);scheduleCheckpoint();
+      message('Explicit default cleared. Save the project to keep changes.');return;
+    }
+    if((draft.criteria??[]).some(criterion=>criterion.purpose!=='verify'))
+      throw new Error('Remove legacy layout-identifying matching phrases before making this the default.');
+    const others=templates.filter(item=>item.name!==original);
+    const conflicts=defaultLayoutConflicts(draft,others);
+    const clues=draft.recognition?.length?'Its current identifying rules will be removed. ':'';
+    const replacements=conflicts.length?'This replaces the explicit default designation on '+conflicts.map(item=>'“'+item.name+'”').join(', ')+'. ':'';
+    if(!window.confirm('Set “'+draft.name+'” as the default for compatible sheet sizes? '+clues+replacements+
+      'Other same-size layouts need their own identifiers. The default is only used after specialists are ruled out.'))return;
+    delete draft.recognition;draft.defaultLayout=true;
+    for(const other of conflicts)delete other.defaultLayout;
+    rememberTemplate(parseTemplate(draft),original);
+    scheduleCheckpoint();
+    message('Default layout set. Identify all compatible specialists, run Project preflight and save the project.'+(results.length?' Re-extract loaded sheets to apply the new recognition.':''));
+  }catch(error){message(error.message);}
+});
 ui['delete-template'].addEventListener('click', async () => {
   const name = templateSource.slice(6);
   if (busy || !templateSource.startsWith('saved:') || !name || !window.confirm(`Remove the saved layout “${name}” and its example PDF from this project?`)) return;
@@ -1710,6 +1838,8 @@ onFile('import-template', async file => {
   if (busy) return;
   const existing = templates.find(item => canonical(item.name) === canonical(parsed.name));
   if (existing && !window.confirm(`Replace saved layout “${existing.name}” with the imported version?`)) return;
+  if(parsed.defaultLayout&&defaultLayoutConflicts(parsed,templates.filter(item=>item!==existing)).length)
+    throw new Error('The imported default overlaps an existing default. Clear that default first, then import this layout.');
   stashActiveLayoutSetup();
   busy=true;updateControls();
   try {
@@ -1751,7 +1881,7 @@ function openStandardFolderPicker() {
   if (pendingFolderPicker) finishFolderPicker(true);
   const started = Date.now();
   pendingFolderPicker = {
-    started, includeSubfolders:ui['include-subfolders'].checked,
+    started, includeSubfolders:ui['include-subfolders'].checked, reconnectOnly:reconnectFromDashboard,
     timer:setInterval(() => {
       const elapsed = Math.floor((Date.now()-started)/1000);
       showFolderScan(`Waiting for the browser to hand over the folder · ${elapsed}s. No PDFs are being read by DC Wizard yet.${elapsed >= 8 ? ' If the folder confirmation has closed and this does not move, use Stop waiting for folder, then use Choose PDFs in a smaller selection' + (supportsFolderScan ? ' or Scan folder in app.' : '.') : ''}`);
@@ -1774,7 +1904,7 @@ ui['scan-folder-in-app'].addEventListener('click', async () => {
   if (busy || !supportsFolderScan) return;
   if (pendingFolderPicker) finishFolderPicker(true);
   showFolderScan('Choose a folder.');
-  const includeSubfolders = ui['include-subfolders'].checked;
+  const includeSubfolders = ui['include-subfolders'].checked, reconnectOnly=reconnectFromDashboard;
   let files = [], scanNote = '', discovery = null;
   busy = true;
   updateControls();
@@ -1795,7 +1925,7 @@ ui['scan-folder-in-app'].addEventListener('click', async () => {
     });
     files = scan.files;
     discovery = {method:'in-app folder scan',elapsedMs:Date.now()-started, folders:scan.completed.size, skipped:scan.failed.size, stopped:scan.stopped};
-    if (!sharedActive()) {
+    if (!sharedActive()&&!reconnectOnly) {
       for (const path of scan.completed) {
         // A top-level-only scan cannot clear a previous recursive interruption.
         const previous = skippedLoads.get(path) || excludedLoads.get(path)?.reason;
@@ -1826,7 +1956,7 @@ ui['scan-folder-in-app'].addEventListener('click', async () => {
       if (discovery) finishTimings(createDrawingTimings('folder discovery',0,discovery),{stopped:discovery.stopped});
     }
   }
-  if (files.length) void addFiles(files,scanNote,discovery);
+  if (files.length) void addFiles(files,scanNote,discovery,reconnectOnly);
 });
 
 ui['files'].addEventListener('change', event => {
@@ -1838,12 +1968,13 @@ function bindFolderInput(input) {
   input.addEventListener('change', () => {
     if (ui['pdf-folder'] !== input || busy) return;
     const includeSubfolders = pendingFolderPicker?.includeSubfolders ?? ui['include-subfolders'].checked;
+    const reconnectOnly=pendingFolderPicker?.reconnectOnly??reconnectFromDashboard;
     const files = [...input.files].filter(file => /\.pdf$/i.test(file.name) &&
       (includeSubfolders || file.webkitRelativePath.split('/').length <= 2));
     const discovery = pendingFolderPicker ? {method:'browser folder picker',elapsedMs:Date.now()-pendingFolderPicker.started} : null;
     finishFolderPicker();
     input.value = '';
-    if (files.length) void addFiles(files,includeSubfolders ? '' : ' Subfolders were not included.',discovery);
+    if (files.length) void addFiles(files,includeSubfolders ? '' : ' Subfolders were not included.',discovery,reconnectOnly);
     else message(includeSubfolders ? 'No PDFs found in the selected folder.' :
       'No PDFs found at the top level. Pick a folder containing PDFs directly, or turn on Include subfolders.');
   });
@@ -2011,8 +2142,11 @@ ui['edit-layout-recognition'].addEventListener('click',()=>{
       },
       save(recognition){
         if(busy || sharedActive() || template!==original)return false;
-        if(recognition.length)template.recognition=recognition;
-        else delete template.recognition;
+        if(recognition.length){
+          if(template.defaultLayout && !window.confirm('Adding specialist identifying rules clears this layout’s explicit default designation. Continue?'))return false;
+          delete template.defaultLayout;
+          template.recognition=recognition;
+        }else delete template.recognition;
         storeSettings();
         scheduleCheckpoint();
         drawSetup();
@@ -2413,12 +2547,14 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
   return row;
 }
 
-function checkedDraft() {
+function checkedDraft({allowDefaultConflict=false}={}) {
   const draft = currentTemplate();
   const source = templateSource.startsWith('saved:') ? template.name : '';
   if (templates.some(item => item.name !== source && canonical(item.name) === canonical(draft.name))) {
     throw new Error('Use a different name for this template. A saved layout already uses that name.');
   }
+  if(draft.defaultLayout&&!allowDefaultConflict&&defaultLayoutConflicts(draft,templates.filter(item=>item.name!==source)).length)
+    throw new Error('This sheet size overlaps another default layout. Clear the existing default before saving this change.');
   return draft;
 }
 
@@ -2912,6 +3048,9 @@ function setStep(next) {
   if (next === 'template') setProfileTab(current === 'verification' ? 'verification' : 'extraction');
   else updateStepHelp(next);
   ui.workspace.dataset.step = next;
+  delete ui.workspace.dataset.filesPdf;
+  ui['intake-close-pdf'].hidden=true;
+  ui['intake-dashboard'].hidden=next!=='files';
   setupPanel.hidden = ['review', 'sheet', 'compare'].includes(next);
   ui['files-panel'].hidden = next !== 'files';
   ui['template-panel'].hidden = next !== 'template';
@@ -2930,8 +3069,8 @@ function setStep(next) {
   } else if (next === 'template') {
     void showPage(setupDocument, setupPage);
   } else {
-    const packDocument = activeDocument?.input ? activeDocument : null;
-    void showPage(packDocument ?? documents.values().next().value, packDocument ? pageNumber : 1);
+    // A sheet preview is opt-in from the drawing progress list or manager.
+    void showPage(undefined,1);
   }
   refresh();
   if (step === 'review') sharedReview?.render();
@@ -2939,6 +3078,7 @@ function setStep(next) {
 
 function pickRow(row, field) {
   if(!reviewAvailable(row))return;
+  if(step==='sheet'&&currentCheck?.row!==row)resetQuickCheck();
   selectedRow = row;
   if(step==='sheet'&&!sheetReviewQueue.includes(sharedSheetKey(row)))chooseSheetQueue();
   const entry = documents.get(row.input.key);
@@ -2952,7 +3092,7 @@ function pickRow(row, field) {
     void showPage(entry, row.number, { row, field });
   }
   drawRegister();
-  if (step === 'sheet') drawInspector();
+  if (step === 'sheet') {drawInspector();drawCheckReview();}
   updateControls();
 }
 
@@ -3011,21 +3151,7 @@ function reviewBadge(target,kind,label) {
   return target;
 }
 function drawingQaStatus(row) {
-  const pending=rowAwaitingOcr(row) && !row.ocrError;
-  if(!row.template && row.layoutRecognition && !row.error)return {kind:'blocking',label:'Needs layout',finding:'Title block layout',pending};
-  const blocked=blockingIssues(row);
-  const open=openIssues(row);
-  if (row.error || row.ocrError) return {kind:'skipped',label:row.ocrError?'OCR needs retry':'Extraction skipped',finding:open[0]?.group,pending:false};
-  if(rowRejected(row))return {kind:'blocking',label:'Rejected',finding:(open.find(issue=>decisionFor(row,issue)?.outcome==='reject')??blocked[0])?.group,pending};
-  if (blocked.length) return {kind:'blocking',label:'Blocking',finding:blocked[0].group,pending};
-  if (open.length) return {kind:'warning',label:'Warning',finding:open[0].group,pending};
-  if (pending) return {kind:'pending',label:pendingReadingLabel(row),pending};
-  if (!rules.drawingChecks.length || !Array.isArray(row.issues) ||
-    rules.drawingChecks.some(check=>check.kind!=='revisionSequence' && checkEvaluationBlocker(check,row))) {
-    return {kind:'neutral',label:'Not checked',pending:false};
-  }
-  if (row.issues.length) return {kind:'neutral',label:'Exceptions recorded',pending:false};
-  return {kind:'pass',label:'Passed',pending:false};
+  return drawingReviewStatus(row,rules.drawingChecks);
 }
 function decorateFieldStatus(element,row,id){
   const status=fieldReviewStatus(row,id,rules.drawingChecks);
@@ -3036,7 +3162,20 @@ function decorateFieldStatus(element,row,id){
 }
 function inspectorQaBadge(element,row,id){
   const status=fieldReviewStatus(row,id,rules.drawingChecks);
+  const issues=fieldReviewIssues(row,id,rules.drawingChecks);
+  const interactive=issues.length>0||canVerifyWaitingOcr(row,id,true);
+  element.disabled=!interactive||reviewBusy()||!sharedWriteAllowed(row)||!documents.has(row.input.key);
+  element.title=issues.length?'Review this field’s findings and recorded decisions.':interactive?'Verify the value against the mapped PDF area.':'No check action is available for this field.';
+  element.setAttribute('aria-label',verificationFieldLabel(row,id)+': '+status.label+(element.disabled?'':' · open'));
   return reviewBadge(element,status.kind,status.label);
+}
+function inspectionBadge(row,id){
+  return inspectorQaBadge(button('',()=>{
+    const issues=fieldReviewIssues(row,id,rules.drawingChecks);
+    const issue=issues.find(item=>openIssues(row).includes(item))??issues[0];
+    if(issue)openCheck(row,issue);
+    else if(canVerifyWaitingOcr(row,id,true))openManualOcrVerification(row,id,true);
+  },{class:'review-badge inspector-review-action'}),row,id);
 }
 function reviewEvidencePreview(row,issue) {
   const entry=documents.get(row.input.key);
@@ -3402,10 +3541,16 @@ function fillInspectionChecks(container, row) {
   list.className = 'inspection-checks';
   for (const issue of row.issues) {
     const item = cell('li');
-    item.append(button(issue.text, () => {
-      setStep('review');
-      openCheck(row, issue);
-    }));
+    const decision=decisionFor(row,issue);
+    const control=button(issue.text,()=>openCheck(row,issue));
+    control.disabled=reviewBusy()||!sharedWriteAllowed(row)||!documents.has(row.input.key);
+    item.append(control);
+    if(decision){
+      const accepted=['approve','ignore'].includes(decision.outcome);
+      item.dataset.decision=accepted?'accepted':decision.outcome;
+      const note=cell('small',' · '+(decisionLabels[decision.outcome]??decision.outcome),accepted?'inspection-accepted':'hint');
+      item.append(note);
+    }
     list.append(item);
   }
   container.append(list);
@@ -3431,7 +3576,7 @@ function drawInspector() {
   const checks = cell('div');
   const actions = cell('div', '', 'actions inspection-actions');
   const confirm = button(row.confirmed ? 'Reopen review' : 'Mark drawing reviewed', async () => {
-    if (!sharedWriteAllowed(row) || rowAwaitingOcr(row)) return;
+    if (!sharedWriteAllowed(row) || rowAwaitingOcr(row) || (!row.confirmed && (!documents.has(row.input.key)||!row.template||row.error||openIssues(row).length))) return;
     if (sharedActive()) {
       if (!documents.has(row.input.key) || (!row.confirmed && openIssues(row).length)) return;
       await sharedReview.write(sharedConfirmation(row, !row.confirmed));
@@ -3443,8 +3588,8 @@ function drawInspector() {
     const flagged=[...rows.slice(index+1),...rows.slice(0,index)].find(candidate=>isFlagged(candidate));
     if (flagged) pickRow(flagged);
   });
-  confirm.disabled = reviewBusy() || rowAwaitingOcr(row) || !sharedWriteAllowed(row) || (sharedActive() &&
-    (!documents.has(row.input.key) || (!row.confirmed && !!openIssues(row).length)));
+  confirm.disabled = reviewBusy() || rowAwaitingOcr(row) || !sharedWriteAllowed(row) ||
+    (!row.confirmed && (!documents.has(row.input.key) || !row.template || row.error || !!openIssues(row).length));
   actions.append(confirm, next);
   function updateInspectorChecks() {
     fillInspectionChecks(checks, row);
@@ -3452,6 +3597,8 @@ function drawInspector() {
     for(const section of body.querySelectorAll('[data-inspection-field]')){const id=section.dataset.inspectionField;const qa=fieldReviewStatus(row,id,rules.drawingChecks);section.dataset.fieldQa=qa.kind;const control=section.querySelector('input');if(control)control.dataset.fieldQa=qa.kind;const badge=section.querySelector('.review-badge');if(badge)inspectorQaBadge(badge,row,id);}
     next.disabled=reviewBusy()||!sheetQueueRows().some(candidate=>candidate!==row&&isFlagged(candidate));
     confirm.textContent = row.confirmed ? 'Reopen review' : 'Mark drawing reviewed';
+    confirm.disabled=reviewBusy()||rowAwaitingOcr(row)||!sharedWriteAllowed(row)||
+      (!row.confirmed&&(!documents.has(row.input.key)||!row.template||row.error||!!openIssues(row).length));
   }
   updateInspectorChecks();
   const selectorLabel = cell('label', 'Title block layout', 'stack');
@@ -3486,8 +3633,8 @@ function drawInspector() {
   const elements=[cell('p',(valueOf(row,'number')||row.input.name)+' · Page '+row.number+' of '+row.input.pages,'inspection-drawing-id'),actions,checks,setup];
   if (sharedActive()) elements.push(cell('p', 'Use the issue evidence panel for corrections so they sync with the team.', 'hint'));
   if (row.sheetSize) {
-    elements.push(cell('p', sheetSizeSummary(row), 'hint'));
-    const verifySize=waitingOcrAction(row,'sheetSize');if(verifySize)elements.push(verifySize);
+    const sizeReview=cell('div','','actions');sizeReview.append(cell('p',sheetSizeSummary(row),'hint'),inspectionBadge(row,'sheetSize'));elements.push(sizeReview);
+    const verifySize=waitingOcrAction(row,'sheetSize',true);if(verifySize)elements.push(verifySize);
   }
   const comparison = comparisonButton(row);
   if (comparison) elements.push(comparison);
@@ -3509,14 +3656,16 @@ function drawInspector() {
     const fieldHeading=cell('span','','inspection-field-heading');
     const fieldLabel = cell('span', label);
     if (colour) fieldLabel.prepend(swatch(colour));
-    const fieldBadge=inspectorQaBadge(cell('span','','review-badge'),row,id);
-    fieldHeading.append(fieldLabel,fieldBadge);caption.append(fieldHeading,input);
+    const fieldBadge=inspectionBadge(row,id);
+    fieldHeading.append(fieldLabel,fieldBadge);caption.append(input);
+    input.setAttribute('aria-label',label);
     const updateStatus=()=>{const qa=fieldReviewStatus(row,id,rules.drawingChecks);section.dataset.fieldQa=qa.kind;input.dataset.fieldQa=qa.kind;inspectorQaBadge(fieldBadge,row,id);};
     updateStatus();
     const source = button('', () => showEvidence(row, id), { class: 'source' });
     source.disabled = reviewBusy() || !connected || !row.template?.boxes?.[id];
     const original = cell('p', '', 'hint');
-    const manual = waitingOcrAction(row,id);
+    const fieldState=fieldReviewStatus(row,id,rules.drawingChecks);
+    const manual=(fieldState.kind!=='pass'||fieldReviewIssues(row,id,rules.drawingChecks).length)?waitingOcrAction(row,id,true):null;
     const verified=currentManualOcrVerification(row,id);
     const verificationNote=verified ? cell('p',`Manually verified by ${verified.actor} · ${new Date(verified.at).toLocaleString('en-GB')}`,'hint') : null;
     const suggestion = button('', () => applyEdit(suggested));
@@ -3546,22 +3695,22 @@ function drawInspector() {
     }
     input.addEventListener('input', () => applyEdit(input.value));
     updateEvidence();
-    section.append(caption, source, original, suggestion);
+    section.append(fieldHeading, caption, source, original, suggestion);
     if (manual) section.append(manual);
     if (verificationNote) section.append(verificationNote);
     elements.push(section);
   }
-  if (row.history) {
+  if (row.history || row.template?.boxes?.history) {
     const section = cell('div', '', 'inspection-field');
-    const history = row.history;
+    const history = row.history??{};
     section.dataset.inspectionField='history';section.dataset.fieldQa=fieldReviewStatus(row,'history',rules.drawingChecks).kind;
-    const head=cell('div','','inspection-field-heading');head.append(cell('strong','Latest revision history row'),inspectorQaBadge(cell('span','','review-badge'),row,'history'));
+    const head=cell('div','','inspection-field-heading');head.append(cell('strong','Latest revision history row'),inspectionBadge(row,'history'));
     section.append(head,
       cell('p', [history.revision, history.date, history.description].filter(Boolean).join(' · ') || 'No row read', 'hint'));
     const source = button(describeReadSource(history), () => showEvidence(row, 'history'), { class: 'source' });
     source.disabled = reviewBusy() || !connected;
     section.append(source);
-    const verifyHistory=waitingOcrAction(row,'history');if(verifyHistory)section.append(verifyHistory);
+    const verifyHistory=waitingOcrAction(row,'history',true);if(verifyHistory)section.append(verifyHistory);
     elements.push(section);
   }
   for (const { id, label } of presenceFields) {
@@ -3570,7 +3719,7 @@ function drawInspector() {
       () => pickRow(row, id), { class: 'value-link' });
     review.disabled = reviewBusy() || !connected;
     const section=cell('div','','inspection-field inspection-graphic');section.dataset.inspectionField=id;section.dataset.fieldQa=fieldReviewStatus(row,id,rules.drawingChecks).kind;
-    section.append(review,inspectorQaBadge(cell('span','','review-badge'),row,id));elements.push(section);
+    section.append(review,inspectionBadge(row,id));elements.push(section);
   }
   if (row.matchingText?.length) {
     const section = cell('section', '', 'inspection-field');
@@ -4723,10 +4872,12 @@ function drawReviewSignoff(visibleRows,status) {
   const pending=soloOrReviewer ? status.pending : visibleRows.filter(rowAwaitingOcr).length;
   const hasRows=Boolean(visibleRows.length);
   const incomplete=(soloOrReviewer ? status.coverage.incomplete || status.unassigned : visibleRows.some(row=>row.error || !row.template)) ||
-    visibleRows.some(row=>rules.drawingChecks.some(check=>check.kind!=='revisionSequence' && checkEvaluationBlocker(check,row)));
-  const kind=blocked?'blocking':pending || progressRun?'pending':!hasRows || incomplete || !rules.drawingChecks.length?'neutral':'pass';
+    visibleRows.some(row=>rules.drawingChecks.some((check,index)=>check.kind!=='revisionSequence' && reviewCheckBlocker(check,row,index)));
+  const accepted=visibleRows.some(row=>row.issues?.length && drawingQaStatus(row).kind==='pass');
+  const warning=visibleRows.filter(row=>openIssues(row).some(issue=>issue.blocking===false)).length;
+  const kind=blocked?'blocking':pending || progressRun?'pending':!hasRows || incomplete || !rules.drawingChecks.length?'neutral':warning?'warning':'pass';
   const label=blocked?`${blocked} blocking`:pending?`${pending} awaiting extraction`:progressRun?'Processing':
-    !rules.drawingChecks.length?'No drawing checks configured':!hasRows || incomplete?'Not complete':'No blocking checks';
+    !rules.drawingChecks.length?'No drawing checks configured':!hasRows || incomplete?'Not complete':warning?`${warning} with open warnings`:accepted?'Passed · approved exceptions':'No blocking checks';
   reviewBadge(ui['review-drawing-check-status'],kind,label);
   const compare=currentRegisterComparison({rows:visibleRows,globalScope:soloOrReviewer});
   const compareKind={matched:'pass',differences:compare.mode==='required'?'blocking':'warning',pending:'pending',stale:'warning'}[compare.status]??'neutral';
@@ -5709,18 +5860,19 @@ function fieldReading(row, id) {
 
 let manualOcrReviewer = '';
 const verificationFieldLabel=(row,id)=>id==='history'?'Revision history':id==='sheetSize'?'Printed sheet size':reviewFields(row.template).find(field=>field.id===id)?.label??id;
-function canVerifyWaitingOcr(row,id) {
+function canVerifyWaitingOcr(row,id,allowAlreadyRead=false) {
   const conflict=uncertainReading(row,id);
-  return !isGraphicalField(id) && !reviewBusy() && reviewAvailable(row) && !!row.template?.boxes?.[id] &&
-    documents.has(row.input.key) && (conflict?sharedWriteAllowed(row):id!=='sheetSize'&&!sharedActive()&&row.pendingOcr?.includes(id));
+  return !isGraphicalField(id) && !row.error && !reviewBusy() && reviewAvailable(row) &&
+    sharedWriteAllowed(row) && !!row.template?.boxes?.[id] && documents.has(row.input.key) &&
+    (allowAlreadyRead||conflict||(!sharedActive()&&row.pendingOcr?.includes(id)));
 }
-function waitingOcrAction(row,id) {
-  if (!canVerifyWaitingOcr(row,id)) return null;
-  return button('Verify manually',()=>openManualOcrVerification(row,id),{
+function waitingOcrAction(row,id,allowAlreadyRead=false) {
+  if (!canVerifyWaitingOcr(row,id,allowAlreadyRead)) return null;
+  return button('Verify manually',()=>openManualOcrVerification(row,id,allowAlreadyRead),{
     class:'selection-action manual-ocr-action','aria-label':`Verify manually: ${verificationFieldLabel(row,id)}`});
 }
-function openManualOcrVerification(row,id) {
-  if (!canVerifyWaitingOcr(row,id)) return;
+function openManualOcrVerification(row,id,allowAlreadyRead=false) {
+  if (!canVerifyWaitingOcr(row,id,allowAlreadyRead)) return;
   const box=row.template.boxes[id], label=verificationFieldLabel(row,id), entry=documents.get(row.input.key);
   const {dialog,body,footer,status,show}=createManagementDialog('Verify manually: '+label,
     'Read the highlighted PDF area and enter what is printed. This verifies this field only; project checks still run.','manual-ocr-dialog');
@@ -5741,7 +5893,7 @@ function openManualOcrVerification(row,id) {
     }
     try {
       if(sharedActive()){
-        if(!uncertainReading(row,id))throw new Error('The reading was already changed. Reopen the current finding.');
+        if(!canVerifyWaitingOcr(row,id,allowAlreadyRead))throw new Error('The reading was already changed. Reopen the current field.');
         const checked=blank.checked?'':value.value.trim();
         if(!checked&&!blank.checked)throw new Error('Enter the value or explicitly confirm the field is blank.');
         if(id==='sheetSize'&&!/^A[0-6]$/i.test(checked))throw new Error('Enter the printed size (A0–A6).');
@@ -5915,7 +6067,7 @@ function openCheck(row, issue, inQueue = false) {
   currentCheck = { row, key: issueKey(row, issue) };
   pickRow(row, issue.field || (issue.group?.startsWith('Matching text ·') ? undefined : 'titleBlock'));
   drawCheckReview();
-  if (step === 'review' && window.matchMedia('(max-width: 950px)').matches) ui['check-review'].scrollIntoView({ block: 'nearest' });
+  if (step === 'sheet' || (step === 'review' && window.matchMedia('(max-width: 950px)').matches)) ui['check-review'].scrollIntoView({ block: 'nearest' });
 }
 
 function moveReviewQueue(direction = 1) {
@@ -5954,7 +6106,7 @@ function buildSharedDecision(row, issue, outcome, reason) {
 }
 async function recordDecision(row, issue, outcome, reason) {
   if(!reviewAvailable(row)||!results.includes(row))return false;
-  if(outcome==='approve'&&issue.blocking!==false&&uncertainReading(row,issue.field)){message('Verify the conflicting reading from the PDF before approving.');return false;}
+  if(outcome==='approve'&&uncertainReading(row,issue.field)){message('Verify the conflicting reading from the PDF before approving.');return false;}
   if (sharedActive()) {
     if (!sharedWriteAllowed(row)) return false;
     return sharedReview.write(buildSharedDecision(row, issue, outcome, reason));
@@ -5978,7 +6130,7 @@ const reviewControls = createReviewControls({
   },
   save: saveDecision,
   async saveBatch(entries, outcome, reason) {
-    if(outcome==='approve'&&entries.some(({row,issue})=>issue.blocking!==false&&uncertainReading(row,issue.field))){message('Verify each conflicting reading from its PDF before approving.');return false;}
+    if(outcome==='approve'&&entries.some(({row,issue})=>uncertainReading(row,issue.field))){message('Verify each conflicting reading from its PDF before approving.');return false;}
     let saved=true;
     if(!sharedActive())for(const {row,issue} of entries)saveDecision(row,issue,outcome,reason);
     else{if(!entries.every(({row})=>sharedWriteAllowed(row)))return false;saved=await sharedReview.writeMany(entries.map(({row,issue})=>buildSharedDecision(row,issue,outcome,reason)));}
@@ -6217,8 +6369,11 @@ function drawCheckReview(keepDraft = false) {
   const issue = results.includes(row) ? row.issues.find(item => issueKey(row, item) === currentCheck.key) : null;
   const decision = issue ? decisionFor(row, issue) : null;
   const resolved = decision?.outcome === 'approve' || decision?.outcome === 'ignore';
-  const hiddenResolved = resolved && !reviewControls.showsIssue(queueKey(row, issue));
-  panel.hidden = step !== 'review' || !issue || !sharedViewScope(row) || hiddenResolved;
+  panel.classList.toggle('check-warning',!resolved);
+  panel.classList.toggle('check-approved',resolved);
+  const hiddenResolved = step==='review' && resolved && !reviewControls.showsIssue(queueKey(row, issue));
+  panel.hidden = !['review','sheet'].includes(step) || !issue || !sharedViewScope(row) || hiddenResolved;
+  if(step==='sheet'&&row!==selectedRow)panel.hidden=true;
   if (panel.hidden) {
     if (hiddenResolved || !issue) {
       currentCheck = undefined;
@@ -6257,7 +6412,7 @@ function drawCheckReview(keepDraft = false) {
   const similar = button('Review all similar…', () => reviewControls.previewSimilar(queueKey(row, issue)), {
     'data-help': 'Preview equivalent issues with the same decision state across your review scope. Filters do not narrow this action.',
   });
-  similar.disabled = !actionable || reviewBusy() || resolved || (issue.blocking!==false&&uncertainReading(row,issue.field));
+  similar.disabled = !actionable || reviewBusy() || resolved || uncertainReading(row,issue.field);
   const close = button('Close check', () => { resetQuickCheck(); drawRegister(); drawCheckReview(); });
   const reopen = button('Clear decision', async () => {
     if (await recordDecision(row, issue, '', '')) refresh();
@@ -6304,13 +6459,14 @@ function drawCheckReview(keepDraft = false) {
     if (!(await recordDecision(row, issue, outcome, reason.value.trim()))) return;
     visited.add(queueKey(row, issue));
     const wasQuick=quick&&reviewControls.mode==='quick';
-    if(outcome==='reject'&&!wasQuick)resetQuickCheck();
+    if(!wasQuick&&(outcome==='reject'||(step==='sheet'&&outcome==='approve')))resetQuickCheck();
     refresh();
     if(wasQuick)moveReviewQueue();
     else if(outcome==='reject')message('Rejected. Check closed; the drawing still needs correction.');
+    else if(outcome==='approve'&&step==='sheet')message('Exception approved. Check closed; click its badge to view the decision.');
   }
   function update() {
-    approve.disabled = reviewBusy() || !actionable || (issue.blocking !== false && (!reason.value.trim()||uncertainReading(row,issue.field)));
+    approve.disabled = reviewBusy() || !actionable || uncertainReading(row,issue.field) || (issue.blocking !== false && !reason.value.trim());
     reject.disabled = reviewBusy() || !actionable;
     returnForReview.disabled=reviewBusy()||!actionable||!reason.value.trim();
     reopen.disabled = reviewBusy() || !actionable;
@@ -6325,7 +6481,7 @@ function drawCheckReview(keepDraft = false) {
       setStep('sheet');
     }));
   }
-  actions.append(...(row.error ? [retrySheet] : [approve, reject, ...(sharedActive()?[returnForReview]:[]), similar]), ...(decision && !row.error ? [reopen] : []), ...(quick && reviewControls.mode === 'quick' ? [next] : []), close);
+  actions.append(...(row.error ? [retrySheet] : [approve, reject, ...(sharedActive()?[returnForReview]:[]), ...(step==='sheet'?[]:[similar])]), ...(decision && !row.error ? [reopen] : []), ...(quick && reviewControls.mode === 'quick' ? [next] : []), close);
   const layoutEvidence=issue.group==='Title block layout'?recognitionEvidencePanel(row):null;
   const verifyConflict=uncertainReading(row,issue.field)?waitingOcrAction(row,issue.field):null;
   panel.replaceChildren(header, location, cell('p', issue.group || 'Check', 'hint'), description,

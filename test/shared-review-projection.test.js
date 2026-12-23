@@ -38,3 +38,18 @@ test('a correction invalidates an earlier clean-sheet confirmation even when the
   applySharedReviewState([row], baseline, state, rules);
   assert.equal(row.confirmed.actor, 'Alex');
 });
+
+
+test('explicit manual verification of an already-read mapped field is replayed under the reviewer identity',()=>{
+ const {row,rules,sheetKey}=fixture('P03');
+ row.template.boxes={revision:{x:.1,y:.2,width:.2,height:.1}};
+ const baseline=captureSharedBaseline([row]);
+ const state={corrections:{x:{id:'verify-1',sheetKey,actor:'reviewer',actorName:'Alex',at:'2026-12-23T12:00:00Z',
+   correction:{field:'revision',value:'P03',verify:true}}}};
+ assert.equal(applySharedReviewState([row],baseline,state,rules),0);
+ assert.equal(row.values.revision.manualVerification.actor,'Alex');
+ assert.equal(row.values.revision.manualVerification.value,'P03');
+ assert.equal(openIssues(row).length,0);
+ state.corrections.x.correction.field='notMapped';
+ assert.equal(applySharedReviewState([row],baseline,state,rules),1);
+});

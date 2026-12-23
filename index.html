@@ -110,6 +110,7 @@
         <button id="download-drawing-timings" type="button" hidden>Download last run timings</button>
         <button id="stop-folder-scan" type="button" hidden>Stop scan and load PDFs found</button>
       </div>
+      <div id="drawing-run-home" hidden></div>
       <details id="drawing-run-checklist" class="drawing-run-checklist" open hidden>
         <summary>Drawing progress <span id="drawing-run-caption" class="hint"></span></summary>
         <ul id="drawing-run-stages" aria-label="Drawing processing stages"></ul>
@@ -139,6 +140,16 @@
           <section id="files-panel">
             <h2 class="screen-heading">Add PDFs</h2>
             <h3 class="section-heading">Drawing set</h3>
+            <section class="section-card intake-drawing-actions">
+              <p id="drawing-intake-summary" class="hint"></p>
+              <p id="intake-next-action" class="intake-next-action" role="status"></p>
+              <button id="reconnect-original-pdfs" class="primary run-button" type="button" hidden>Reconnect original PDFs</button>
+              <button id="open-drawing-manager" class="primary run-button" type="button">Manage drawings</button>
+              <button id="upload-corrected-files" class="run-button" type="button">Upload corrected drawings</button>
+              <button type="button" id="intake-profile-preflight" class="run-button">Project preflight</button>
+              <label class="hint folder-scope" id="intake-auto-label"><input type="checkbox" id="intake-auto-extract" checked> Start review while new PDFs load</label>
+              <p class="hint">Choose original PDFs to reconnect existing results, or use Manage drawings to organise a new drawing set.</p>
+            </section>
             <p id="single-page-pdf-note" class="hint" hidden>This project requires one drawing per PDF. Multi-page PDFs are skipped and flagged below.</p>
             <details class="section-card" id="extraction-performance">
               <summary class="section-heading">Extraction performance</summary>
@@ -188,12 +199,7 @@
               </label>
               <p id="ocr-worker-help" class="hint">Only affects drawings that need OCR. Two workers may help with scanned sets but use more CPU and memory. This setting stays in this browser and applies from the next run.</p>
             </details>
-            <div class="section-card">
-              <p id="drawing-intake-summary" class="hint"></p>
-              <button id="open-drawing-manager" class="selection-action" type="button">Manage drawings</button>
-              <button id="upload-corrected-files" type="button">Upload corrected drawings</button>
-              <button type="button" id="intake-profile-preflight">Project preflight</button>
-            </div>
+
             <div hidden><div id="drawing-intake-pickers">
             <label class="drop-zone" id="drop-zone">
               <strong>Choose PDFs</strong><span>or drop them here</span>
@@ -214,10 +220,11 @@
               <p class="hint" id="expected-pdfs-summary">No expected filenames added.</p>
               <div class="actions"><button id="open-expected-pdfs" type="button">Expected drawings</button></div>
             </section>
-            <h3 class="section-heading">Ready to extract</h3>
+            <h3 class="section-heading">Extract and review</h3>
             <p class="hint" id="pack-count"></p>
             <button type="button" class="primary run-button" id="scan">Extract drawing data</button>
             <button type="button" class="run-button" id="rescan" hidden>Re-extract loaded sheets</button>
+            <button type="button" class="primary run-button" id="intake-review-available" hidden>Review available drawings</button>
           </section>
           <section id="template-panel" hidden>
             <div class="management-summary">
@@ -266,13 +273,20 @@
               <div class="actions layout-main-actions">
                 <button type="button" id="add-layout" class="primary">+ Add layout</button>
                 <button type="button" id="save-template" class="save-action">Save layout</button>
-              </div>
-              <div id="saved-layout-list" class="saved-layout-list" hidden aria-label="Saved layouts and example PDFs"></div>
-              <label class="stack">Choose title block layout<select id="saved-templates"></select></label>
-              <div class="actions">
-                <button type="button" id="delete-template" class="destructive-action">Remove saved layout</button>
                 <label class="file-button">Import layout<input id="import-template" type="file" accept=".json" aria-label="Import layout JSON"></label>
               </div>
+              <div id="saved-layout-list" class="saved-layout-list" hidden aria-label="Saved layouts and example PDFs"></div>
+              <p class="hint layout-default-hint">Match PDF size and specialist identifiers first. Use a default only if other layouts are ruled out.</p>
+              <details class="layout-other-options" id="layout-other-options">
+                <summary>More layout options (blank or size examples)</summary>
+                <label class="stack">Choose title block layout<select id="saved-templates"></select></label>
+              </details>
+              <div class="actions layout-editor-heading">
+                <strong>Edit selected layout</strong>
+                <button type="button" id="set-default-layout" aria-pressed="false">Set as default</button>
+                <button type="button" id="delete-template" class="destructive-action">Remove saved layout</button>
+              </div>
+              <label class="stack">Layout name<input id="template-name" maxlength="80" value="HDR title block"></label>
               <div class="layout-example-panel">
                 <strong>Setup PDF for this layout</strong>
                 <p class="hint setup-drawing-note" id="setup-pdf-status">Choose a representative drawing to map your capture areas.</p>
@@ -282,7 +296,6 @@
                   <button type="button" id="reuse-legacy-setup" hidden>Use older unassigned PDF</button>
                 </div>
               </div>
-              <label class="stack">Layout name<input id="template-name" maxlength="80" value="HDR title block"></label>
               <div class="actions">
                 <button type="button" id="use-sheet-size" class="selection-action">Use preview sheet size</button>
                 <button type="button" id="clear-sheet-size" class="destructive-action">Any size</button>
@@ -580,11 +593,38 @@
             </div>
           </section>
         </section>
+        <section id="intake-dashboard" aria-label="Submission progress" hidden>
+          <section class="panel intake-progress-overview" aria-labelledby="intake-dashboard-title">
+            <div class="intake-dashboard-header"><h2 id="intake-dashboard-title">Submission progress</h2><span id="intake-dashboard-state" class="intake-status"></span></div>
+            <div id="intake-metrics" class="intake-metrics"></div>
+            <p id="intake-dashboard-hint" class="hint"></p>
+            <div id="intake-progress-mount"></div>
+          </section>
+          <section class="panel intake-progress-list" aria-labelledby="intake-list-title">
+            <div class="intake-dashboard-header"><h2 id="intake-list-title">Drawing progress</h2><button type="button" id="intake-full-progress">View full list</button></div>
+            <div class="intake-dashboard-tools">
+              <input type="search" id="intake-progress-search" aria-label="Search drawing progress" placeholder="Search drawing number or filename…">
+              <div id="intake-progress-filters" class="actions" aria-label="Drawing progress filters">
+                <button type="button" data-intake-filter="all" aria-pressed="true">All</button>
+                <button type="button" data-intake-filter="needs" aria-pressed="false">Needs action</button>
+                <button type="button" data-intake-filter="skipped" aria-pressed="false">Skipped</button>
+              </div>
+            </div>
+            <div class="intake-table-scroll"><table class="intake-table">
+              <thead><tr><th scope="col">Drawing / filename</th><th scope="col">PDF connection</th><th scope="col">Extraction</th><th scope="col">Review / checks</th><th scope="col">Preview</th></tr></thead>
+              <tbody id="intake-progress-rows"></tbody>
+            </table></div>
+            <p id="intake-progress-empty" class="hint" hidden></p>
+            <div class="intake-dashboard-header"><span id="intake-progress-count" class="hint"></span><div class="actions"><button type="button" id="intake-progress-prev">Previous</button><button type="button" id="intake-progress-next">Next</button></div></div>
+            <p class="hint">Preview a connected PDF here. Manage drawings has packages and bulk actions. Check completion is not QA approval.</p>
+          </section>
+        </section>
         <section id="drawing-pdf-viewer" class="panel viewer" aria-labelledby="preview-title">
           <div class="panel-header">
             <div><h2 id="preview-title">Sheet preview</h2><p class="hint" id="preview-name"></p></div>
             <div class="viewer-toolbar">
               <div class="actions viewer-navigation">
+                <button type="button" id="intake-close-pdf" hidden>Back to drawing progress</button>
                 <button type="button" id="compare-close-pdf" hidden>Back to comparison</button>
                 <button type="button" id="close-inspector" hidden>↩ Back to register</button>
                 <button type="button" id="prev" aria-label="Previous page">‹</button>

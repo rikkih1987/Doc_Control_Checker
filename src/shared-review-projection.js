@@ -1,7 +1,7 @@
 import { checkRegister, reviewFields } from './checks.js';
 import { issueKey, openIssues } from './review-decisions.js';
 import { sharedSheetKey, sharedSheetReviewBasis } from './shared-review.js';
-import { uncertainReading, verifyWaitingOcrField } from './ocr-review.js';
+import { verifyWaitingOcrField } from './ocr-review.js';
 
 export function captureSharedBaseline(rows) {
   return new Map(rows.map(row => [sharedSheetKey(row), structuredClone({
@@ -26,7 +26,7 @@ export function applySharedReviewState(rows, baseline, state, rules, previousPac
     const { field, value } = event.correction;
     if(!row||row.error){stale++;continue;}
     if(event.correction.verify===true){
-      if(!uncertainReading(row,field)){stale++;continue;}
+      if(!['history','sheetSize'].includes(field)&&!reviewFields(row.template).some(item=>item.id===field)){stale++;continue;}
       try{
         verifyWaitingOcrField(row,field,{value,blank:value==='',previousRevision:event.correction.previousRevision,
           actor:event.actorName??event.actor,at:event.at},{allowAlreadyRead:true});

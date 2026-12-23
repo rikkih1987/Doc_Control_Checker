@@ -75,7 +75,7 @@ with sync_playwright() as p:
  page.locator('#saved-layout-list').get_by_role('button',name='A0 Structural',exact=False).click()
  expect(page.locator('#setup-pdf-status')).to_contain_text(civil['name'])
  expect(page.locator('#sheet')).to_be_visible()
- page.locator('#saved-templates').select_option('saved:A1 Mechanical')
+ page.locator('#saved-layout-list').get_by_role('button',name='Edit layout A1 Mechanical',exact=True).click()
  expect(page.locator('#setup-pdf-status')).to_contain_text(mech['name'])
  expect(page.locator('#sheet')).to_be_visible()
  # Fresh app: each PDF automatically restored; mixed submission still uses each mapping.
@@ -86,7 +86,7 @@ with sync_playwright() as p:
  expect(fresh.locator('#profile-file')).to_contain_text('Riverside layouts')
  fresh.locator('#step-template').click()
  expect(fresh.locator('#setup-pdf-status')).to_contain_text(civil['name'])
- fresh.locator('#saved-templates').select_option('saved:A1 Mechanical')
+ fresh.locator('#saved-layout-list').get_by_role('button',name='Edit layout A1 Mechanical',exact=True).click()
  expect(fresh.locator('#setup-pdf-status')).to_contain_text(mech['name'])
  fresh.locator('#step-files').click()
  fresh.locator('#open-drawing-manager').click()
@@ -109,7 +109,7 @@ with sync_playwright() as p:
  # Removing one example must not remove the other.
  page.locator('#remove-setup-pdf').click()
  expect(page.locator('#setup-pdf-status')).to_contain_text('No setup PDF')
- page.locator('#saved-templates').select_option('saved:A0 Structural')
+ page.locator('#saved-layout-list').get_by_role('button',name='Edit layout A0 Structural',exact=True).click()
  expect(page.locator('#setup-pdf-status')).to_contain_text(civil['name'])
 
  assert not errors,errors

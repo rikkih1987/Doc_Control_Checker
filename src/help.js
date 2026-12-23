@@ -15,7 +15,8 @@ const guidance = new Map(Object.entries({
   'save-profile': 'Update the active project file, including the pinned standards, layout mappings and each layout’s setup PDF. If file access is unavailable, choose the save location again.',
   'setup-pdf': 'Choose a representative drawing for mapping. It stays outside the drawing set.',
   'import-profile': 'Open a project JSON (including earlier project profile exports).',
-  'saved-templates': 'Choose a saved layout to reopen its setup PDF and mappings. Use Add layout for another.',
+  'saved-templates': 'More layout options: choose a blank or size example, or reopen a saved layout. Select a layout card for normal editing.',
+  'set-default-layout': 'Set one default per compatible PDF size. Specialist identifiers are tested first. An unreadable, ambiguous, or unidentified specialist means manual assignment, not fallback.',
   'save-template': 'Save these capture areas to the current profile draft.',
   'export-template': 'Save this layout as a JSON file that others can import.',
   'use-sheet-size': 'Match this layout only to sheets of the previewed size.',
@@ -167,7 +168,7 @@ const stepHelp = {
     'Drawing number masks are optional. S-MY#-####@-#.# matches S-MY2-2022A-6.1. Leave it blank if the project has no fixed format.',
   ]],
   files: ['Load and extract', [
-    'Open Manage drawings to add or reconnect PDFs, filter the drawing set, and assign optional manual packages. The setup PDF stays outside the register.',
+    'Submission progress separates PDF connections, extraction and QA results. Reconnect original PDFs for a saved review; existing extracted values and decisions remain available. Manage drawings adds files, filters the list and assigns optional manual packages. Select Preview on a connected PDF to see its evidence; Back to drawing progress returns to the dashboard.',
     'Start review while PDFs load is on by default. Untick to connect only. Review loaded drawings becomes available as soon as text results arrive. The remaining text work continues in the background.',
     'If the browser does not hand over a network folder, use Stop waiting for folder and Choose PDFs in smaller selections, or Scan folder in app if available. Stopping intake keeps connected drawings.',
     'All native text runs before OCR, key plan or north arrow graphics. Extraction performance lets you choose 2/4/6 text workers, 1/2/3 independent PDF parsers, 1/2 OCR workers and a bounded session-only memory cache. Optional local disk staging copies verified connected PDFs into a private scratch folder; clear it when done. Shared review decisions remain central. OCR and graphical renders reuses nearby same-resolution crops on one sheet. Choose separate renders to investigate or compare a reading. Download last run timings reports rendering, image preparation and graphical matching separately. Use Retry skipped extraction for connected files. Upload corrected drawings rechecks only changed single-sheet PDFs, preserving other reviewed drawings and the version history.',

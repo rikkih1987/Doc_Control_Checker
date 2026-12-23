@@ -35,15 +35,57 @@ export function layoutSizeCompatible(layout,size){
   }
   return !saved||near(size,saved);
 }
+// A default must be unique across every PDF size/rotation that could select it.
+const sizeFormat=layout=>Object.hasOwn(paperSizes,layout.sheetFormat)?layout.sheetFormat:pdfPaperSize(layout.size);
+export function layoutSizesOverlap(a,b){
+  const af=sizeFormat(a),bf=sizeFormat(b),as=validSize(a.size),bs=validSize(b.size);
+  if(af&&bf&&af!==bf)return false;
+  if(as&&bs&&(a.size.width>a.size.height)!==(b.size.width>b.size.height))return false;
+  if(af&&bf)return true;
+  if((!af&&!as)||(!bf&&!bs))return true;
+  const dimensions=layout=>{
+    const format=sizeFormat(layout);
+    if(!format)return [layout.size];
+    const [w,h]=paperSizes[format].map(mm=>mm*72/25.4);
+    if(validSize(layout.size))return [layout.size.width>layout.size.height?{width:w,height:h}:{width:h,height:w}];
+    return [{width:w,height:h},{width:h,height:w}];
+  };
+  // A conservative interval intersection rather than matching only nominal sizes.
+  return dimensions(a).some(first=>dimensions(b).some(second=>['width','height'].every(axis=>
+    Math.max(first[axis],second[axis])*.97<Math.min(first[axis],second[axis])*1.03)));
+}
+const hasLegacyIdentifier=layout=>(layout.criteria??[]).some(criterion=>criterion.purpose!=='verify');
+export function defaultLayoutConflicts(layout, layouts){
+  return layouts.filter(other=>other.defaultLayout===true&&layoutSizesOverlap(layout,other));
+}
+export function layoutDefaultKind(layout, layouts){
+  if(layout.defaultLayout===true)return 'explicit';
+  if(layout.recognition?.length||hasLegacyIdentifier(layout))return '';
+  const overlapping=layouts.filter(other=>other!==layout && other.name!==layout.name && layoutSizesOverlap(layout,other));
+  return overlapping.length&&overlapping.every(other=>!other.defaultLayout&&other.recognition?.length)?'automatic':'';
+}
 const result=(why,template=null,warning='',evidence=[],eligible)=>({handled:why!=='legacy',template,warning,needsOcr:why==='waiting-ocr',why,evidence,...(eligible?{eligible}:{})});
 const keyFor=box=>JSON.stringify(regionKeys.map(key=>box[key]));
 const maxEvidence=24;
 export async function recogniseLayout(candidates,{size,name='',readText=()=>'',readOcr}={}) {
-  if(!candidates.some(layout=>layout.recognition?.length))return result('legacy',null,'',[],candidates);
+  const usesExplicitDefault=candidates.some(layout=>layout.defaultLayout===true);
+  if(!usesExplicitDefault&&!candidates.some(layout=>layout.recognition?.length))return result('legacy',null,'',[],candidates);
   const eligible=candidates.filter(layout=>layoutSizeCompatible(layout,size));
   if(!eligible.length)return result('no-match',null,'No saved layout is compatible with this PDF page size. Check the layout size or assign it manually.');
+  const defaults=eligible.filter(layout=>layout.defaultLayout===true);
+  if(defaults.length>1)return result('conflict',null,'Multiple layouts are set as the default for this PDF size. Keep one default and identify the specialist layouts.');
+  if(defaults.length===1&&!validSize(size))return result('unreadable',null,'The PDF page size could not be verified. Assign the correct layout manually.');
+  if(defaults.some(layout=>layout.recognition?.length||hasLegacyIdentifier(layout)))
+    return result('conflict',null,'A default layout also has identifying rules. Choose a default or configure a specialist, then run preflight.');
   const strict=eligible.filter(layout=>layout.recognition?.length);
-  if(!strict.length)return result('legacy',null,'',[],eligible);
+  if(defaults.length===1&&eligible.some(layout=>layout!==defaults[0]&&!layout.recognition?.length))
+    return result('conflict',null,'A compatible non-default layout has no recognition rules. Identify the specialist layout before relying on the default, or assign the correct layout manually.');
+  if(!strict.length){
+    if(defaults.length===1)return result('default',defaults[0]);
+    if(usesExplicitDefault&&eligible.length>1&&!eligible.some(hasLegacyIdentifier))
+      return result('conflict',null,'More than one layout is compatible with this sheet size. Set a default and identify the specialists, or assign a layout manually.');
+    return result('legacy',null,'',[],eligible);
+  }
   const basename=String(name??'').split(/[\\/]/).pop();
   const pdfText=new Map(),ocr=new Map(),findings=new Map();
   function record(layout,rule,value,method,state){
@@ -101,6 +143,7 @@ export async function recogniseLayout(candidates,{size,name='',readText=()=>'',r
   // Only reach this branch after EVERY specialist is definitively ruled out.
   // Never override unreadable evidence, ties, incompatible sizes or older
   // layout-identifying phrase criteria.
+  if(defaults.length===1)return result('default',defaults[0],'',evidence());
   const ruleFree=eligible.filter(layout=>!layout.recognition?.length);
   if(ruleFree.length===1 && !(ruleFree[0].criteria??[]).some(criterion=>criterion.purpose!=='verify'))
     return result('default',ruleFree[0],'',evidence());

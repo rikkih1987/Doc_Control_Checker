@@ -59,7 +59,7 @@ export function drawingProgressOverview({run, lastLoad, files, connected, rows, 
 }
 
 export function drawingProgressItems({inputs, rows, documents, skippedLoads, excludedLoads,
-  run, shared, ruleCount, unresolved, blocking, incompleteCheck}) {
+  run, shared, ruleCount, unresolved, blocking, incompleteCheck, reviewStatus}) {
   const items = [];
   const byFile = new Map();
   for (const row of rows) {
@@ -99,7 +99,12 @@ export function drawingProgressItems({inputs, rows, documents, skippedLoads, exc
           const issues = unresolved(row), block = blocking(row).length;
           const incomplete = !ruleCount ? 'No drawing checks are configured.' : incompleteCheck(row);
           const checked = incomplete ? 'notRun' : 'done';
-          if (block) detail = {checked,kind:'error',result:'Blocking checks',reason:issues.slice(0,3).map(issue=>issue.text).join(' ')};
+          const reviewedExceptions=!issues.length&&row.issues.length?reviewStatus?.(row):null;
+          if(reviewedExceptions?.kind==='pass')
+            detail={checked:'done',kind:'pass',result:run?'Passed so far · reviewed exceptions':reviewedExceptions.label,reason:'The findings were accepted and remain in the audit record. Submission sign-off has separate requirements.'};
+          else if(reviewedExceptions?.kind==='warning')
+            detail={checked:'notRun',kind:'warning',result:reviewedExceptions.label,reason:'Verify the unresolved reading against the PDF.'};
+          else if (block) detail = {checked,kind:'error',result:'Blocking checks',reason:issues.slice(0,3).map(issue=>issue.text).join(' ')};
           else if (issues.length) detail = {checked,kind:'warning',result:'Needs review',reason:issues.slice(0,3).map(issue=>issue.text).join(' ')};
           else if (incomplete) detail = {checked,kind:'pending',result:'Checks incomplete',reason:incomplete};
           else if (row.issues?.length) detail = {checked,kind:'warning',result:'Exceptions recorded',reason:'The checks ran and the findings have review decisions.'};

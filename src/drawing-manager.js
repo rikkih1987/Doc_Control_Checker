@@ -125,14 +125,15 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
   }
   function draw() {
     if (!dialog.open) return;
-    const { rows, packages, configuredPackages = [], shared, canReset, singlePage } = read.snapshot();
+    const { rows, packages, configuredPackages = [], shared, reconnectOnly=false, canReset, singlePage } = read.snapshot();
+    const readOnly=shared||reconnectOnly;
     const busy = read.busy();
     updateProgress();
-    notice.textContent = shared ? 'Select the current PDFs to reconnect their exact versions. To replace a drawing, use Upload corrected drawings from Add PDFs or Review.' :
+    notice.textContent = reconnectOnly&&!shared ? 'Reconnect original PDFs only. The file contents must match the saved drawing versions. No new drawings are added and no extraction runs; use Manage drawings to add more PDFs.' : shared ? 'Select the current PDFs to reconnect their exact versions. To replace a drawing, use Upload corrected drawings from Add PDFs or Review.' :
       (singlePage ? 'One drawing per PDF is required. Multi-page PDFs are skipped.' : 'Package assignment is optional and does not affect drawing checks.');
-    batch.hidden = shared;
-    resetIntake.hidden = !canReset;
-    for (const control of pickers.querySelectorAll('button,input')) control.disabled = busy;
+    batch.hidden = readOnly;
+    resetIntake.hidden = readOnly || !canReset;
+    for (const control of pickers.querySelectorAll('button,input')) control.disabled = busy || (readOnly&&control.id==='extract-in-batches');
     for (const control of [search,state,packageFilter,names]) control.disabled = busy;
     option(packageFilter,[['','All packages'],[':none','Unpackaged'],...packages.map(name => [':'+packageKey(name),name])]);
     option(pickConfigured,[['',configuredPackages.length ? 'Choose configured package…' : 'No packages applied'], ...configuredPackages.map(name => [name,name])]);
@@ -158,12 +159,12 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
     next.disabled = busy || page + 1 >= pages;
     if (!matching.length) { list.replaceChildren(el('p',rows.length ? 'No drawings match these filters.' : 'No PDFs yet. Choose PDFs or Pick folder above.', 'hint')); return; }
     const table = el('table'), head = el('thead'), header = el('tr'), tbody = el('tbody');
-    if (!shared) { const cell = labelled(el('th','','drawing-select-column'),'Select'); cell.append(pick); header.append(cell); }
+    if (!readOnly) { const cell = labelled(el('th','','drawing-select-column'),'Select'); cell.append(pick); header.append(cell); }
     for (const heading of ['PDF / drawing','Status','Packages','']) header.append(el('th',heading));
     head.append(header); table.append(head,tbody);
     for (const row of pageRows) {
       const tr = el('tr');
-      if (!shared) {
+      if (!readOnly) {
         const td = el('td');
         if (row.input) {
           const box = labelled(el('input'),`Select ${row.label}`); box.type = 'checkbox';

@@ -83,7 +83,7 @@ export function manualOcrVerifications(row) {
 }
 
 export function verifyWaitingOcrField(row, id, input, {allowAlreadyRead=false}={}) {
-  if (isGraphicalField(id) || (id==='sheetSize'&&!uncertainReading(row,id)) || !row.template?.boxes?.[id] || (!row.pendingOcr?.includes(id) && !allowAlreadyRead)) {
+  if (isGraphicalField(id) || (id==='sheetSize'&&!uncertainReading(row,id)&&!allowAlreadyRead) || !row.template?.boxes?.[id] || (!row.pendingOcr?.includes(id) && !allowAlreadyRead)) {
     throw new Error('This field is no longer waiting for OCR.');
   }
   const record=parseManualOcrVerification(input);
@@ -93,6 +93,7 @@ export function verifyWaitingOcrField(row, id, input, {allowAlreadyRead=false}={
     const code=parsePaperSize(record.value);
     if(!code)throw new Error('Enter the printed size (A0–A6).');
     record.value=code;
+    row.sheetSize??={box:row.template.boxes[id]};
     row.sheetSize.printed={...row.sheetSize.printed,code,source:'Manually verified',manualVerification:record};
   } else if (id==='history') {
     const previous=typeof input.previousRevision==='string' ? input.previousRevision.trim().slice(0,120) : '';

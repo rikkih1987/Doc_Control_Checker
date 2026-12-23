@@ -79,3 +79,16 @@ test('setup readiness distinguishes PDF metadata, revision and graphical reads',
   assert.deepEqual(setupFieldReadiness(a,rules,row).map(field=>[field.key,field.state]),
     [['pdfPages','readable'],['pdfSize','readable'],['sheetSize','readable'],['history','missing'],['keyPlanPresence','verify']]);
 });
+
+test('preflight explicitly warns when a default overlaps another default or an unidentified specialist',()=>{
+  const area={x:.1,y:.1,width:.2,height:.2};
+  const a={name:'Default A1',sheetFormat:'A1',defaultLayout:true,boxes:{number:area}};
+  const b={name:'Civil A1',sheetFormat:'A1',boxes:{number:area}};
+  const c={name:'Default A0',sheetFormat:'A0',defaultLayout:true,boxes:{number:area}};
+  assert.equal(profilePreflight([a,c],{}).recognitionRisks.length,0);
+  const missing=profilePreflight([a,b],{}).recognitionRisks;
+  assert.equal(missing[0].code,'recognition-missing');
+  assert.match(missing[0].reason,/non-default layout/);
+  assert.equal(profilePreflight([a,{...b,defaultLayout:true}],{}).recognitionRisks[0].code,'default-overlap');
+  assert.equal(profilePreflight([a,{...b,recognition:[{source:'filename',value:'C-'}]}],{}).recognitionRisks.length,0);
+});

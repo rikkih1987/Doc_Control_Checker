@@ -94,9 +94,13 @@ export function parseTemplate(value, { draft = false } = {}) {
   for (const plan of keyPlans) delete boxes[plan.id];
   const size = value.size;
   const recognition=parseLayoutRecognition(value.recognition);
+  const defaultLayout=value.defaultLayout===true;
+  if(defaultLayout && (recognition.length || criteria.some(item=>item.purpose!=='verify')))
+    throw new Error('A default layout cannot also have identifying rules. Use specialist recognition or a default, not both.');
   return {
     version: 4, name: value.name.trim(), boxes, fields, presenceReferences, criteria,
     ...(recognition.length?{recognition}:{}),
+    ...(defaultLayout?{defaultLayout:true}:{}),
     size: size && Number.isFinite(size.width) && Number.isFinite(size.height) &&
       size.width > 0 && size.height > 0 ? { width: size.width, height: size.height } : null,
     sheetSizeReadMode: normaliseReadMode(value.sheetSizeReadMode),

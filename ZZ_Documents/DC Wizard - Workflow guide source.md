@@ -27,17 +27,17 @@ Keep one project. Add a layout whenever the title block size or field positions 
 
 1. **Add layout.** Click **+ Add layout**, give it a name, and choose a representative PDF. Reuse existing field names if helpful; capture areas start blank.
 2. **Map and save.** The PDF size is detected for this new layout. Map the fields and select **Save layout**. The saved-layout count increases; the previous layout remains in the project.
-3. **Repeat.** Add A0, A1 or discipline-specific layouts. Each saved layout retains its own setup PDF. Click a layout to reopen that PDF and its mappings. **Save project** stores them together; shared publication saves verified PDFs in Example Drawings. For layouts of the same size, keep one rule-free default and configure **Identify this layout** for each specialist.
+3. **Repeat.** Add A0, A1 or discipline-specific layouts. Each saved layout retains its own setup PDF. Click a layout to reopen that PDF and its mappings. **Save project** stores them together; shared publication saves verified PDFs in Example Drawings. Select the standard card and choose **Set as default** for that sheet size. Configure **Identify this layout** for the other same-size layouts.
 
 {img add-layout|Choose a name and example PDF, then add and map its fields.}
 
-{img layout-selector|Saved layouts show their own example PDFs. Click a layout to reopen its drawing and mappings.}
+{pair layout-selector explicit-default-layout|Saved layout cards replace the repeated selector. Choose Set as default; the Default badge persists. More layout options retains blank and size examples.}
 
 # Layout recognition and preflight
 Keep one project. Save a separate layout for each title block whose capture areas differ.
 
 1. **Separate by size.** Add and map one layout for each sheet size or different field position. Save each layout.
-2. **Identify specialists.** For example, add Civils with a reliable `C-` filename prefix or an exact readable PDF label. Leave Default without recognition rules. It is used only after every compatible specialist is ruled out. Save the layouts and project.
+2. **Identify specialists.** For example, add Civils with a reliable `C-` filename prefix or an exact readable PDF label. Set the ordinary layout as **Default**. The default is used only after every compatible specialist is ruled out. If an identifier is missing or ambiguous, assign the layout explicitly rather than guessing. Save the project.
 3. **Run Project preflight.** Saved setup PDFs are checked automatically. See the next page for readiness and also try up to 12 additional sample PDFs.
 4. **Review mixed drawings together.** Click **Show unassigned drawings** to filter sheets whose layout cannot be recognised. Expand evidence, select drawings, choose the layout, then **Assign and re-extract**. Manual choices stay with the exact PDF page for this submission.
 
@@ -108,12 +108,12 @@ Packages group drawings for filtering and assignment. They do not change which c
 # Add PDFs
 Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them later.
 
-1. **Open Manage drawings.** Use **Choose PDFs**, drop files in or select **Pick folder**. Go straight to the folder of single sheets. Clear **Include subfolders** for a flat folder. Reopen the dialogue to add more without replacing your drawings.
+1. **Add or reconnect.** Choose **Manage drawings** to add PDFs or folders. Clear **Include subfolders** for a flat folder. For a saved review use **Reconnect original PDFs**, which accepts exact originals without adding or extracting new drawings.
 2. **Find and organise PDFs.** Search by filename, drawing number or package. Filter by status or package. Tick individual rows, use the page checkbox, or **Select all filtered**. Choose a package **From project rules** or enter a drawing-set label, then choose **Assign package**. Manual and automatic packages can coexist; neither is required. **Remove manual package** leaves automatic matches intact. **Remove selected PDFs** removes them from the set, not from disk.
 3. **Set the expected list if needed.** Choose **Done**, then open **Expected drawings**. Add filenames, **Paste list** or **Import CSV**, review the preview and choose **Save expected list**.
-4. **Extract.** Choose **Extract drawing data** for new PDFs. **Re-extract loaded sheets** resets old decisions; Review shows refreshed rows as they finish. The single-sheet rule skips multi-page PDFs.
+4. **Extract.** Select **Extract drawing data** for pending sheets. **Re-extract loaded sheets** resets old decisions; Review shows refreshed rows as they finish. The single-sheet rule skips multi-page PDFs.
 
-**Review while loading:** **Start review while PDFs load** is on by default in Manage drawings. Untick to connect only. Select **Review loaded drawings** as soon as text results arrive. All native text is read before OCR or graphical checks. Draft reports remain provisional; final QA waits for the full set.
+**Review while loading:** **Start review while PDFs load** is on by default. Untick to connect only. Select **Review loaded drawings** when results arrive. Native text is read before OCR or graphics; final QA waits for the full set.
 
 {img intake|Manage drawings: filter the list and see automatic and manual packages separately.}
 {img timing-download|Use the timings report to compare the same set on local disk and on the project share.}
@@ -122,11 +122,11 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 
 # Track drawing progress
 
-1. **Read the checklist from top to bottom.** PDF loading counts files. Extraction counts sheets. A green tick on loading can still have a separate skipped-files count. The status shows PDF text first, followed by OCR / graphics after the text pass completes.
-2. **Open View drawing progress.** Search by filename or page, or filter to items still processing or skipped/failed. Expand a row to see the reason. **Checked** means the rules ran; the separate **QA result** tells you if the sheet passed or needs review.
+1. **Read submission progress.** Use the cards to see PDFs connected, sheets processed and work that needs attention. PDF loading counts files; extraction counts sheets. A green tick on loading can still have a separate skipped-files count. The status shows PDF text first, followed by OCR / graphics after the text pass completes.
+2. **Inspect drawing progress.** Search by filename or page, filter **Needs action** or **Skipped**. Click **Preview** for evidence; use **Back to drawing progress** to return. Select **View full list** for detailed status and reasons. **Checked** means the rules ran; the separate **QA result** tells you if the sheet passed or needs review.
 3. **Review while batches run.** Text checks are available even when other fields show **Waiting for OCR** or **Waiting for graphical checks**. You can resolve completed findings, but not sign off a partial sheet. Results remain provisional. Use **Retry skipped extraction** for a connected PDF, or select an unreadable/unconnected PDF again after fixing it.
 
-{img progress-checklist|The live checklist separates loading, extraction, drawing checks and submission.}
+{img intake-dashboard|The Add PDFs dashboard shows what is connected, extracted or ready for review. It replaces the unused PDF preview; open evidence as needed.}
 {img progress-details|Per-drawing progress separates the completion of a check from its QA result.}
 # Work while OCR runs
 
@@ -163,13 +163,14 @@ Quick review uses your selection or filters, not just the current page.
 # Sheet review and field results
 The drawing stays visible beside the compact review panel. QA outcome colours are independent of the mapping colours on the PDF.
 
-1. **Read the colours.** Green = passed; amber = warning or accepted exception; red = blocking or rejected; blue = waiting; neutral = not checked. A metadata-only field never shows as passed just because text was extracted.
+1. **Read the colours.** Green = passed, including **Passed · approved exceptions**; amber = open warning; red = blocking or rejected; blue = waiting. Metadata is labelled **Metadata · not checked** or **Metadata · verified**, not a QA pass.
 2. **Move through the list.** Open **Sheet review** and use **Previous sheet**, **Next sheet** or **Back to register** above the PDF. Navigation follows the starting filtered drawing list, even across single-page PDFs. **Fit sheet**, **Fit title block**, pan and zoom are separate viewing controls.
-3. **Review and correct.** Select the source beside a field to zoom into its evidence. The compact **Title block layout** panel expands to change layout or re-extract when permitted. Rejected issues remain in the QA work list and block completion until resolved.
+3. **Review directly.** Click a field’s status badge to open its check, inspect the PDF evidence and approve or reject. A blocking exception requires a reason. Approval closes the check and turns the applicable field green; click it again to see the recorded decision. Rejected and unresolved findings remain blocking.
+4. **Verify a reading.** Click a mapped field with no check or choose **Verify manually** to read the actual PDF crop and confirm the printed value. Metadata stays metadata; unrun required checks cannot be turned into a pass. The layout panel still allows reassignment and re-extraction.
 
 {img review-coloured-grid|The rejected drawing is pale red; individual fields show their own check results.}
 
-{img sheet-review-compact|The PDF navigation sits above the sheet; colour-coded field cards fit beside it.}
+{img sheet-approval-review|Approved exceptions are green with the original finding and approval retrievable. A manually verified metadata field is neutral.}
 
 # Send a QA report
 Send one offline report rather than a spreadsheet and separate screenshots.
@@ -267,7 +268,7 @@ The master folder is for DC Wizard records. Reference spreadsheets or online wor
 # Complete a submission
 A draft report can be exported at any point. A completed submission is a separate, checked record of the drawings reviewed.
 
-1. **Clear blockers.** Check every expected PDF, reconnect the sources, resolve failures by correcting and rechecking the drawings, and mark them reviewed. Approving a blocking exception does not turn it into a pass for submission completion.
+1. **Clear blockers.** Check every expected PDF, reconnect the sources, resolve failures by correcting and rechecking the drawings, and mark them reviewed. Passed · approved exceptions is a review result. Under the current completion policy, original blocking findings still need correction and recheck before completing the submission.
 2. **Verify required Compare.** If required, every submitted drawing must match. Reselect the current local/network register or let DC Wizard re-read the connected direct link. Changed required data blocks completion. For a shared review, load the register before publishing; if it changes, update and republish the review. Optional Compare does not block; the QA report records whether you ran it and any differences found.
 3. **Record it.** In Review choose **Complete submission**, confirm the name/package, purpose and reviewer, and select **Save QA completion**. In a shared review any active reviewer can complete. DC Wizard verifies the saved report and submission record. Retry if saving is interrupted. **QA complete** does not mean drawings were issued.
 

@@ -2,7 +2,7 @@ import { canonical, captureFields, extractionFields, metadataFields, ruleFieldKe
 import { checkDependencies, uncertainReading } from './ocr-review.js';
 import { presenceFields } from './presence-fields.js';
 import { pdfPaperSize } from './sheet-size.js';
-import { layoutRecognitionBox } from './layout-recognition.js';
+import { layoutRecognitionBox, layoutSizesOverlap } from './layout-recognition.js';
 import { describeReadSource } from './ocr-evidence.js';
 
 const intrinsic = new Set(['filename', 'pdfPages', 'pdfSize']);
@@ -65,15 +65,6 @@ export function setupFieldReadiness(layout, rules, row) {
   });
 }
 
-function overlappingSize(a,b) {
-  const aFormat=a.sheetFormat || pdfPaperSize(a.size);
-  const bFormat=b.sheetFormat || pdfPaperSize(b.size);
-  const bothDimensions=[a,b].every(layout=>[layout.size?.width,layout.size?.height].every(value=>Number.isFinite(value)&&value>0));
-  if(bothDimensions && (a.size.width>a.size.height)!==(b.size.width>b.size.height))return false;
-  if(aFormat && bFormat)return aFormat===bFormat;
-  if(!bothDimensions)return true;
-  return ['width','height'].every(axis=>Math.max(a.size[axis],b.size[axis])*.97<Math.min(a.size[axis],b.size[axis])*1.03);
-}
 const normalize=value=>String(value??'').normalize('NFKC').trim().replace(/\s+/g,' ').toUpperCase();
 function usableRecognition(layout) {
   return (layout.recognition??[]).flatMap(rule=>{
@@ -104,7 +95,16 @@ export function profilePreflight(layouts=[],rules={}) {
   const recognitionRisks=[],recognition=layouts.map(usableRecognition);
   for(const [first,a] of layouts.entries())for(let second=first+1;second<layouts.length;second++){
     const b=layouts[second],aRules=recognition[first],bRules=recognition[second];
-    if(!overlappingSize(a,b)||aRules.some(rule=>bRules.some(other=>rulesCannotBothMatch(rule,other))))continue;
+    if(!layoutSizesOverlap(a,b)||aRules.some(rule=>bRules.some(other=>rulesCannotBothMatch(rule,other))))continue;
+    if(a.defaultLayout||b.defaultLayout){
+      if(a.defaultLayout&&b.defaultLayout){
+        recognitionRisks.push({layouts:[a.name,b.name],code:'default-overlap',reason:'Both layouts are marked Default for overlapping PDF sizes. Keep only one default for each compatible sheet size.'});
+      }else{
+        const other=a.defaultLayout?b:a, otherRules=a.defaultLayout?bRules:aRules;
+        if(!otherRules.length)recognitionRisks.push({layouts:[a.name,b.name],code:'recognition-missing',reason:'The non-default layout “'+other.name+'” has no usable identifier. Map a filename prefix or exact label before relying on the default.'});
+      }
+      continue;
+    }
     const missing=!aRules.length||!bRules.length;
     const ruleFree=!aRules.length?a:b;
     if(missing && Boolean(aRules.length)!==Boolean(bRules.length) &&

@@ -86,7 +86,7 @@ export function submissionBlockers({rows,rules,readiness,expected,excludedCount,
   if (readiness.unreviewed) reasons.push(readiness.unreviewed+' drawing(s) have not been reviewed.');
   if (!rules.drawingChecks.length) reasons.push('Apply at least one drawing check.');
   const fixed=rows.filter(row=>row.issues?.some(issue=>issue.blocking!==false)).length;
-  if (fixed || readiness.blocked) reasons.push(Math.max(fixed,readiness.blocked)+' drawing(s) still have a blocking finding. Correct, then recheck the PDF.');
+  if (fixed || readiness.blocked) reasons.push(Math.max(fixed,readiness.blocked)+' drawing(s) have an original blocking finding. An approved exception passes review, but completion still requires correction and recheck of the PDF.');
   if (rows.some(row=>rules.drawingChecks.some(check=>check.kind !== 'revisionSequence' && checkEvaluationBlocker(check,row)))) reasons.push('One or more configured checks were not run.');
   const keys=rows.map(row=>drawingNumberKey(valueOf(row,'number')));
   if (rows.some(row=>!valueOf(row,'revision'))) reasons.push('Every drawing needs a verified revision.');

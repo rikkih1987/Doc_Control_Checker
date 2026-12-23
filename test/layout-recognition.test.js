@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTemplate } from '../src/templates.js';
-import { recogniseLayout, parseLayoutRecognition, parseRecognitionEvidence } from '../src/layout-recognition.js';
+import { recogniseLayout, parseLayoutRecognition, parseRecognitionEvidence, layoutSizesOverlap, defaultLayoutConflicts, layoutDefaultKind } from '../src/layout-recognition.js';
 const mm=([w,h])=>({width:w*72/25.4,height:h*72/25.4});
 const A1=mm([841,594]), A0=mm([1189,841]), A2=mm([594,420]);
 const box={x:.7,y:.6,width:.2,height:.1}, otherBox={...box,y:.8};
@@ -80,4 +80,38 @@ test('default selection is restricted to one compatible rule-free layout after d
   assert.equal((await recogniseLayout([civils,alternate],options)).why,'no-match');
   assert.equal((await recogniseLayout([civils,{...fallback,criteria:[{purpose:'identify',required:true}]}],options)).why,'no-match');
   assert.equal((await recogniseLayout([civils,layout('Civil duplicate','A1',[area('CIVILS')]),fallback],{...options,readText:()=> 'CIVILS'})).why,'conflict');
+});
+
+test('explicit defaults persist, including format, and never identify a specialist by default',async()=>{
+  const base={version:4,name:'Default',boxes:{number:box},sheetFormat:'A1',defaultLayout:true};
+  const fallback=parseTemplate(JSON.parse(JSON.stringify(parseTemplate(base))));
+  assert.equal(fallback.defaultLayout,true);
+  assert.throws(()=>parseTemplate({...base,recognition:[prefix('C-')]}),/default layout cannot/i);
+  assert.throws(()=>parseTemplate({...base,criteria:[{text:'CIVILS',scope:'page',purpose:'layout'}]}),/default layout cannot/i);
+  const specialist=layout('Civil','A1',[area('CIVILS')],A1);
+  const differentSize={...layout('A0 default','A0',[],A0),defaultLayout:true};
+  assert.equal(layoutDefaultKind(fallback,[fallback,specialist]),'explicit');
+  assert.equal(layoutDefaultKind(layout('Old default','A1',[],A1),[specialist]),'automatic');
+  assert.equal((await recogniseLayout([fallback,specialist,differentSize],{size:A1,readText:()=> 'CIVILS'})).template,specialist);
+  assert.equal((await recogniseLayout([fallback,specialist,differentSize],{size:A1,readText:()=> 'GENERAL'})).template,fallback);
+  assert.equal((await recogniseLayout([fallback,specialist,differentSize],{size:A1,readText:()=> ''})).why,'waiting-ocr');
+  assert.equal((await recogniseLayout([fallback,specialist],{size:A1,readText:()=> '',readOcr:async()=>({value:'GENERAL',confidence:60})})).why,'unreadable');
+  assert.equal((await recogniseLayout([fallback,specialist],{size:A2})).why,'no-match');
+  assert.equal((await recogniseLayout([differentSize,fallback],{size:A0})).template,differentSize);
+  assert.equal((await recogniseLayout([fallback],{size:A1})).template,fallback);
+  assert.equal((await recogniseLayout([fallback],{})).why,'unreadable');
+  const extra=layout('Unconfigured A1','A1',[],A1);
+  assert.equal((await recogniseLayout([fallback,specialist,extra],{size:A1,readText:()=> 'GENERAL'})).why,'conflict');
+  assert.equal((await recogniseLayout([fallback,specialist,{...extra,defaultLayout:true}],{size:A1,readText:()=> 'GENERAL'})).why,'conflict');
+});
+test('default collision considers standard formats, rotation, custom sizes, and unrestricted layouts',()=>{
+  const landscape={...layout('A1 L','A1',[],A1),defaultLayout:true};
+  const portrait={...layout('A1 P','A1',[],{width:A1.height,height:A1.width}),defaultLayout:true};
+  const alternate={...layout('A0 L','A0',[],A0),defaultLayout:true};
+  assert.equal(layoutSizesOverlap(landscape,portrait),false);
+  assert.equal(layoutSizesOverlap(landscape,alternate),false);
+  assert.equal(layoutSizesOverlap(landscape,layout('A1 unspecified orientation','A1')),true);
+  const any=layout('Any','',[],null);
+  assert.deepEqual(defaultLayoutConflicts(any,[landscape,portrait,alternate]),[landscape,portrait,alternate]);
+  assert.equal(layoutSizesOverlap(layout('custom near A1','',[],{width:A1.width*1.025,height:A1.height*1.025}),landscape),true);
 });
