@@ -225,3 +225,20 @@ export async function findPublication(project,pin) {
   if (entry.projectId!==pin.projectId || entry.version!==pin.version) throw new Error('The original published profile does not match this review.');
   return {...entry,hash:pin.hash};
 }
+
+// Example PDFs are content-addressed and verified separately from the
+// published project JSON. A missing file stays identified by its pointer.
+export async function loadPublishedLayoutExamples(project, profile) {
+  const names=new Set((profile.templates??[]).map(layout=>layout.name));
+  const seen=new Set();
+  const result=[];
+  const entries=Array.isArray(profile.setupExamples)?profile.setupExamples:
+    (names.size===1 && !profile.draftLayout && profile.setupExample?[{layout:[...names][0],example:profile.setupExample}]:[]);
+  for(const entry of entries) {
+    if(!names.has(entry?.layout)||seen.has(entry.layout)||!entry.example) continue;
+    seen.add(entry.layout);
+    const drawing=await loadPublishedExample(project,{setupExample:entry.example});
+    result.push({layout:entry.layout,drawing,example:entry.example});
+  }
+  return result;
+}

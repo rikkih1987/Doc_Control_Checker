@@ -1,5 +1,5 @@
 """New explicit Add layout flow, saved A0 plus an A1 and reused field names."""
-import io,json,os
+import base64,io,json,os
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 from reportlab.pdfgen.canvas import Canvas
@@ -10,11 +10,14 @@ profile={'type':'hdr-doc-control-project','version':1,'name':'Riverside layouts'
   'fields':[{'id':'number','label':'Drawing number'},{'id':custom,'label':'Discipline'}],
   'boxes':{'number':dict(x=.70,y=.83,width=.25,height=.08),'titleBlock':dict(x=.65,y=.78,width=.33,height=.19)}}],
  'rules':{'drawingChecks':[{'field':'number','kind':'required'}]}}
-def pdf():
- b=io.BytesIO();c=Canvas(b,pagesize=a1);w,h=a1
- c.setFont('Helvetica-Bold',55);c.drawString(w*.72,h*.1,'M-001')
- c.drawString(w*.72,h*.18,'MECHANICAL');c.rect(.68*w,.04*h,.3*w,.20*h);c.save()
- return dict(name='Mechanical-A1.pdf',mimeType='application/pdf',buffer=b.getvalue())
+def pdf(size=a1,name='Mechanical-A1.pdf',number='M-001',label='MECHANICAL'):
+ b=io.BytesIO();c=Canvas(b,pagesize=size);w,h=size
+ c.setFont('Helvetica-Bold',55);c.drawString(w*.72,h*.10,number)
+ c.drawString(w*.72,h*.18,label);c.rect(.68*w,.04*h,.3*w,.20*h);c.save()
+ return dict(name=name,mimeType='application/pdf',buffer=b.getvalue())
+civil=pdf(a0,'Structural-A0.pdf','S-001','STRUCTURAL')
+mech=pdf()
+profile['setupDrawings']=[{'layout':'A0 Structural','drawing':{'name':civil['name'],'page':1,'data':base64.b64encode(civil['buffer']).decode()}}]
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('DCW_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
  page=b.new_page(viewport={'width':1440,'height':1000},accept_downloads=True)
@@ -25,11 +28,16 @@ with sync_playwright() as p:
  expect(page.locator('#profile-file')).to_contain_text('Riverside layouts')
  page.locator('#step-template').click()
  expect(page.locator('#layout-summary')).to_contain_text('1 saved layout')
+ expect(page.locator('#setup-pdf-status')).to_contain_text(civil['name'])
+ expect(page.locator('#sheet')).to_be_visible()
+ if os.environ.get('DCW_GUIDE_WORK'):
+  out=Path(os.environ['DCW_GUIDE_WORK'])/'img';out.mkdir(parents=True,exist_ok=True)
+  page.screenshot(path=out/'setup.jpg',type='jpeg',quality=85)
  expect(page.locator('#mapped-fields-ocr > p.hint')).to_have_text('QA check: used by Step 2 rules. Metadata: extracted for grouping, Compare or records.')
  page.locator('#add-layout').click()
  dlg=page.locator('#add-layout-dialog');expect(dlg).to_be_visible()
  dlg.locator('#new-layout-name').fill('A1 Mechanical')
- dlg.locator('#new-layout-pdf').set_input_files(pdf())
+ dlg.locator('#new-layout-pdf').set_input_files(mech)
  if os.environ.get('DCW_GUIDE_WORK'):
   out=Path(os.environ['DCW_GUIDE_WORK'])/'img';out.mkdir(parents=True,exist_ok=True)
   dlg.screenshot(path=out/'add-layout.jpg',type='jpeg',quality=85)
@@ -62,6 +70,48 @@ with sync_playwright() as p:
  assert new['boxes']['number']!=original['boxes']['number']
  assert new['sheetFormat']=='A1' and not new.get('recognition')
  assert custom in [f['id'] for f in new['fields']]
+ assert {x['layout']:x['drawing']['name'] for x in saved['setupDrawings']}=={'A0 Structural':civil['name'],'A1 Mechanical':mech['name']}
+ assert {x['layout']:base64.b64decode(x['drawing']['data']) for x in saved['setupDrawings']}=={'A0 Structural':civil['buffer'],'A1 Mechanical':mech['buffer']}
+ page.locator('#saved-layout-list').get_by_role('button',name='A0 Structural',exact=False).click()
+ expect(page.locator('#setup-pdf-status')).to_contain_text(civil['name'])
+ expect(page.locator('#sheet')).to_be_visible()
+ page.locator('#saved-templates').select_option('saved:A1 Mechanical')
+ expect(page.locator('#setup-pdf-status')).to_contain_text(mech['name'])
+ expect(page.locator('#sheet')).to_be_visible()
+ # Fresh app: each PDF automatically restored; mixed submission still uses each mapping.
+ fresh=b.new_page(viewport={'width':1440,'height':1000},accept_downloads=True)
+ fresh.on('dialog',lambda d:d.accept());fresh.on('pageerror',lambda e:errors.append(str(e)))
+ fresh.goto((root/'release/DC_Wizard.html').as_uri())
+ fresh.locator('#import-profile').set_input_files(dict(name='saved.json',mimeType='application/json',buffer=json.dumps(saved).encode()))
+ expect(fresh.locator('#profile-file')).to_contain_text('Riverside layouts')
+ fresh.locator('#step-template').click()
+ expect(fresh.locator('#setup-pdf-status')).to_contain_text(civil['name'])
+ fresh.locator('#saved-templates').select_option('saved:A1 Mechanical')
+ expect(fresh.locator('#setup-pdf-status')).to_contain_text(mech['name'])
+ fresh.locator('#step-files').click()
+ fresh.locator('#open-drawing-manager').click()
+ fresh.locator('#extract-in-batches').uncheck()
+ fresh.locator('#files').set_input_files([civil,mech])
+ expect(fresh.locator('#drawing-manager')).to_contain_text('2 PDFs connected',timeout=30000)
+ fresh.locator('#drawing-manager').get_by_role('button',name='Done',exact=True).click()
+ fresh.locator('#scan').click()
+ expect(fresh.locator('#results-summary')).to_contain_text('2 sheets',timeout=90000)
+ fresh.locator('#review-drawings-tab').click()
+ rows=fresh.locator('#result-rows tr.drawing-summary')
+ expect(rows.filter(has_text='Structural-A0.pdf')).to_contain_text('A0 Structural')
+ expect(rows.filter(has_text='Mechanical-A1.pdf')).to_contain_text('A1 Mechanical')
+ fresh.locator('#review-template').select_option('A1 Mechanical')
+ expect(rows).to_have_count(1)
+ expect(rows.first).to_contain_text('A1 Mechanical')
+ fresh.locator('#review-template').select_option('A0 Structural')
+ expect(rows).to_have_count(1)
+ expect(rows.first).to_contain_text('A0 Structural')
+ # Removing one example must not remove the other.
+ page.locator('#remove-setup-pdf').click()
+ expect(page.locator('#setup-pdf-status')).to_contain_text('No setup PDF')
+ page.locator('#saved-templates').select_option('saved:A0 Structural')
+ expect(page.locator('#setup-pdf-status')).to_contain_text(civil['name'])
+
  assert not errors,errors
  b.close()
-print('Explicit Add layout: A0 preserved; A1 detected, new capture saved, reused field names, project JSON holds both layouts.')
+print('Two saved setup PDFs, exact bytes, switching, fresh project open, mixed extraction/filter, independent removal passed.')

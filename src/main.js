@@ -3,7 +3,7 @@ import {replacementMatches,replacementRecord,deriveReplacementSnapshot,rawDrawin
 import {writeSharedReplacements} from './shared-review.js';
 import { openStandardsManager } from './standards-controls.js';
 import { addStandardsVersion, adoptStandards, hasProjectOverrides, latestStandards, mappedFieldPurpose, parseStandardsProfile, standardsFields, standardsRules, standardsUsage, projectType } from './standards-profile.js';
-import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings } from './project-register.js';
+import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, loadPublishedLayoutExamples, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings } from './project-register.js';
 import { drawingNumberKey } from './drawing-identity.js';
 import { recogniseLayout, layoutSizeCompatible } from './layout-recognition.js';
 import { profilePreflight } from './profile-preflight.js';
@@ -35,6 +35,7 @@ import { createReviewControls } from './review-controls.js';
 import { compareReviewText, matchesReviewFacets, matchesReviewKinds, matchesReviewSearch, reviewDrawingGroup, isQuickReviewCandidate } from './review-workbench.js';
 import { createBatchOcr, whileDrawingActive, withDrawingDeadline } from './drawing-deadline.js';
 import { encodeSetupDrawing, readProfileDrawing, serialiseProfileDrawing } from './profile-drawing.js';
+import { layoutSetupMap, layoutSetupEntries, updateLayoutSetup } from './layout-setup-drawings.js';
 import { fetchReferenceFile, referenceAddress } from './reference-link.js';
 import { makeManageExports } from './manage-exports.js';
 import { makePackageControls } from './package-controls.js';
@@ -79,6 +80,8 @@ const exampleSizes = {
 let template = newTemplate();
 let templateSource = '';
 let templates = [];
+let layoutSetups = new Map();
+let legacySetupDrawing;
 let rules = parseRules(defaultRules);
 let baseline = null;
 let comparisonViewed = false, referenceOutdated = false, comparisonCache;
@@ -103,7 +106,6 @@ let referenceDraftPending = false;
 let referenceDraftError = '';
 let profileHandle;
 let project, publication, projectPin, observedPublication, referenceRead, referenceInput;
-let detachPublishedExample=false;
 const projectStartup = () => document.body.classList.contains('choosing-project');
 function enterWorkspace() {
   document.body.classList.remove('choosing-project');
@@ -111,7 +113,6 @@ function enterWorkspace() {
 }
 function resetProjectConnection() {
   project = publication = projectPin = observedPublication = undefined;
-  detachPublishedExample=false;
 }
 
 const newProfileOption = '__dumbledoc_new_profile__';
@@ -442,6 +443,8 @@ function updateControls() {
   ui['expected-pdfs-summary'].textContent = expected.length ? `${expected.length} PDF ${expected.length === 1 ? 'filename' : 'filenames'} on the intake checklist.` : 'No expected filenames added.';
   ui['save-template'].disabled=ui['save-template-bottom'].disabled=ui['export-template'].disabled=busy||!mapped||sharedActive();
   ui['add-layout'].disabled=busy||sharedActive();
+  ui['saved-templates'].disabled=busy||sharedActive();
+  for(const row of ui['saved-layout-list'].querySelectorAll('button'))row.disabled=busy||sharedActive();
   ui['delete-template'].disabled = busy || !templateSource.startsWith('saved:');
   ui['use-sheet-size'].disabled = busy || !setupReady;
   ui['clear-sheet-size'].disabled = busy || !template.size;
@@ -459,7 +462,7 @@ function updateControls() {
   updateExportControls();
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = ui['clear-previous-pdfs'].disabled = busy || sharedActive();
   ui['reference-link-compare'].disabled = busy || sharedActive();
-  ui['remove-setup-pdf'].disabled = busy || !setupDocument;
+  ui['remove-setup-pdf'].disabled = busy || (!setupDocument && !layoutSetups.get(template.name)?.example);
   ui['clear-reference-mapping'].disabled = busy || !rules.referenceMapping;
   ui['reference-comparison-mode'].disabled = busy || sharedActive();
   ui['review-reference-mapping'].disabled = busy || sharedActive();
@@ -486,9 +489,11 @@ function updateControls() {
 function drawSetup(background = false) {
   drawStageStatus();
   drawDrawingProgress();
+  ui['reuse-legacy-setup'].hidden=!legacySetupDrawing;
+  ui['reuse-legacy-setup'].disabled=busy||sharedActive();
   ui['setup-pdf-status'].textContent = setupDocument
-    ? `${setupDocument.file.name} · included when you save this project`
-    : 'No setup PDF selected.';
+    ? `${setupDocument.file.name} · saved with this layout when you save the project`
+    : (layoutSetups.get(template.name)?.example ? 'Published setup PDF unavailable. Reconnect or choose it again.' : 'No setup PDF for this layout.');
   const recognitionCount=template.recognition?.length ?? 0;
   ui['layout-recognition-status'].textContent=recognitionCount
     ? `${recognitionCount} rule${recognitionCount===1?'':'s'} to identify this layout before extraction. Save layout and project to keep edits.`
@@ -1420,6 +1425,17 @@ function updateTemplateList() {
     examples,
   );
   ui['saved-templates'].value = templateSource;
+  const list=ui['saved-layout-list'];
+  list.replaceChildren(...templates.map(item=>{
+    const selected=templateSource==='saved:'+item.name;
+    const stored=layoutSetups.get(item.name);
+    const hasPdf=selected?Boolean(setupDocument):Boolean(stored?.drawing);
+    const row=button('',()=>void selectLayout('saved:'+item.name),{class:'saved-layout-row','aria-pressed':String(selected)});
+    row.disabled=busy || sharedActive();
+    row.append(cell('strong',item.name),cell('span',hasPdf?'✓ '+(selected?setupDocument.file.name:stored.drawing.name):(stored?.example?'PDF unavailable':'No setup PDF'),hasPdf?'layout-pdf-ready':'hint'));
+    return row;
+  }));
+  list.hidden=!templates.length;
   const total=templates.length;
   ui['layout-summary'].textContent=total+' saved layout'+(total===1?'':'s')+' · '+(templateSource.startsWith('saved:')?'Editing '+template.name:'New layout — map fields and save.');
 }
@@ -1452,6 +1468,7 @@ function rememberTemplate(saved, replaceName = saved.name) {
   const index = templates.findIndex(item => item.name === replaceName);
   if (index >= 0) templates[index] = saved;
   else templates.push(saved);
+  updateLayoutSetup(layoutSetups,replaceName,saved.name,serialiseProfileDrawing(setupDocument,setupPage));
   loadTemplate(saved);
   return storeSettings();
 }
@@ -1484,6 +1501,7 @@ function openAddLayout() {
           rememberTemplate(current,saved?.name??current.name);
         }
       }
+      stashActiveLayoutSetup();
       const previousFields=structuredClone(template.fields??[]);
       busy=true;body.inert=true;start.disabled=true;updateControls();
       const encoded=await encodeSetupDrawing(file);
@@ -1516,27 +1534,61 @@ function openAddLayout() {
 ui['add-layout'].addEventListener('click',openAddLayout);
 ui['save-template-bottom'].addEventListener('click',()=>ui['save-template'].click());
 
-ui['saved-templates'].addEventListener('change', event => {
-  const selection = event.target.value;
-  if (selection === 'new:') {
-    loadTemplate(newProjectTemplate());
-    ui['template-name'].focus();
-    message('Name the new title block layout and map your fields.');
-  } else if (selection.startsWith('example:')) {
-    const name = selection.slice(8);
-    loadTemplate({ ...newProjectTemplate(`${name} title block`, { ...exampleSizes[name] }), sheetFormat: name }, selection);
-    if (!setupDocument) message('Choose a setup PDF to map this example to your drawing.');
-  } else {
-    const saved = templates.find(item => `saved:${item.name}` === selection);
-    if (saved) loadTemplate(saved);
+function stashActiveLayoutSetup() {
+  if(templateSource.startsWith('saved:'))
+    updateLayoutSetup(layoutSetups,template.name,template.name,serialiseProfileDrawing(setupDocument,setupPage));
+}
+function projectLayoutSetups(layouts) {
+  const map=new Map(layoutSetups);
+  if(Object.keys(template.boxes).length) {
+    const name=checkedDraft().name;
+    const previous=templateSource.startsWith('saved:')?template.name:name;
+    updateLayoutSetup(map,previous,name,serialiseProfileDrawing(setupDocument,setupPage));
+  } else if(templateSource.startsWith('saved:')) {
+    updateLayoutSetup(map,template.name,template.name,serialiseProfileDrawing(setupDocument,setupPage));
   }
-});
-ui['delete-template'].addEventListener('click', () => {
+  return layoutSetupEntries(map,layouts);
+}
+async function selectLayout(selection) {
+  if(busy||sharedActive()){updateTemplateList();return;}
+  if(selection===templateSource){updateTemplateList();return;}
+  try {
+    if(Object.keys(template.boxes).length){
+      const draft=checkedDraft();
+      const saved=templateSource.startsWith('saved:')?templates.find(item=>item.name===template.name):null;
+      if(!saved||JSON.stringify(saved)!==JSON.stringify(draft)){
+        if(!window.confirm('Save the current mapped layout before switching? Cancel keeps editing it.')){updateTemplateList();return;}
+        rememberTemplate(draft,saved?.name??draft.name);
+      }
+    }
+    stashActiveLayoutSetup();
+    busy=true;updateControls();
+    let next,source=selection;
+    if(selection==='new:'||!selection){next=newProjectTemplate();source='';}
+    else if(selection.startsWith('example:')){
+      const size=selection.slice(8);
+      next={...newProjectTemplate(`${size} title block`,{...exampleSizes[size]}),sheetFormat:size};
+    } else {next=templates.find(item=>'saved:'+item.name===selection);if(!next)return;}
+    loadTemplate(next,source);
+    const note=await restoreProfileDrawing(source.startsWith('saved:')?layoutSetups.get(next.name)?.drawing:undefined);
+    if(note)message(note.trim());
+    else if(!setupDocument)message('Choose a representative setup PDF for this layout.');
+    else message('Loaded '+next.name+' and its setup PDF.');
+  }catch(error){message(error.message);}
+  finally{busy=false;drawSetup();updateTemplateList();scheduleCheckpoint();}
+}
+ui['saved-templates'].addEventListener('change',event=>void selectLayout(event.target.value));
+ui['delete-template'].addEventListener('click', async () => {
   const name = templateSource.slice(6);
-  if (!templateSource.startsWith('saved:') || !name || !window.confirm(`Remove the saved layout “${name}”?`)) return;
-  templates = templates.filter(item => item.name !== name);
-  loadTemplate(newProjectTemplate());
-  storeSettings();
+  if (busy || !templateSource.startsWith('saved:') || !name || !window.confirm(`Remove the saved layout “${name}” and its example PDF from this project?`)) return;
+  busy=true;updateControls();
+  try{
+    templates = templates.filter(item => item.name !== name);
+    layoutSetups.delete(name);
+    loadTemplate(templates[0]??newProjectTemplate());
+    await restoreProfileDrawing(layoutSetups.get(template.name)?.drawing);
+    storeSettings();scheduleCheckpoint();
+  }finally{busy=false;drawSetup();updateTemplateList();}
 });
 ui['use-sheet-size'].addEventListener('click', async () => {
   const entry = activeDocument;
@@ -1558,7 +1610,8 @@ ui['save-template'].addEventListener('click', () => {
   try {
     const saved = checkedDraft();
     const persistent = rememberTemplate(saved, templateSource.startsWith('saved:') ? template.name : saved.name);
-    message(persistent ? `Saved “${saved.name}”.` : 'The layout is available in this workspace. Use Save layout as… to keep a copy.');
+    scheduleCheckpoint();
+    message(persistent ? `Saved “${saved.name}”. Save project to retain its setup PDF.` : 'The layout is available in this workspace. Use Save project to retain its setup PDF.');
   } catch (error) { message(error.message); }
 });
 ui['export-template'].addEventListener('click', async () => {
@@ -1609,7 +1662,9 @@ onFile('setup-pdf', async file => {
   message(`Opening setup drawing “${file.name}”…`);
   try {
     await replaceSetupDrawing({ file, data: await encodeSetupDrawing(file), page: 1 });
-    message('Setup drawing loaded. Use Save project to keep the PDF and selected page with it.');
+    stashActiveLayoutSetup();
+    updateTemplateList();scheduleCheckpoint();
+    message('Setup drawing loaded for this layout. Save project to keep it.');
   } catch (error) {
     throw new Error(error.name === 'PasswordException' ? 'Choose an unlocked PDF for setup.' : 'This setup PDF could not be opened.');
   } finally {
@@ -1618,14 +1673,26 @@ onFile('setup-pdf', async file => {
   }
 });
 
+ui['reuse-legacy-setup'].addEventListener('click',async()=>{
+  if(busy||sharedActive()||!legacySetupDrawing)return;
+  if(!window.confirm('Use the older unassigned example PDF for this layout? Confirm it matches the layout before mapping.'))return;
+  busy=true;updateControls();
+  try{
+    const drawing=readProfileDrawing(legacySetupDrawing);
+    await replaceSetupDrawing(drawing);
+    legacySetupDrawing=undefined;stashActiveLayoutSetup();updateTemplateList();scheduleCheckpoint();
+  }catch(error){message(error.message);}
+  finally{busy=false;drawSetup();}
+});
 ui['remove-setup-pdf'].addEventListener('click', async () => {
   if (busy) return;
   busy = true;
   updateControls();
   try {
     await replaceSetupDrawing(null);
-    detachPublishedExample=true;
-    message('Setup PDF removed. Save the profile to keep the change.');
+    if(templateSource.startsWith('saved:'))layoutSetups.delete(template.name);
+    updateTemplateList();scheduleCheckpoint();
+    message('Setup PDF removed from this layout only. Save the project to keep the change.');
   } finally {
     busy = false;
     refresh();
@@ -1637,8 +1704,14 @@ onFile('import-template', async file => {
   if (busy) return;
   const existing = templates.find(item => canonical(item.name) === canonical(parsed.name));
   if (existing && !window.confirm(`Replace saved layout “${existing.name}” with the imported version?`)) return;
-  rememberTemplate(parsed, existing?.name);
-  message(`Loaded “${parsed.name}”.`);
+  stashActiveLayoutSetup();
+  busy=true;updateControls();
+  try {
+    const prior=existing?layoutSetups.get(existing.name):undefined;
+    await restoreProfileDrawing(prior?.drawing);
+    rememberTemplate(parsed,existing?.name??parsed.name);
+    message(`Loaded “${parsed.name}”.`);
+  }finally{busy=false;drawSetup();updateTemplateList();scheduleCheckpoint();}
 });
 function showFolderScan(text) {
   ui.progress.value = 0;
@@ -2311,7 +2384,7 @@ function availableTemplates() {
   if (!Object.keys(template.boxes).length) return templates;
   const draft = checkedDraft();
   const source = templateSource.startsWith('saved:') ? template.name : '';
-  return [...templates.filter(item => item.name !== source), draft];
+  return source && templates.some(item=>item.name===source)?templates.map(item=>item.name===source?draft:item):[...templates,draft];
 }
 
 async function readTimedSheet(entry, target, candidates, chosen, batch, options = {}) {
@@ -4385,6 +4458,7 @@ function snapshot({ local = false } = {}) {
     session.localDraft = {
       template: currentTemplate(true), templateSource, rules: readRuleForm({ includeRestoredExportDraft: true }),
       setupDrawing: serialiseProfileDrawing(setupDocument, setupPage) ?? null,
+      setupDrawings: projectLayoutSetups(layouts),legacySetupDrawing,
     };
   }
   if (previousPack) {
@@ -4460,12 +4534,12 @@ async function restoreWorkspace(data) {
   rules = saved.rules;
   closeReferenceEditor();
   expected = saved.expected;
-  if (local && Object.hasOwn(local, 'setupDrawing')) {
-    await restoreProfileDrawing(local.setupDrawing);
-  } else if (switchingWorkspace || profileName !== data.profileName) {
-    const profile = profiles.find(item => item.name === data.profileName);
-    await restoreProfileDrawing(profile?.setupDrawing);
+  const profile = profiles.find(item => item.name === data.profileName);
+  if(local?.setupDrawings || switchingWorkspace || profileName!==data.profileName){
+    layoutSetups=layoutSetupMap(local?.setupDrawings??profile?.setupDrawings,templates);
+    legacySetupDrawing=local?.legacySetupDrawing??profile?.legacySetupDrawing;
   }
+
   const nextPin = parseProjectPin(data.projectPin);
   if (projectPin?.projectId !== nextPin?.projectId) resetProjectConnection();
   projectPin = nextPin;
@@ -4516,6 +4590,10 @@ async function restoreWorkspace(data) {
     ? local.templateSource : '';
   if (draftTemplate) loadTemplate(draftTemplate, restoredSource);
   else loadTemplate(templates[0] ?? newTemplate());
+  const backupAttachment=local && Object.hasOwn(local,'setupDrawing') ? local.setupDrawing :
+    layoutSetups.get(template.name)?.drawing ?? (templates.length<=1?profile?.setupDrawing:undefined);
+  await restoreProfileDrawing(backupAttachment);
+  stashActiveLayoutSetup();updateTemplateList();
   drawRuleForm();
   if (draftRules) {
     checkDraft = structuredClone(draftRules.drawingChecks);
@@ -4722,7 +4800,7 @@ function parseProjectProfile(data) {
   if (draftLayout && Object.keys(draftLayout.boxes).length) throw new Error('Put mapped layouts in the profile’s saved layout list.');
   const importedRules = parseRules(data.rules, layouts);
   validateExportHeadings(importedRules);
-  return {name:data.name.trim().slice(0,80),templates:layouts,draftLayout,rules:importedRules,setupDrawing:data.setupDrawing,reviewRoster:data.reviewRoster, referenceLink:parseProjectReferenceLink(data.referenceLink), standardsProfile:data.standardsProfile ? parseStandardsProfile(data.standardsProfile) : null};
+  return {name:data.name.trim().slice(0,80),templates:layouts,draftLayout,rules:importedRules,setupDrawing:data.setupDrawing,setupDrawings:layoutSetupEntries(layoutSetupMap(data.setupDrawings,layouts),layouts),legacySetupDrawing:data.legacySetupDrawing,reviewRoster:data.reviewRoster, referenceLink:parseProjectReferenceLink(data.referenceLink), standardsProfile:data.standardsProfile ? parseStandardsProfile(data.standardsProfile) : null};
 }
 onFile('import-profile', async file => {
   const data = JSON.parse(await file.text());
@@ -5246,8 +5324,7 @@ async function applyProfile(profile, confirmed = false, connection) {
     ({project,publication}=connection);
     observedPublication=publication;
     projectPin=toPin(publication);
-    detachPublishedExample=false;
-  }
+    }
   enterWorkspace();
   results = [];
   packageRunNeeded = false;
@@ -5281,11 +5358,19 @@ async function applyProfile(profile, confirmed = false, connection) {
   busy = true;
   updateControls();
   try {
-    setupDrawingNotice = await restoreProfileDrawing(profile.setupDrawing);
+    layoutSetups=layoutSetupMap(profile.setupDrawings,templates);
+    legacySetupDrawing=profile.legacySetupDrawing;
+    if(profile.setupDrawing && !profile.draftLayout && templates.length===1 && !layoutSetups.has(templates[0].name))
+      layoutSetups.set(templates[0].name,{drawing:profile.setupDrawing});
+    if(profile.setupDrawing && !profile.draftLayout && templates.length>1)
+      legacySetupDrawing=profile.setupDrawing; // Never guess which older layout owned the single example.
+    loadTemplate(profile.draftLayout ?? templates[0] ?? newProjectTemplate());
+    setupDrawingNotice=await restoreProfileDrawing(templateSource.startsWith('saved:')?layoutSetups.get(template.name)?.drawing:profile.setupDrawing);
+    if(legacySetupDrawing)setupDrawingNotice+=' Older project contains an unassigned setup PDF. Choose the correct layout’s example PDF.';
   } finally {
     busy = wasBusy;
+    drawSetup();updateTemplateList();
   }
-  loadTemplate(profile.draftLayout ?? templates[0] ?? newProjectTemplate());
   drawRuleForm();
   drawProfiles();
   setProfileTab(profileTab);
@@ -5358,8 +5443,8 @@ async function saveActiveProfile(name = profileName) {
     const mappingNote = applyReferenceDraft() ? '' : ` Check the reference mapping in Step 2. ${referenceDraftError}`;
     const projectRules = readRuleForm();
     ensureDrawingChecksApplied(projectRules);
-    const draft = Object.keys(template.boxes).length ? layouts.at(-1) : null;
-    const profile = { version: 1, type: projectType, name, standardsProfile:standardsPin, referenceLink:safeReferenceLink(), rules: projectRules, templates: layouts, draftLayout: unmappedProfileLayout(), reviewRoster: reviewRoster(), setupDrawing: serialiseProfileDrawing(setupDocument, setupPage) };
+    const draft = Object.keys(template.boxes).length ? layouts.find(item=>item.name===checkedDraft().name) : null;
+    const profile = { version: 1, type: projectType, name, standardsProfile:standardsPin, referenceLink:safeReferenceLink(), rules: projectRules, templates: layouts, draftLayout: unmappedProfileLayout(), reviewRoster: reviewRoster(), setupDrawings:projectLayoutSetups(layouts), setupDrawing:unmappedProfileLayout()?serialiseProfileDrawing(setupDocument,setupPage):undefined, legacySetupDrawing };
     busy = true;
     updateControls();
     if (projectPin) throw new Error('Use Publish to project folder to save changes to the shared profile.');
@@ -5368,6 +5453,7 @@ async function saveActiveProfile(name = profileName) {
     setProfileName(name);
     profileHandle = saved.handle;
     templates = layouts;
+    layoutSetups=layoutSetupMap(profile.setupDrawings,layouts);
     rules = projectRules;
     if (draft) loadTemplate(draft);
     else updateTemplateList();
@@ -6214,10 +6300,12 @@ async function loadSharedProject(root, mode='open', expectedProject) {
   if ((inputs.length||results.length) && !window.confirm('Open this project and clear the current drawing set? Save a review backup first if you need it.')) return;
   const parsed=parseProjectProfile(latest.profile);
   parsed.setupDrawing=await loadPublishedExample(connected,latest.profile);
+  parsed.setupDrawings=await loadPublishedLayoutExamples(connected,latest.profile);
+  if(latest.profile.legacyExample)parsed.legacySetupDrawing=await loadPublishedExample(connected,{setupExample:latest.profile.legacyExample});
   await clearDrawingSet();
   await applyProfile(parsed,true,{project:connected,publication:latest});
   setStep('template');
-  try { await rememberProfile({...parsed,setupDrawing:undefined,projectRoot:root,projectPin},undefined); } catch { /* Reopen via folder if recents are unavailable. */ }
+  try { await rememberProfile({...parsed,setupDrawing:undefined,setupDrawings:undefined,legacySetupDrawing:undefined,projectRoot:root,projectPin},undefined); } catch { /* Reopen via folder if recents are unavailable. */ }
   message('Opened '+latest.profile.name+' · published v'+latest.version+'. Resume a saved review or add PDFs for a new submission.'+(latest.profile.setupExample&&!parsed.setupDrawing?' Example PDF not found or not verified; use Choose setup PDF to reconnect it.':setupDrawingNotice));
 }
 async function actOnProject(task) {
@@ -6254,6 +6342,8 @@ ui['check-project-version'].onclick=()=>actOnProject(async()=>{
   if (!window.confirm('Use project setup v'+latest.version+'? Current PDFs stay loaded, but extracted results and decisions are cleared. Save a review backup first if needed.')) return;
   const parsed=parseProjectProfile(latest.profile);
   parsed.setupDrawing=await loadPublishedExample(project,latest.profile);
+  parsed.setupDrawings=await loadPublishedLayoutExamples(project,latest.profile);
+  if(latest.profile.legacyExample)parsed.legacySetupDrawing=await loadPublishedExample(project,{setupExample:latest.profile.legacyExample});
   await applyProfile(parsed,true,{project,publication:latest});
   message('Now using project setup v'+latest.version+'. Reconnect the reference register if used and re-extract the PDFs.');
 });
@@ -6271,16 +6361,24 @@ ui['publish-project-profile'].onclick=()=>actOnProject(async()=>{
   const current=await latestPublication(target);
   if (current && current.projectId!==projectPin?.projectId) throw new Error('That folder already belongs to another published project. Choose a dedicated project folder.');
   if (current && current.hash!==projectPin.hash) throw new Error('A newer project setup was published. Load the latest version before publishing edits.');
-  const linkedExample=await savePublishedExample(target,serialiseProfileDrawing(setupDocument,setupPage));
-  const setupExample=linkedExample ?? (detachPublishedExample ? undefined : current?.profile.setupExample);
+  const activeSetups=projectLayoutSetups(layouts);
+  const setupExamples=[];
+  for(const entry of activeSetups) {
+    const example=entry.drawing?await savePublishedExample(target,entry.drawing):entry.example;
+    if(example)setupExamples.push({layout:entry.layout,example});
+  }
+  const setupExample=unmappedProfileLayout()?await savePublishedExample(target,serialiseProfileDrawing(setupDocument,setupPage)):undefined;
+  const legacyExample=legacySetupDrawing?await savePublishedExample(target,legacySetupDrawing):undefined;
   const profile={type:projectType,version:1,name:profileName,standardsProfile:standardsPin,templates:layouts,
     draftLayout:unmappedProfileLayout(),rules:applied,reviewRoster:reviewRoster(),
-    setupExample,referenceLink:safeReferenceLink()};
+    setupExamples,setupExample,legacyExample,referenceLink:safeReferenceLink()};
   const next=await publishProfile(target,profile,current);
   project=target; publication=observedPublication=next; projectPin=toPin(next);
-  templates=layouts; rules=applied;
+  const savedLayout=Object.keys(template.boxes).length?layouts.find(item=>item.name===checkedDraft().name):undefined;
+  templates=layouts; layoutSetups=layoutSetupMap(activeSetups,layouts); rules=applied;
+  if(savedLayout)loadTemplate(savedLayout);
   try { await rememberProfile({...profile,projectRoot:root,projectPin},undefined); } catch { /* Shared publication is already verified. */ }
-  scheduleCheckpoint();
+  updateTemplateList();scheduleCheckpoint();
   message('Published project setup v'+next.version+' to '+root.name+'.');
 });
 ui['start-new-submission'].onclick=()=>actOnProject(async()=>{
@@ -6291,6 +6389,8 @@ ui['start-new-submission'].onclick=()=>actOnProject(async()=>{
   if ((inputs.length||results.length) && !window.confirm('Start a new drawing set? Save a review backup first if you need the current set.')) return;
   const parsed=parseProjectProfile(latest.profile);
   parsed.setupDrawing=await loadPublishedExample(connected,latest.profile);
+  parsed.setupDrawings=await loadPublishedLayoutExamples(connected,latest.profile);
+  if(latest.profile.legacyExample)parsed.legacySetupDrawing=await loadPublishedExample(connected,{setupExample:latest.profile.legacyExample});
   await clearDrawingSet();
   await applyProfile(parsed,true,{project:connected,publication:latest});
   setStep('files');

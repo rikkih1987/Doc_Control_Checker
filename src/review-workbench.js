@@ -41,9 +41,9 @@ export function sheetReviewMeta(row) {
   const discipline = reviewFields(row.template).find(({ label }) => canonical(label) === 'DISCIPLINE');
   const packages = reviewPackageNames(row);
   return {
-    packages, revision: valueOf(row, 'revision'), template: row.template?.name ?? '',
+    packages, revision: valueOf(row, 'revision'), template: row.template?.name ?? 'Unassigned',
     discipline: discipline ? valueOf(row, discipline.id) : '',
-    search: [valueOf(row, 'number'), valueOf(row, 'title'), row.input.name, row.input.path, ...(packages.length ? packages : ['Unpackaged']),
+    search: [valueOf(row, 'number'), valueOf(row, 'title'), row.input.name, row.input.path, row.template?.name ?? 'Unassigned', ...(packages.length ? packages : ['Unpackaged']),
       ...reviewFields(row.template).map(({ id }) => valueOf(row, id))].filter(Boolean).join(' '),
   };
 }

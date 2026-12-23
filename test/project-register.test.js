@@ -103,3 +103,20 @@ test('simultaneous completion attempts preserve both writes but show one logical
   assert.equal(submissions.length,1);
   assert.match(await readSubmissionReport(left,submissions[0]),/Final QA/);
 });
+
+test('multiple published setup PDFs keep distinct names, bytes and pages; missing file does not swap layouts',async()=>{
+  const {savePublishedExample,loadPublishedLayoutExamples}=await import('../src/project-register.js');
+  const m=memory(),p=await openProject(m.root,true);
+  const a={name:'civil.pdf',data:btoa('%PDF Civil'),page:1},b={name:'mech.pdf',data:btoa('%PDF Mech'),page:2};
+  const setupExamples=[{layout:'Civil',example:await savePublishedExample(p,a)},{layout:'Mechanical',example:await savePublishedExample(p,b)}];
+  const published=await publishProfile(p,{...profile,templates:[{name:'Civil'},{name:'Mechanical'}],setupExamples});
+  const latest=await latestPublication(await openProject(m.root));
+  assert.equal(latest.hash,published.hash);
+  const values=await loadPublishedLayoutExamples(p,latest.profile);
+  assert.deepEqual(values.map(x=>x.drawing),[a,b]);
+  m.files.delete('/Example Drawings/'+setupExamples[0].example.file);
+  const missing=await loadPublishedLayoutExamples(p,latest.profile);
+  assert.equal(missing[0].drawing,undefined);
+  assert.deepEqual(missing[0].example,setupExamples[0].example);
+  assert.deepEqual(missing[1].drawing,b);
+});

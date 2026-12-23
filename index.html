@@ -252,23 +252,26 @@
               <div class="actions"><button id="checks-open-setup" type="button">Go to Project setup</button></div>
             </div>
             <section id="extraction-settings" aria-labelledby="step-template">
-              <h3 class="section-heading">Set up drawing</h3>
-              <div class="actions">
-                <label class="file-button selection-action">Choose setup PDF<input id="setup-pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose setup PDF"></label>
-                <button type="button" id="remove-setup-pdf" class="destructive-action">Remove setup PDF</button>
-              </div>
-              <p class="hint setup-drawing-note" id="setup-pdf-status">Choose a representative drawing to map your capture areas.</p>
-              <hr>
               <h3 class="section-heading">Title block layouts</h3>
               <p class="hint" id="layout-summary"></p>
               <div class="actions layout-main-actions">
                 <button type="button" id="add-layout" class="primary">+ Add layout</button>
                 <button type="button" id="save-template" class="save-action">Save layout</button>
               </div>
+              <div id="saved-layout-list" class="saved-layout-list" hidden aria-label="Saved layouts and example PDFs"></div>
               <label class="stack">Choose title block layout<select id="saved-templates"></select></label>
               <div class="actions">
                 <button type="button" id="delete-template" class="destructive-action">Remove saved layout</button>
                 <label class="file-button">Import layout<input id="import-template" type="file" accept=".json" aria-label="Import layout JSON"></label>
+              </div>
+              <div class="layout-example-panel">
+                <strong>Setup PDF for this layout</strong>
+                <p class="hint setup-drawing-note" id="setup-pdf-status">Choose a representative drawing to map your capture areas.</p>
+                <div class="actions">
+                  <label class="file-button selection-action">Choose setup PDF<input id="setup-pdf" type="file" accept=".pdf,application/pdf" aria-label="Choose setup PDF"></label>
+                  <button type="button" id="remove-setup-pdf" class="destructive-action">Remove setup PDF</button>
+                  <button type="button" id="reuse-legacy-setup" hidden>Use older unassigned PDF</button>
+                </div>
               </div>
               <label class="stack">Layout name<input id="template-name" maxlength="80" value="HDR title block"></label>
               <div class="actions">

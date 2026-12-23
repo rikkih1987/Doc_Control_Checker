@@ -12,10 +12,10 @@ const guidance = new Map(Object.entries({
   'step-template': 'Choose a saved project or configure its layout mappings, team and standards.',
   'step-files': 'Open Manage drawings to load individual PDFs or pick a folder.',
   'step-review': 'Check drawings against project rules. Tick status filters to show any of them, expand a drawing for evidence and use the footer to check submission readiness.',
-  'save-profile': 'Update the active project file, including the pinned standards and layout mappings. If file access is unavailable, choose the save location again.',
+  'save-profile': 'Update the active project file, including the pinned standards, layout mappings and each layout’s setup PDF. If file access is unavailable, choose the save location again.',
   'setup-pdf': 'Choose a representative drawing for mapping. It stays outside the drawing set.',
   'import-profile': 'Open a project JSON (including earlier project profile exports).',
-  'saved-templates': 'Choose an existing layout or select New layout to start a new one.',
+  'saved-templates': 'Choose a saved layout to reopen its setup PDF and mappings. Use Add layout for another.',
   'save-template': 'Save these capture areas to the current profile draft.',
   'export-template': 'Save this layout as a JSON file that others can import.',
   'use-sheet-size': 'Match this layout only to sheets of the previewed size.',
@@ -152,7 +152,7 @@ export function installHelp() {
 
 const stepHelp = {
   template: ['Map your layout', [
-    'Add layout: name it, choose an example PDF, map fields, then Save layout. Save project to keep all layouts.',
+    'Add layout: name it, choose an example PDF, map fields, then Save layout. Save project to retain every layout and its setup PDF.',
     'Choose a representative setup PDF and map the title-block fields. Pause over fine text to sharpen the magnifier. This only changes the preview, not OCR.',
     'Map the printed sheet size on each layout and choose its expected size, or use the saved PDF dimensions. Run Test setup drawing to see what each crop reads.',
     'Use Drawing checks to choose required fields and validation rules. Manage export columns in Review.',
@@ -175,7 +175,7 @@ const stepHelp = {
   review: ['Review the register', [
     'Use Export QA report to share an offline Action list and Drawing register with highlighted PDF crops. Export data CSV is optional for importing results elsewhere.',
     'Select a value or a flagged check to see its evidence. Printed size comes from the mapped title block. PDF size comes from the page dimensions.',
-    'If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract.',
+    'Filter by Title block layout to find each group, or Unassigned to isolate unmatched sheets. If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract.',
     'Group by check or use Quick review for repeated issues. Quick review locks the starting queue; the filter controls stay visible but cannot be changed until you exit. Reject closes the check (or advances Quick review), marks it pale red, and leaves it blocking until corrected. Approve exception records why one issue is acceptable; Mark drawing reviewed records completion for the whole drawing.',
     'Active filters appear as removable labels. In Drawings, expand the arrow beside the drawing number to see the full fields, source PDF and checks.',
     'In Drawings, green fields passed, amber fields have warnings or recorded exceptions, red fields block or were rejected, blue awaits processing, and plain fields are not checked. Use Columns to show, hide or reorder on-screen fields. Manage exports controls register exports separately.',
