@@ -1,3 +1,4 @@
+import {fieldReviewStatus,rowRejected} from './field-review-status.js';
 import {replacementMatches,replacementRecord,deriveReplacementSnapshot,rawDrawingNumber,oldDrawingNumber} from './drawing-replacements.js';
 import {writeSharedReplacements} from './shared-review.js';
 import { openStandardsManager } from './standards-controls.js';
@@ -43,8 +44,8 @@ import { checkEvaluationBlocker, checkRuleSummary } from './check-builder-model.
 import { makeDrawingCheckBuilder } from './check-builder.js';
 import { compareAgainstReference, comparisonFieldDisplay, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
-import { createOcr, extractPage, openPdf, setPdfParserCount, resetPdfParsers, previewViewport, readLayoutLabelText, readLayoutLabelOcr, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
-import { canonical, captureFields, checkConfiguredDrawings, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
+import { createOcr, createSheetRenderScope, extractPage, openPdf, setPdfParserCount, resetPdfParsers, previewViewport, readLayoutLabelText, readLayoutLabelOcr, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
+import { canonical, captureFields, checkConfiguredDrawings, checkRegister, defaultRules, extractionFields, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, toCsv, workspaceKey } from './templates.js';
 import { addCoverageColumns, exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
 
@@ -185,6 +186,7 @@ let results = [];
 let busy = false;
 let draftQaExporting = false;
 const getOcrWorkers = installOcrWorkerPreference(ui['ocr-worker-count'],{isBusy:()=>busy});
+const getRenderReuse=installPerformanceChoice(ui['render-reuse'],'hdr.doc-control.render-reuse.v1',[0,1],1,{isBusy:()=>busy});
 const getTextWorkers=installPerformanceChoice(ui['text-worker-count'],'hdr.doc-control.text-workers.v1',[2,4,6],6,{isBusy:()=>busy});
 const getCacheMb=installPerformanceChoice(ui['pdf-byte-cache'],'hdr.doc-control.byte-cache.v1',[0,256,512],256,{isBusy:()=>busy,onChange:mb=>byteCache.setLimit(mb*1024*1024)});
 const getPdfParsers=installPerformanceChoice(ui['pdf-parser-count'],'hdr.doc-control.pdf-parsers.v1',[1,2,3],3,{isBusy:()=>busy,onChange:setPdfParserCount});
@@ -213,6 +215,7 @@ const reviewBusy = () => busy && !progressiveIntake;
 let step = 'template';
 let filter = 'all';
 let selectedRow;
+let sheetReviewQueue=[];
 let columnDraft = [];
 let columnsEdited = false;
 let checkDraft = [];
@@ -448,6 +451,7 @@ function updateControls() {
   const adjacent = offset => results.some(row => row.input === selectedRow?.input && row.number === pageNumber + offset);
   ui.prev.disabled = reviewBusy() || (reviewing ? !adjacent(-1) : pageNumber <= 1 || !activeDocument);
   ui.next.disabled = reviewBusy() || (reviewing ? !adjacent(1) : !activeDocument || pageNumber >= pageCount(activeDocument));
+  drawSheetNavigation();
   ui['zoom-out'].disabled = reviewBusy() || !activeDocument || zoom <= minZoom;
   ui['zoom-in'].disabled = reviewBusy() || !activeDocument || zoom >= maxZoom;
   ui['save-session'].disabled = busy || (!sharedActive() && !hasLocalWorkspace());
@@ -1172,7 +1176,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
     if (step === 'files' && !activeDocument && documents.size) void showPage(documents.values().next().value, 1);
     timings.review(() => refresh(!finishedBatches,Boolean(finishedBatches)));
     if (finishedBatches?.extracted) timings.firstShown();
-    finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),cacheMb:getCacheMb(),ocrWorkers:candidates ? ocrWorkers : undefined,connected, loadSkipped:failures, processed, extractionSkipped:extractSkipped, packageScansSkipped:packageProblems.size, stopped:signal.aborted, interrupted:Boolean(unexpected)});
+    finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),renderReuse:Boolean(getRenderReuse()),cacheMb:getCacheMb(),ocrWorkers:candidates ? ocrWorkers : undefined,connected, loadSkipped:failures, processed, extractionSkipped:extractSkipped, packageScansSkipped:packageProblems.size, stopped:signal.aborted, interrupted:Boolean(unexpected)});
     if (skippedLoads.size || extractSkipped) ui['skipped-drawings'].open = true;
     const outcome = sharedActive() ? `${connected} published PDFs reconnected.${failures ? ` ${failures} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` :
       `${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.`;
@@ -1717,7 +1721,8 @@ for (const type of ['dragover', 'dragleave', 'drop']) {
 }
 
 function navigatePage(offset) {
-  if (step === 'sheet' || step === 'review') {
+  if(step==='sheet'){const {rows,index}=sheetPosition();const row=rows[index+offset];if(index>=0&&row)pickRow(row);return;}
+  if (step === 'review') {
     const next = results.find(row => row.input === selectedRow?.input && row.number === pageNumber + offset);
     if (next) pickRow(next);
   } else if (activeDocument) {
@@ -2118,25 +2123,30 @@ const packageEvidence = new WeakMap();
 async function readSheet(entry, target, candidates, chosen, getOcr, signal, options = {}) {
   const { input, number } = target;
   const row = { input, number, template: null, values: {}, history: null, confirmed: null };
-  let page, lease;
+  let page, lease, renderScope;
   try {
     lease = await acquirePdf(entry,signal);
     page = await whileDrawingActive(signal,() => lease.pdf.getPage(number));
     signal?.throwIfAborted();
+    if(!options.probe)renderScope=createSheetRenderScope(page,{enabled:Boolean(getRenderReuse()),timings:runTimings});
+    const configureRegions=(layout,ids)=>renderScope?.configure(ids.map(id=>({
+      box:layout.boxes[id],kind:presenceFields.some(field=>field.id===id)?'graphic':'ocr',
+    })));
     if (options.seed) {
       const seed=options.seed;
+      configureRegions(seed.template,seed.pendingOcr??[]);
       const evidence=packageEvidence.get(seed) ?? {items:[],shxItems:[]};
-      Object.assign(row,await extractPage(page,evidence,seed.template,rules,getOcr,signal,{seed,priority:options.priority}));
+      Object.assign(row,await extractPage(page,evidence,seed.template,rules,getOcr,signal,{seed,priority:options.priority,renderScope}));
       row.template=seed.template;
       row.sheetSize={...seed.sheetSize};
       row.templateWarning=seed.templateWarning;
       row.layoutRecognition=seed.layoutRecognition;
       row.presence={...seed.presence};
       if(seed.pendingOcr?.includes('sheetSize')) {
-        row.sheetSize.printed=await readPrintedSize(page,evidence,seed.template.boxes.sheetSize,getOcr,'ocr',signal);
+        row.sheetSize.printed=await readPrintedSize(page,evidence,seed.template.boxes.sheetSize,getOcr,'ocr',signal,renderScope);
       }
       for(const {id} of presenceFields) if(seed.pendingOcr?.includes(id)){
-        const read=()=>recognisePresence(page,seed.template.boxes[id],seed.template.presenceReferences[id],id==='northArrow',signal);
+        const read=()=>recognisePresence(page,seed.template.boxes[id],seed.template.presenceReferences[id],id==='northArrow',signal,renderScope);
         row.presence[id]=await (runTimings?runTimings.measure('graphicalRecognition',read):read());
         signal?.throwIfAborted();
       }
@@ -2147,7 +2157,7 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
     signal?.throwIfAborted();
     const identification=chosen?null:await recogniseLayout(candidates,{
       size:evidence.size,name:input.name,readText:box=>readLayoutLabelText(evidence,box),
-      readOcr:options.probe?undefined:box=>readLayoutLabelOcr(page,box,getOcr,signal),
+      readOcr:options.probe?undefined:box=>readLayoutLabelOcr(page,box,getOcr,signal,runTimings),
     });
     if(identification?.needsOcr)requireDrawingOcr();
     if(identification?.handled)row.layoutRecognition={why:identification.why,evidence:identification.evidence};
@@ -2163,7 +2173,7 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
       if (!box) continue;
       const key = [box.x, box.y, box.width, box.height, layout.sheetSizeReadMode].join(',');
       if (!crops.has(key)) {
-        try { crops.set(key, await readPrintedSize(page,evidence,box,getOcr,layout.sheetSizeReadMode,signal)); }
+        try { crops.set(key, await readPrintedSize(page,evidence,box,getOcr,layout.sheetSizeReadMode,signal,renderScope)); }
         catch(error){
           // A securely identified layout can read a printed size later.
           // Legacy competing layouts may depend on this evidence: defer the
@@ -2186,7 +2196,9 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
     row.sheetSize = { pdf: evidence.size, box: sizeLayout?.boxes.sheetSize, printed: sizes.get(sizeLayout) };
     row.templateWarning = matched.warning ?? '';
     if (row.template) {
-      Object.assign(row, await extractPage(page, evidence, row.template, rules, getOcr, signal, {textFirst:options.probe}));
+      configureRegions(row.template,[...extractionFields(row.template).filter(field=>field.readMode!=='text').map(field=>field.id),
+        'history',...presenceFields.map(field=>field.id)]);
+      Object.assign(row, await extractPage(page, evidence, row.template, rules, getOcr, signal, {textFirst:options.probe,renderScope}));
       row.presence = {};
       if(deferredSize.has(row.template))row.pendingOcr.push('sheetSize');
       for (const { id } of presenceFields) {
@@ -2194,7 +2206,7 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
         const box = row.template.boxes[id];
         if (box) {
           if(options.probe)row.pendingOcr.push(id);
-          else {const read=()=>recognisePresence(page,box,row.template.presenceReferences[id],id==='northArrow',signal);row.presence[id]=await (runTimings?runTimings.measure('graphicalRecognition',read):read());signal?.throwIfAborted();}
+          else {const read=()=>recognisePresence(page,box,row.template.presenceReferences[id],id==='northArrow',signal,renderScope);row.presence[id]=await (runTimings?runTimings.measure('graphicalRecognition',read):read());signal?.throwIfAborted();}
         }
       }
       for (const { id } of reviewFields(row.template)) {
@@ -2212,6 +2224,7 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
     if (error === deferDrawingOcr || signal?.aborted) throw error;
     row.error = 'Could not read this sheet.';
   } finally {
+    renderScope?.release();
     page?.cleanup();
     lease?.release();
   }
@@ -2282,7 +2295,7 @@ async function groupDrawing(row, entry, batch, { signal, probe = false } = {}) {
       const existingEvidence=packageEvidence.get(row);
       const classify=(page,evidence)=>classifyDrawingPackages(page,evidence,row.template,rules.drawingPackages,
         probe?requireDrawingOcr:()=>{usedOcr=true;return batch.get(inner);},inner,
-        {resetOcr:()=>batch?.reset(),problem:value=>{trouble=value;}});
+        {resetOcr:()=>batch?.reset(),problem:value=>{trouble=value;},timings:runTimings});
       // Native classification already has the page text. Do not acquire a
       // second decoded PDF or render anything until a slow read is necessary.
       if(probe && existingEvidence)return await classify(null,existingEvidence);
@@ -2582,7 +2595,7 @@ async function runExtraction(queue, candidates, chosen) {
     if (step !== 'sheet' && step !== 'review') setStep('review');
     else if (selectedRow && step === 'sheet') pickRow(selectedRow);
     if (processed > skipped) timings.firstShown();
-    finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),cacheMb:getCacheMb(),ocrWorkers,processed,extractionSkipped:skipped,packageScansSkipped:packageProblems.size,stopped:Boolean(signal?.aborted),interrupted:Boolean(issue)});
+    finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),renderReuse:Boolean(getRenderReuse()),cacheMb:getCacheMb(),ocrWorkers,processed,extractionSkipped:skipped,packageScansSkipped:packageProblems.size,stopped:Boolean(signal?.aborted),interrupted:Boolean(issue)});
     if (skipped) ui['skipped-drawings'].open = true;
     message((processed-skipped) + ' sheets extracted · ' + skipped + ' skipped · ' + results.filter(isFlagged).length + ' need review.' +
       (signal?.aborted ? ' Stopped with ' + (queue.length-processed) + ' sheets still to extract.' : '') +
@@ -2668,12 +2681,39 @@ const cell = (tag, label, className) => {
   return item;
 };
 
+function sheetQueueRows(){
+  const index=new Map(results.filter(sharedViewScope).map(row=>[sharedSheetKey(row),row]));
+  return sheetReviewQueue.map(key=>index.get(key)).filter(Boolean);
+}
+function chooseSheetQueue(){
+  const filtered=filteredDrawings();
+  const rows=selectedRow&&filtered.includes(selectedRow)?filtered:results.filter(sharedViewScope).sort((a,b)=>compareReviewText(valueOf(a,'number'),valueOf(b,'number'))||compareReviewText(a.input.name,b.input.name)||a.number-b.number);
+  sheetReviewQueue=rows.map(sharedSheetKey);
+}
+function sheetPosition(){
+  const rows=sheetQueueRows();return {rows,index:rows.indexOf(selectedRow)};
+}
+function drawSheetNavigation(){
+  const sheetMode=step==='sheet';
+  ui['close-inspector'].hidden=!sheetMode;
+  ui.prev.textContent=sheetMode?'‹ Previous sheet':'‹';
+  ui.next.textContent=sheetMode?'Next sheet ›':'›';
+  ui.prev.setAttribute('aria-label',sheetMode?'Previous sheet':'Previous page');
+  ui.next.setAttribute('aria-label',sheetMode?'Next sheet':'Next page');
+  if(sheetMode){
+    const {rows,index}=sheetPosition();
+    ui['page-number'].textContent=index>=0?`${index+1} of ${rows.length} sheets`:'No sheet selected';
+    ui.prev.disabled=reviewBusy()||index<=0;
+    ui.next.disabled=reviewBusy()||index<0||index>=rows.length-1;
+  }
+}
 function setStep(next) {
   if (progressiveIntake && !['files', 'review', 'sheet'].includes(next)) return;
   if (!busy && (next === 'compare' || (step === 'template' && profileTab === 'verification' && next !== 'verification'))) {
     applyReferenceDraft();
   }
   const current = next;
+  if(next==='sheet'&&step!=='sheet')chooseSheetQueue();
   if (next === 'verification') next = 'template';
   step = next;
   if (next === 'template') setProfileTab(current === 'verification' ? 'verification' : 'extraction');
@@ -2705,6 +2745,7 @@ function setStep(next) {
 
 function pickRow(row, field) {
   selectedRow = row;
+  if(step==='sheet'&&!sheetReviewQueue.includes(sharedSheetKey(row)))chooseSheetQueue();
   const entry = documents.get(row.input.key);
   if (selectedResult?.row === row && entry === activeDocument && !ui.sheet.hidden) {
     selectedResult = { row, field };
@@ -2780,6 +2821,7 @@ function drawingQaStatus(row) {
   const blocked=blockingIssues(row);
   const open=openIssues(row);
   if (row.error || row.ocrError) return {kind:'skipped',label:row.ocrError?'OCR needs retry':'Extraction skipped',finding:open[0]?.group,pending:false};
+  if(rowRejected(row))return {kind:'blocking',label:'Rejected',finding:(open.find(issue=>decisionFor(row,issue)?.outcome==='reject')??blocked[0])?.group,pending};
   if (blocked.length) return {kind:'blocking',label:'Blocking',finding:blocked[0].group,pending};
   if (open.length) return {kind:'warning',label:'Warning',finding:open[0].group,pending};
   if (pending) return {kind:'pending',label:pendingReadingLabel(row),pending};
@@ -2789,6 +2831,17 @@ function drawingQaStatus(row) {
   }
   if (row.issues.length) return {kind:'neutral',label:'Exceptions recorded',pending:false};
   return {kind:'pass',label:'Passed',pending:false};
+}
+function decorateFieldStatus(element,row,id){
+  const status=fieldReviewStatus(row,id,rules.drawingChecks);
+  element.dataset.fieldQa=status.kind;
+  element.title=[element.title,status.label].filter(Boolean).join(' · ');
+  element.setAttribute('data-field-qa-label',status.label);
+  return status;
+}
+function inspectorQaBadge(element,row,id){
+  const status=fieldReviewStatus(row,id,rules.drawingChecks);
+  return reviewBadge(element,status.kind,status.label);
 }
 function reviewEvidencePreview(row,issue) {
   const entry=documents.get(row.input.key);
@@ -2851,7 +2904,7 @@ function drawingDetailRow(row, span, detailId) {
   const add = (label, value, field) => {
     const item = cell('div');
     const valueCell = cell('dd', value || '—');
-    if (field) appendFieldEvidence(valueCell, row, field);
+    if (field){decorateFieldStatus(valueCell,row,field);appendFieldEvidence(valueCell, row, field);}
     item.append(cell('dt', label), valueCell);
     fields.append(item);
   };
@@ -2864,8 +2917,8 @@ function drawingDetailRow(row, span, detailId) {
     field.id === 'history' && row.history ? [row.history.revision, row.history.date, row.history.description].filter(Boolean).join(' · ') :
       valueOf(row, field.id), field.id);
   add('Printed size', row.sheetSize?.printed?.code, 'sheetSize');
-  add('PDF size', pdfSizeLabel(row.sheetSize?.pdf));
-  for(const {id,label} of presenceFields)if(row.template?.boxes[id])add(label,row.pendingOcr?.includes(id)?'Waiting for graphical check':presenceLabel(row.presence?.[id]));
+  add('PDF size', pdfSizeLabel(row.sheetSize?.pdf),'pdfSize');
+  for(const {id,label} of presenceFields)if(row.template?.boxes[id])add(label,row.pendingOcr?.includes(id)?'Waiting for graphical check':presenceLabel(row.presence?.[id]),id);
   const checks = cell('section', '', 'drawing-detail-checks');
   const first=blockingIssues(row)[0] ?? openIssues(row)[0];
   if (first && !row.error) {
@@ -3006,12 +3059,14 @@ function drawRegister() {
   ui['result-rows'].replaceChildren(...activeRows.flatMap((row, index) => {
     const tr = document.createElement('tr');
     tr.className = row === selectedRow ? 'drawing-summary result-selected' : 'drawing-summary';
+    if(rowRejected(row))tr.classList.add('qa-rejected');
     const expanded = row === expandedDrawing;
     const detailId = `drawing-details-${index}`;
     const link = button(valueOf(row, 'number') || 'Unidentified sheet', () => pickRow(row, 'number'),
       { 'aria-pressed': String(row === selectedRow), class: 'sheet-link' });
     link.disabled = reviewBusy();
     link.title = valueOf(row, 'number') || 'Unidentified sheet';
+    decorateFieldStatus(link,row,'number');
     const reference = cell('td', '', 'drawing-number-cell');
     const disclosure = button(expanded ? '▾' : '▸', () => {
       expandedDrawing = expanded ? undefined : row;
@@ -3162,7 +3217,8 @@ function showEvidence(row, id) {
 function drawInspector() {
   const row = selectedRow;
   if (!row) return;
-  ui['inspection-title'].textContent = `Sheet ${row.number} of ${row.input.pages}`;
+  ui['inspection-title'].textContent='Sheet review';
+  const qa=drawingQaStatus(row);reviewBadge(ui['inspection-qa'],qa.kind,qa.label);
   const body = ui['inspection-body'];
   const checks = cell('div');
   const actions = cell('div', '', 'actions inspection-actions');
@@ -3175,8 +3231,8 @@ function drawInspector() {
     refresh();
   }, { class: 'primary', 'data-help': 'Mark this drawing reviewed or reopen it. This does not approve individual issues.' });
   const next = button('Next flagged', () => {
-    const index = results.indexOf(row);
-    const flagged = [...results.slice(index + 1), ...results.slice(0, index)] .find(candidate => sharedScope(candidate) && isFlagged(candidate));
+    const {rows,index}=sheetPosition();
+    const flagged=[...rows.slice(index+1),...rows.slice(0,index)].find(candidate=>isFlagged(candidate));
     if (flagged) pickRow(flagged);
   });
   confirm.disabled = reviewBusy() || rowAwaitingOcr(row) || !sharedWriteAllowed(row) || (sharedActive() &&
@@ -3184,7 +3240,9 @@ function drawInspector() {
   actions.append(confirm, next);
   function updateInspectorChecks() {
     fillInspectionChecks(checks, row);
-    next.disabled = reviewBusy() || !results.some(candidate => candidate !== row && isFlagged(candidate));
+    const drawingStatus=drawingQaStatus(row);reviewBadge(ui['inspection-qa'],drawingStatus.kind,drawingStatus.label);
+    for(const section of body.querySelectorAll('[data-inspection-field]')){const id=section.dataset.inspectionField;const qa=fieldReviewStatus(row,id,rules.drawingChecks);section.dataset.fieldQa=qa.kind;const control=section.querySelector('input');if(control)control.dataset.fieldQa=qa.kind;const badge=section.querySelector('.review-badge');if(badge)inspectorQaBadge(badge,row,id);}
+    next.disabled=reviewBusy()||!sheetQueueRows().some(candidate=>candidate!==row&&isFlagged(candidate));
     confirm.textContent = row.confirmed ? 'Reopen review' : 'Mark drawing reviewed';
   }
   updateInspectorChecks();
@@ -3204,7 +3262,10 @@ function drawInspector() {
   selector.addEventListener('change', updateExtract);
   updateExtract();
   selectorLabel.append(selector);
-  const elements = [cell('p', row.input.name, 'hint'), checks, selectorLabel, extract];
+  const setup=cell('details','','inspection-layout');
+  setup.open=!row.template||!!row.templateWarning;
+  setup.append(cell('summary','Title block layout · '+(row.template?.name??'Unassigned')),selectorLabel,extract);
+  const elements=[cell('p',(valueOf(row,'number')||row.input.name)+' · Page '+row.number+' of '+row.input.pages,'inspection-drawing-id'),actions,checks,setup];
   if (sharedActive()) elements.push(cell('p', 'Use the issue evidence panel for corrections so they sync with the team.', 'hint'));
   if (row.sheetSize) elements.push(cell('p', sheetSizeSummary(row), 'hint'));
   const comparison = comparisonButton(row);
@@ -3218,14 +3279,19 @@ function drawInspector() {
   if (!connected) elements.push(cell('p', 'Reconnect the original PDF from Add PDFs to see the evidence.', 'hint'));
   for (const { id, label, colour } of reviewFields(row.template)) {
     const section = cell('div', '', 'inspection-field');
+    section.dataset.inspectionField=id;
     const input = document.createElement('input');
     input.value = valueOf(row, id);
     input.maxLength = 4000;
     input.disabled = reviewBusy() || sharedActive();
     const caption = cell('label');
+    const fieldHeading=cell('span','','inspection-field-heading');
     const fieldLabel = cell('span', label);
     if (colour) fieldLabel.prepend(swatch(colour));
-    caption.append(fieldLabel, input);
+    const fieldBadge=inspectorQaBadge(cell('span','','review-badge'),row,id);
+    fieldHeading.append(fieldLabel,fieldBadge);caption.append(fieldHeading,input);
+    const updateStatus=()=>{const qa=fieldReviewStatus(row,id,rules.drawingChecks);section.dataset.fieldQa=qa.kind;input.dataset.fieldQa=qa.kind;inspectorQaBadge(fieldBadge,row,id);};
+    updateStatus();
     const source = button('', () => showEvidence(row, id), { class: 'source' });
     source.disabled = reviewBusy() || !connected || !row.template?.boxes?.[id];
     const original = cell('p', '', 'hint');
@@ -3255,7 +3321,7 @@ function drawInspector() {
       input.value = text;
       refresh(false);
       updateEvidence();
-      updateInspectorChecks();
+      updateInspectorChecks();updateStatus();
     }
     input.addEventListener('input', () => applyEdit(input.value));
     updateEvidence();
@@ -3267,7 +3333,9 @@ function drawInspector() {
   if (row.history) {
     const section = cell('div', '', 'inspection-field');
     const history = row.history;
-    section.append(cell('h2', 'Latest revision history row'),
+    section.dataset.inspectionField='history';section.dataset.fieldQa=fieldReviewStatus(row,'history',rules.drawingChecks).kind;
+    const head=cell('div','','inspection-field-heading');head.append(cell('strong','Latest revision history row'),inspectorQaBadge(cell('span','','review-badge'),row,'history'));
+    section.append(head,
       cell('p', [history.revision, history.date, history.description].filter(Boolean).join(' · ') || 'No row read', 'hint'));
     const source = button(describeReadSource(history), () => showEvidence(row, 'history'), { class: 'source' });
     source.disabled = reviewBusy() || !connected;
@@ -3279,7 +3347,8 @@ function drawInspector() {
     const review = button(`${label} · ${row.pendingOcr?.includes(id)?'Waiting for graphical check':presenceLabel(row.presence?.[id] ?? { status: 'untested' })}`,
       () => pickRow(row, id), { class: 'value-link' });
     review.disabled = reviewBusy() || !connected;
-    elements.push(review);
+    const section=cell('div','','inspection-field inspection-graphic');section.dataset.inspectionField=id;section.dataset.fieldQa=fieldReviewStatus(row,id,rules.drawingChecks).kind;
+    section.append(review,inspectorQaBadge(cell('span','','review-badge'),row,id));elements.push(section);
   }
   if (row.matchingText?.length) {
     const section = cell('section', '', 'inspection-field');
@@ -3294,7 +3363,6 @@ function drawInspector() {
     }
     elements.push(section);
   }
-  elements.push(actions);
   body.replaceChildren(...elements);
 }
 
@@ -5382,6 +5450,7 @@ function registerValue(row, id, value = valueOf(row, id)) {
     'data-help': id === 'filename' ? 'Open this sheet and show the original filename.' : 'Open this sheet and zoom to the mapped evidence when available.' });
   control.disabled = reviewBusy();
   control.title = String(displayed === '—' ? 'Mapped field' : displayed);
+  decorateFieldStatus(control,row,id);
   td.append(control);
   return td;
 }
@@ -5646,9 +5715,14 @@ const reviewControls = createReviewControls({
   },
   save: saveDecision,
   async saveBatch(entries, outcome, reason) {
-    if (!sharedActive()) { for (const { row, issue } of entries) saveDecision(row, issue, outcome, reason); return true; }
-    if (!entries.every(({ row }) => sharedWriteAllowed(row))) return false;
-    return sharedReview.writeMany(entries.map(({ row, issue }) => buildSharedDecision(row, issue, outcome, reason)));
+    let saved=true;
+    if(!sharedActive())for(const {row,issue} of entries)saveDecision(row,issue,outcome,reason);
+    else{if(!entries.every(({row})=>sharedWriteAllowed(row)))return false;saved=await sharedReview.writeMany(entries.map(({row,issue})=>buildSharedDecision(row,issue,outcome,reason)));}
+    if(saved&&outcome==='reject'&&entries.some(({row,issue})=>currentCheck?.row===row&&currentCheck.key===issueKey(row,issue))){
+      for(const {row,issue} of entries)visited.add(queueKey(row,issue));
+      if(quick&&reviewControls.mode==='quick')moveReviewQueue();else resetQuickCheck();
+    }
+    return saved;
   },
   startQueue: startReviewQueue, moveQueue: moveReviewQueue, message,
   repaint(persist) {
@@ -5965,9 +6039,11 @@ function drawCheckReview(keepDraft = false) {
     if (!actionable || (noteRequired(outcome) && !reason.value.trim())) return;
     if (!(await recordDecision(row, issue, outcome, reason.value.trim()))) return;
     visited.add(queueKey(row, issue));
-    const wasQuick = quick && reviewControls.mode === 'quick';
+    const wasQuick=quick&&reviewControls.mode==='quick';
+    if(outcome==='reject'&&!wasQuick)resetQuickCheck();
     refresh();
-    if (wasQuick) moveReviewQueue();
+    if(wasQuick)moveReviewQueue();
+    else if(outcome==='reject')message('Rejected. Check closed; the drawing still needs correction.');
   }
   function update() {
     approve.disabled = reviewBusy() || !actionable || (issue.blocking !== false && !reason.value.trim());

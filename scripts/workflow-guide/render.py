@@ -101,21 +101,21 @@ button(L,H-286,'Download a build', 'https://github.com/rikkih1987/Doc_Control_Ch
 y=para(L,H-333,'Choose the latest successful run on <b>main</b>, download the <b>DC Wizard</b> artifact, unzip it and open <b>DC_Wizard.html</b> in desktop Edge. For a team pilot, give everyone the same verified build.'.replace('<b>','**').replace('</b>','**'),usable,10.2,15)
 word(L,y-30,'JUMP TO A STAGE',9,'Bold',accent)
 y-=53
-workflow_tags=['0','1','1a','2','2a','2b','2c','3','3a','3b','3c','4','4a','5','5a','A','B','C','D','E','F']
+workflow_tags=['0','1','1a','2','2a','2b','2c','3','3a','3b','3c','4','4a','4b','5','5a','A','B','C','D','E','F']
 for i,(heading,_) in enumerate(pages,1):
  word(L,y,workflow_tags[i-1],9,'Bold',accent)
  word(L+34,y,heading,10,'Bold')
  c.setFont('Body',9);c.setFillColor(color(muted));c.drawRightString(R,y,str(i+1))
  c.linkRect('',f'p{i}',(L,y-5,R,y+12),relative=0,thickness=0)
  line(L,y-9,R,y-9,'#DCE6E0')
- y-=14.0
+ y-=13.4
 y=callout(y-5,'**Standards** = reusable checks. **Project** = pinned standards, mappings and team. **Submission** = PDFs and review decisions. A review backup is a separate local copy.')
 commit=json.loads((root/'build.json').read_text())['commit']
 today=datetime.now(UTC)
 date=f'{today.day} {today.strftime("%B %Y")}'
 word(L,61,f'Workflow build {commit} · {date} · Fictional sample data',8.2,'Body',muted)
 chrome(1,total);c.showPage()
-caps={'standards-editor':196,'standards-usage':182,'layout-recognition':132,'layout-preflight':141,'qa-report':270,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'ocr-workers':208,'ocr-live':155,'manual-ocr':290,'progress-checklist':190,'progress-details':210,'intake':115,'timing-download':23,'review':140,'review-filter-empty':107,'review-status':50,'review-signoff':82,'drawing-grid':120,'quick-review':120,'exports':90,'compare':250,'saved-reference':125,'directory':145,'team':175,'assign':195,'publish':95,'queue':165,'project-launch':230,'complete-submission':185,'issue-register':235,'corrected-drawings':270}
+caps={'standards-editor':196,'standards-usage':182,'layout-recognition':132,'layout-preflight':141,'qa-report':270,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'ocr-workers':208,'ocr-live':155,'manual-ocr':290,'progress-checklist':190,'progress-details':210,'intake':115,'timing-download':23,'review':140,'review-filter-empty':107,'review-status':50,'review-signoff':82,'drawing-grid':120,'quick-review':120,'exports':90,'compare':250,'saved-reference':125,'directory':145,'team':175,'assign':195,'publish':95,'queue':165,'project-launch':230,'complete-submission':185,'issue-register':235,'corrected-drawings':270,'review-coloured-grid':115,'sheet-review-compact':215}
 for i,(heading,body) in enumerate(pages,1):
  c.bookmarkPage(f'p{i}');c.addOutlineEntry(heading,f'p{i}')
  word(L,H-44,('CORE WORKFLOW  /  STEP ' if workflow_tags[i-1][0].isdigit() else 'SHARED REVIEW  /  ')+workflow_tags[i-1],9,'Bold',accent)

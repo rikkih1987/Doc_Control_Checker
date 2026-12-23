@@ -1,3 +1,4 @@
+import { createSheetRegionRenderer, ocrRegionScale } from './sheet-region-renderer.js';
 import { createPdfParserPool } from './pdf-parser-pool.js';
 import { whileDrawingActive } from './drawing-deadline.js';
 import { deferDrawingOcr } from './drawing-pipeline.js';
@@ -160,6 +161,11 @@ export async function waitForRender(task, signal) {
   }
 }
 
+// Bind the renderer to this read job, not to a PDF.js page shared by previews.
+export function createSheetRenderScope(page, options={}) {
+  return createSheetRegionRenderer(page,{...options,waitForRender,annotationMode:AnnotationMode.DISABLE});
+}
+
 export function previewViewport(page, displayWidth, pixelRatio) {
   const view = page.getViewport({ scale: 1 });
   const longestEdge = Math.max(view.width, view.height);
@@ -244,7 +250,7 @@ export async function readPageEvidence(page) {
   };
 }
 
-export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto', signal) {
+export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto', signal, renderScope) {
   for (const [items, source] of mode === 'ocr' ? [] : mode === 'text' ? [[evidence.items, 'PDF text']] :
     [[evidence.items, 'PDF text'], [evidence.shxItems, 'SHX comment']]) {
     const code = parsePaperSize(readRegion(items, box));
@@ -252,7 +258,7 @@ export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto'
   }
   if (mode === 'text') return undefined;
   try {
-    const ocr = await readCrop(page, box, 'sheetSize', await whileDrawingActive(signal,getOcr), parsePaperSize, text => parsePaperSize(text) || text, signal);
+    const ocr = await readCrop(page, box, 'sheetSize', await whileDrawingActive(signal,getOcr), parsePaperSize, text => parsePaperSize(text) || text, signal, renderScope);
     const code = parsePaperSize(ocr.text);
     if (code) return { code, source: 'OCR', confidence: Math.round(ocr.confidence), ocrAgreement: ocr.ocrAgreement };
   } catch (error) {
@@ -265,7 +271,7 @@ export async function readPrintedSize(page, evidence, box, getOcr, mode = 'auto'
 // Classify using the same embedded PDF/SHX text as field extraction. Optional
 // OCR uses one sparse-text read per requested region and cannot itself create a
 // drawing issue. A separate batch OCR worker is recommended for these calls.
-export async function classifyDrawingPackages(page, evidence, template, drawingPackages, getOcr, signal, { resetOcr, timeoutMs = 8_000, problem } = {}) {
+export async function classifyDrawingPackages(page, evidence, template, drawingPackages, getOcr, signal, { resetOcr, timeoutMs = 8_000, problem, timings } = {}) {
   const { resolved, boxes } = resolvePackageAreas(drawingPackages, template);
   if (!resolved.length) return { names: [], discoveries: [] };
   const readText = area => area === 'page' ? evidence.text : evidence.textIn(boxes.get(area));
@@ -306,7 +312,7 @@ export async function classifyDrawingPackages(page, evidence, template, drawingP
       const cancelled = () => done('');
       controller.signal.addEventListener('abort', cancelled, { once: true });
       started = true;
-      readPackageText(page, box, getOcr, controller.signal).then(done, error => {
+      readPackageText(page, box, getOcr, controller.signal, timings).then(done, error => {
         if (error === deferDrawingOcr) {
           controller.signal.removeEventListener('abort', cancelled);
           reject(error);
@@ -331,11 +337,11 @@ export function readLayoutLabelText(evidence,box) {
   const stable=value=>value.normalize('NFKC').trim().replace(/\s+/g,' ').toUpperCase();
   return pdf && shx && stable(pdf)!==stable(shx) ? '' : pdf || shx;
 }
-export function readLayoutLabelOcr(page,box,getOcr,signal) {
-  return readPackageText(page,box,getOcr,signal);
+export function readLayoutLabelOcr(page,box,getOcr,signal,timings) {
+  return readPackageText(page,box,getOcr,signal,timings);
 }
 
-async function readPackageText(page, box, getOcr, signal) {
+async function readPackageText(page, box, getOcr, signal, timings) {
   const worker = await whileDrawingActive(signal,getOcr);
   signal.throwIfAborted();
   const view = page.getViewport({ scale: 1 });
@@ -344,7 +350,8 @@ async function readPackageText(page, box, getOcr, signal) {
   const scale = Math.min(360 / 72, Math.sqrt(maxOcrPixels / (width * height)), 4_800 / Math.max(width, height));
   const canvas = document.createElement('canvas');
   try {
-    await waitForRender(renderRegionPreview(page, canvas, box, scale * Math.max(width, height)), signal);
+    const render=()=>waitForRender(renderRegionPreview(page, canvas, box, scale * Math.max(width, height)), signal);
+    await (timings?timings.measure('pdfRegionRender',render):render());
     await whileDrawingActive(signal, () => worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, user_defined_dpi: String(Math.max(72, Math.round(scale * 72))) }));
     signal.throwIfAborted();
     const { data } = await whileDrawingActive(signal, () => worker.recognize(canvas));
@@ -355,7 +362,7 @@ async function readPackageText(page, box, getOcr, signal) {
   }
 }
 
-export async function extractPage(page, evidence, template, rules, getOcr, signal, {textFirst = false, seed, priority = []} = {}) {
+export async function extractPage(page, evidence, template, rules, getOcr, signal, {textFirst = false, seed, priority = [], renderScope} = {}) {
   const { boxes, historyOrder } = template;
   const { items, shxItems } = evidence;
   const values = seed ? {...seed.values} : {};
@@ -390,7 +397,7 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
       continue;
     }
     try {
-      const ocr = await readCrop(page, boxes[id], format === 'text' && !labels[id] ? 'title' : id, await whileDrawingActive(signal,getOcr), text => accepts(cleanValue(text, id)), text => cleanValue(text, id), signal);
+      const ocr = await readCrop(page, boxes[id], format === 'text' && !labels[id] ? 'title' : id, await whileDrawingActive(signal,getOcr), text => accepts(cleanValue(text, id)), text => cleanValue(text, id), signal, renderScope);
       const value = cleanValue(ocr.text, id);
       values[id] = {
         value: value || backup,
@@ -417,7 +424,7 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
     } else {
       try {
         const ocr = await readCrop(page, boxes.history, 'history', await whileDrawingActive(signal,getOcr),
-          text => Boolean(parseRevisionHistory(text, historyOrder, true)), undefined, signal);
+          text => Boolean(parseRevisionHistory(text, historyOrder, true)), undefined, signal, renderScope);
         const parsed = parseRevisionHistory(ocr.text, historyOrder, true);
         history = parsed ? { ...parsed, source: `OCR · ${Math.round(ocr.confidence)}%`, ocrAgreement: ocr.ocrAgreement } :
           { source: 'OCR could not read a revision row' };
@@ -464,20 +471,17 @@ function validValue(value, field) {
   return /^[a-z0-9][a-z0-9._/–-]*(?:\s*[-–/]\s*[a-z0-9._/–-]+)*$/i.test(value);
 }
 
-async function readCrop(page, box, field, worker, accepts, normalise = text => text, signal) {
+async function readCrop(page, box, field, worker, accepts, normalise = text => text, signal, renderScope) {
   signal?.throwIfAborted();
-  const base = page.getViewport({ scale: 1 });
-  const regionWidth = base.width * box.width;
-  const regionHeight = base.height * box.height;
-  const scale = Math.min(360 / 72, Math.sqrt(maxOcrPixels / (regionWidth * regionHeight)),
-    12_000 / Math.max(regionWidth, regionHeight));
+  const scale = ocrRegionScale(page,box);
   const viewport = page.getViewport({ scale });
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(viewport.width * box.width);
   canvas.height = Math.ceil(viewport.height * box.height);
   const image = document.createElement('canvas');
   try {
-    await waitForRender(page.render({
+    if(renderScope)await renderScope.render(canvas,box,scale,signal);
+    else await waitForRender(page.render({
       canvas,
       viewport,
       annotationMode: AnnotationMode.DISABLE,
@@ -492,6 +496,7 @@ async function readCrop(page, box, field, worker, accepts, normalise = text => t
       signal?.throwIfAborted();
       await whileDrawingActive(signal, () => worker.setParameters({ tessedit_pageseg_mode: mode, user_defined_dpi: dpi }));
       signal?.throwIfAborted();
+      const prepare=()=>{
       const rotated = Math.abs(angle) === 90;
       image.width = (rotated ? canvas.height : canvas.width) + margin * 2;
       image.height = (rotated ? canvas.width : canvas.height) + margin * 2;
@@ -502,6 +507,8 @@ async function readCrop(page, box, field, worker, accepts, normalise = text => t
       context.rotate(angle * Math.PI / 180);
       if (contrast) context.filter = 'grayscale(1) contrast(1.8)';
       context.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+      };
+      if(renderScope)await renderScope.measure('ocrImagePreparation',prepare);else prepare();
       const { data } = await whileDrawingActive(signal, () => worker.recognize(image));
       return { text: data.text ?? '', confidence: Math.max(0, Math.min(100, Number(data.confidence) || 0)) };
     }

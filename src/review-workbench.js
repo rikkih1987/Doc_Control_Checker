@@ -52,7 +52,7 @@ export function reviewIssue(row, issue, evidence, connected, meta) {
   const decision = decisionFor(row, issue);
   const failed = Boolean(row.error || issue.group === 'PDF extraction');
   return { row, issue, evidence, meta, decision, state: decision?.outcome ?? 'open',
-    severity: failed ? 'skipped' : issue.blocking === false ? 'warning' : 'blocking',
+    severity: failed ? 'skipped' : decision?.outcome==='reject'?'blocking':issue.blocking === false ? 'warning' : 'blocking',
     actionable: connected && !failed,
     group: issue.group || issue.text,
     search: [meta.search, issue.group, issue.text, evidence.value, evidence.expected, decision?.reason].filter(Boolean).join(' '),

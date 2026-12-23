@@ -296,7 +296,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     byId('issue-rows').replaceChildren(...pageEntries.map(entry => {
       const key = entryKey(entry);
       const tr = cell('tr');
-      if (getCurrentKey() === key) tr.className = 'result-selected';
+      if (getCurrentKey() === key) tr.classList.add('result-selected');
+      if(entry.state==='reject')tr.classList.add('qa-rejected');
       const select = cell('td', '', 'select-cell');
       const toggle = document.createElement('input');
       toggle.type = 'checkbox';
@@ -317,7 +318,10 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       badge.dataset.kind = entry.severity;
       main.append(action, detail, badge);
       if (entry.meta.packages?.length) main.append(cell('p', entry.meta.packages.join(' · '), 'hint'));
-      tr.append(select, main, cell('td', labels[entry.state]));
+      const decisionCell=cell('td');
+      if(entry.state==='reject'){const badge=cell('span','× Rejected','review-badge');badge.dataset.kind='blocking';decisionCell.append(badge);}
+      else decisionCell.textContent=labels[entry.state];
+      tr.append(select, main, decisionCell);
       return tr;
     }));
     updateSelection();

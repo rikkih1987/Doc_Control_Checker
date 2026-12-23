@@ -109,7 +109,7 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 
 1. **Review the fields that are ready.** Text is read first, including native package labels. If the layout is known, review text findings while OCR and graphical checks queue. Key plan and north arrow checks run only after the text pass. Partial sheets cannot be signed off.
 2. **Prioritise OCR** moves a matching filename, drawing number, or known package ahead of queued work. The text pass always finishes first. Required text fallback and graphical checks run before optional package OCR.
-3. **Extraction performance.** Choose 2/4/6 text workers (default 6), 1/2/3 independent PDF parsers (default 3), and 1/2 OCR workers (default 1). The 256/512 MB memory cache lasts for the session. Optional **Local disk staging** copies verified connected PDFs into a private local scratch folder (4 GB maximum); shared reviews still use original drawing identities. Clear staging when finished; manually remove the named scratch folder after an unexpected close. Compare settings using **Download last run timings**.
+3. **Extraction performance.** Choose 2/4/6 text workers (default 6), 1/2/3 independent PDF parsers (default 3), and 1/2 OCR workers (default 1). **OCR and graphical renders** reuses nearby same-resolution crops by default; choose **Render each crop separately** to compare a reading. The 256/512 MB memory cache lasts for the session. Optional **Local disk staging** copies verified connected PDFs into a private local scratch folder (4 GB maximum); shared reviews still use original drawing identities. Clear staging when finished; manually remove the named scratch folder after an unexpected close. **Download last run timings** separates PDF rendering, image preparation, OCR and graphical matching.
 4. **Finish or resume.** After stopping, use **Extract drawing data** to continue pending sheets. **Retry skipped extraction** is available when OCR actually failed. Keep the original PDFs if you save a review backup to resume later.
 
 {img ocr-workers|Worker counts and memory budget are remembered by this browser; disk staging is opt-in each session.}
@@ -129,13 +129,24 @@ Quick review uses your selection or filters, not just the current page.
 
 1. **Find the right work.** Select **Blocking**, **Warnings**, or both. In **Drawings** you can also filter **Waiting for OCR / graphics** or **Passed**. The tick and outline mean a filter is selected; the badge colour and label show a result. Read **Active filters** and the result count to see exactly what’s in view.
 2. **Start Quick review.** Tick rows to review the selection in this view, or leave them unticked to review all filtered results. The button shows the count. While active, filters stay visible but locked. Select **Quick review active · Exit** to change them. **Issues** steps through checks; **Drawings** steps through PDFs, including clean sheets. **Skip open warnings** leaves them unchanged. **Back to Issues / Drawings** returns to the list.
-3. **Inspect and decide.** Expand a drawing to see **Expected**, **Recorded on drawing** and the mapped PDF crop when available. Correct the recorded value, reject, or **Approve exception** with a reason. **Review all similar…** previews equivalent issues before a batch decision.
+3. **Inspect and decide.** Expand a drawing to see **Expected**, **Recorded on drawing** and the mapped PDF crop when available. Correct the recorded value, reject, or **Approve exception** with a reason. Reject closes the check panel (or advances Quick review) but keeps the finding blocking; rejected rows are pale red. **Review all similar…** previews equivalent issues before a batch decision.
 4. **Confirm separately.** Use **Mark drawing reviewed** on a clean sheet. Resolve skips and check **Drawing set readiness** below the grid. It separates drawing checks from the register comparison. Use **Retry package scans** for grouping failures; drawing decisions stay unchanged.
 5. **Save or export.** Use **Export draft QA report** to send findings; use **Export failed or rejected CSV** in Issues when a data import needs them. **Manage exports** changes export columns only. Use **Save review backup** to reopen your work.
 
 {img review-filter-empty|With Blocking and a search still active, zero matches does not mean there are no PDFs. **Clear search only** keeps Blocking; **Clear filters** resets the Issues view. In Drawings, use **Show all drawings**.}
 
 {pair review-status review-signoff|Left: badges show results; ticks show the selected filters. Right: the footer separates the two QA results and explains sign-off readiness.}
+
+# Sheet review and field results
+The drawing stays visible beside the compact review panel. QA outcome colours are independent of the mapping colours on the PDF.
+
+1. **Read the colours.** Green = passed; amber = warning or accepted exception; red = blocking or rejected; blue = waiting; neutral = not checked. A metadata-only field never shows as passed just because text was extracted.
+2. **Move through the list.** Open **Sheet review** and use **Previous sheet**, **Next sheet** or **Back to register** above the PDF. Navigation follows the starting filtered drawing list, even across single-page PDFs. **Fit sheet**, **Fit title block**, pan and zoom are separate viewing controls.
+3. **Review and correct.** Select the source beside a field to zoom into its evidence. The compact **Title block layout** panel expands to change layout or re-extract when permitted. Rejected issues remain in the QA work list and block completion until resolved.
+
+{img review-coloured-grid|The rejected drawing is pale red; individual fields show their own check results.}
+
+{img sheet-review-compact|The PDF navigation sits above the sheet; colour-coded field cards fit beside it.}
 
 # Send a QA report
 Send one offline report rather than a spreadsheet and separate screenshots.

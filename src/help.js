@@ -168,16 +168,16 @@ const stepHelp = {
     'Open Manage drawings to add or reconnect PDFs, filter the drawing set, and assign optional manual packages. The setup PDF stays outside the register.',
     'Start review while PDFs load is on by default. Untick to connect only. Review loaded drawings becomes available as soon as text results arrive. The remaining text work continues in the background.',
     'If the browser does not hand over a network folder, use Stop waiting for folder and Choose PDFs in smaller selections, or Scan folder in app if available. Stopping intake keeps connected drawings.',
-    'All native text runs before OCR, key plan or north arrow graphics. Extraction performance lets you choose 2/4/6 text workers, 1/2/3 independent PDF parsers, 1/2 OCR workers and a bounded session-only memory cache. Optional local disk staging copies verified connected PDFs into a private scratch folder; clear it when done. Shared review decisions remain central. Download last run timings reports text-pass time, file reads and Review updates. Use Retry skipped extraction for connected files. Upload corrected drawings rechecks only changed single-sheet PDFs, preserving other reviewed drawings and the version history.',
+    'All native text runs before OCR, key plan or north arrow graphics. Extraction performance lets you choose 2/4/6 text workers, 1/2/3 independent PDF parsers, 1/2 OCR workers and a bounded session-only memory cache. Optional local disk staging copies verified connected PDFs into a private scratch folder; clear it when done. Shared review decisions remain central. OCR and graphical renders reuses nearby same-resolution crops on one sheet. Choose separate renders to investigate or compare a reading. Download last run timings reports rendering, image preparation and graphical matching separately. Use Retry skipped extraction for connected files. Upload corrected drawings rechecks only changed single-sheet PDFs, preserving other reviewed drawings and the version history.',
     'DC Wizard uses the measured PDF dimensions, mapped size text and layout evidence to choose a title block layout. Re-extract loaded sheets after changing your layouts.',
   ]],
   review: ['Review the register', [
     'Use Export QA report to share an offline Action list and Drawing register with highlighted PDF crops. Export data CSV is optional for importing results elsewhere.',
     'Select a value or a flagged check to see its evidence. Printed size comes from the mapped title block. PDF size comes from the page dimensions.',
     'If a layout is unassigned, open the check and choose a layout in Sheet review, or select several sheets that share a layout and use Assign and re-extract.',
-    'Group by check or use Quick review for repeated issues. Quick review locks the starting queue; the filter controls stay visible but cannot be changed until you exit. Approve exception records why one issue is acceptable; Mark drawing reviewed records completion for the whole drawing.',
+    'Group by check or use Quick review for repeated issues. Quick review locks the starting queue; the filter controls stay visible but cannot be changed until you exit. Reject closes the check (or advances Quick review), marks it pale red, and leaves it blocking until corrected. Approve exception records why one issue is acceptable; Mark drawing reviewed records completion for the whole drawing.',
     'Active filters appear as removable labels. In Drawings, expand the arrow beside the drawing number to see the full fields, source PDF and checks.',
-    'In Drawings, use Columns to show, hide or reorder on-screen fields. Manage exports controls register exports separately.',
+    'In Drawings, green fields passed, amber fields have warnings or recorded exceptions, red fields block or were rejected, blue awaits processing, and plain fields are not checked. Use Columns to show, hide or reorder on-screen fields. Manage exports controls register exports separately.',
     'OCR confidence comes from the text reader. A reference-match percentage describes visual similarity for a key plan or north arrow.',
   ]],
   compare: ['Compare', [
@@ -187,7 +187,8 @@ const stepHelp = {
     'Duplicate drawing numbers appear under Needs review. If nothing pairs, Check what DC Wizard read shows sample values from the PDFs and the mapped register column. Similar numbers are suggestions only. Next difference navigates the mapped-field discrepancies; the CSV and Excel exports cover the comparison, not just your current filter.',
   ]],
   sheet: ['Review this sheet', [
-    'Choose a title block layout and re-extract if the fields are empty or misaligned.',
+    'Use Previous sheet and Next sheet above the PDF to move through the starting filtered drawing list, including separate single-sheet PDFs. Back to register restores the list. Fit sheet and Fit title block only change the view.',
+    'Choose a title block layout and re-extract if the fields are empty or misaligned. Expand Title block layout to access these settings.',
     'Select a source to inspect the mapped crop. Correct extracted values against the drawing then use Mark drawing reviewed. This does not approve open issues.',
   ]],
 };

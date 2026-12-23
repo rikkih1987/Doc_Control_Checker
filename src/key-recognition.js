@@ -1,3 +1,4 @@
+import { graphicRegionScale } from './sheet-region-renderer.js';
 import { renderRegionPreview, waitForRender } from './extraction.js';
 
 const edge = 96;
@@ -46,16 +47,18 @@ function coverage(sheet, reference, quarterTurn) {
   return (.86 * aligned / target + .14 * exact / Math.max(1, actual)) * plausibleInk;
 }
 
-export async function recognisePresence(page, box, reference, allowRotation = false, signal) {
+export async function recognisePresence(page, box, reference, allowRotation = false, signal, renderScope) {
   const canvas = document.createElement('canvas');
   try {
-    await waitForRender(renderRegionPreview(page, canvas, box, 320), signal);
-    const image = imageMask(canvas);
+    if(renderScope)await renderScope.render(canvas,box,graphicRegionScale(page,box),signal,'graphic');
+    else await waitForRender(renderRegionPreview(page, canvas, box, 320), signal);
+    const measure=(label,work)=>renderScope?renderScope.measure(label,work):work();
+    const image=await measure('graphicMask',()=>imageMask(canvas));
     if (image.reduce((sum, pixel) => sum + pixel, 0) < 12) return { status: 'missing' };
     if (!reference) return { status: 'uncertain' };
     const target = await referenceMask(reference);
-    const score = Math.round(100 * Math.max(...(allowRotation ? [0, 1, 2, 3] : [0])
-      .map(turn => coverage(image, target, turn))));
+    const score = await measure('graphicMatch',()=>Math.round(100 * Math.max(...(allowRotation ? [0, 1, 2, 3] : [0])
+      .map(turn => coverage(image, target, turn)))));
     return { status: score >= 75 ? 'present' : 'uncertain', score };
   } catch {
     return { status: 'uncertain' };

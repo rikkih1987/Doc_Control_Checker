@@ -164,6 +164,13 @@
                 <button type="button" id="local-staging-clear" hidden>Clear and stop staging</button>
                 <p class="hint" id="local-staging-status" role="status">Local staging off.</p>
               </details>
+              <label class="stack">OCR and graphical renders
+                <select id="render-reuse" aria-describedby="render-reuse-help">
+                  <option value="1" selected>Reuse nearby crops (default)</option>
+                  <option value="0">Render each crop separately (compatibility)</option>
+                </select>
+              </label>
+              <p id="render-reuse-help" class="hint">Shares temporary, same-resolution image regions on each sheet. Original OCR settings are unchanged. Switch to separate renders to compare timings or investigate a reading.</p>
               <label class="stack">OCR workers
                 <select id="ocr-worker-count" aria-describedby="ocr-worker-help">
                   <option value="1" selected>1 worker (recommended)</option>
@@ -410,7 +417,7 @@
                   <table aria-label="Issue list"><thead><tr><th scope="col">Select</th><th scope="col">Drawing / issue</th><th scope="col">Decision</th></tr></thead><tbody id="review-issue-rows"></tbody></table>
                 </div>
                 <p id="review-issues-empty" class="hint" hidden>No issues match these filters.</p>
-                <div class="review-pager"><button id="review-issue-prev" type="button">Previous</button><span id="review-issue-page" aria-live="polite"></span><button id="review-issue-next" type="button">Next</button></div>
+                <div class="review-pager"><button id="review-issue-prev" type="button" aria-label="Previous">‹ Previous</button><span id="review-issue-page" aria-live="polite"></span><button id="review-issue-next" type="button" aria-label="Next">Next ›</button></div>
               </div>
             </div>
             <div class="actions review-bulk">
@@ -447,8 +454,9 @@
           <p id="prior-pack-status" class="register-note" hidden></p>
           <div class="actions"><label>Sort drawings <select id="review-drawing-sort"><option value="number">Drawing number</option><option value="title">Title</option><option value="revision">Revision</option><option value="issues">Most open issues</option></select></label><label>Group drawings <select id="review-drawing-group"><option value="">None</option><option value="template">Title block layout</option><option value="revision">Revision</option><option value="discipline">Discipline</option><option value="package">Package</option></select></label><details id="review-drawing-columns"><summary>Columns</summary><div id="review-column-options"></div></details><button type="button" id="review-drawing-export">Export filtered CSV</button></div>
           <p id="register-empty" class="register-note" hidden></p>
+          <p class="field-qa-legend hint" aria-label="Field QA colours"><span>Field checks:</span> <span data-legend="pass">✓ Passed</span> <span data-legend="warning">! Warning</span> <span data-legend="blocking">× Blocking</span> <span data-legend="pending">◷ Waiting</span> <span>– Not checked</span></p>
           <div class="table-wrap"><table id="results-table"><thead><tr id="result-headers"></tr></thead><tbody id="result-rows"></tbody></table></div>
-          <div class="review-pager"><button id="review-drawing-prev" type="button">Previous</button><span id="review-drawing-page" aria-live="polite"></span><button id="review-drawing-next" type="button">Next</button></div>
+          <div class="review-pager"><button id="review-drawing-prev" type="button" aria-label="Previous">‹ Previous</button><span id="review-drawing-page" aria-live="polite"></span><button id="review-drawing-next" type="button" aria-label="Next">Next ›</button></div>
           <div id="selected-checks" class="register-note" hidden></div></div>
           <section class="review-signoff" aria-labelledby="review-signoff-title">
             <div class="review-signoff-status">
@@ -524,16 +532,21 @@
         <section id="drawing-pdf-viewer" class="panel viewer" aria-labelledby="preview-title">
           <div class="panel-header">
             <div><h2 id="preview-title">Sheet preview</h2><p class="hint" id="preview-name"></p></div>
-            <div class="actions">
-              <button type="button" id="compare-close-pdf" hidden>Back to comparison</button>
-              <button type="button" id="prev" aria-label="Previous page">‹</button>
-              <span id="page-number" class="page-number"></span>
-              <button type="button" id="next" aria-label="Next page">›</button>
+            <div class="viewer-toolbar">
+              <div class="actions viewer-navigation">
+                <button type="button" id="compare-close-pdf" hidden>Back to comparison</button>
+                <button type="button" id="close-inspector" hidden>↩ Back to register</button>
+                <button type="button" id="prev" aria-label="Previous page">‹</button>
+                <span id="page-number" class="page-number" aria-live="polite"></span>
+                <button type="button" id="next" aria-label="Next page">›</button>
+              </div>
+              <div class="actions viewer-fit">
               <button type="button" id="fit-sheet">Fit sheet</button>
               <button type="button" id="fit-title-block">Fit title block</button>
               <button type="button" id="pan-mode" aria-pressed="false">Pan</button>
               <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
               <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+              </div>
             </div>
           </div>
           <p class="viewer-gestures hint">Scroll to zoom · Hold the mouse wheel and drag to pan</p>
@@ -545,7 +558,7 @@
           </div>
         </section>
         <aside class="panel inspector" id="inspector" hidden>
-          <div class="panel-header"><h2 id="inspection-title">Sheet review</h2><button type="button" id="close-inspector">Back to register</button></div>
+          <div class="panel-header"><h2 id="inspection-title">Sheet review</h2><span id="inspection-qa" class="review-badge"></span></div>
           <div id="inspection-body"></div>
         </aside>
       </section>
@@ -573,7 +586,7 @@
       <dialog id="review-bulk-dialog" aria-labelledby="review-bulk-title">
         <form id="review-bulk-form">
           <h2 id="review-bulk-title">Preview batch decisions</h2>
-          <p id="review-bulk-summary"></p><ul id="review-bulk-items"></ul><div class="review-pager"><button id="review-bulk-prev" type="button">Previous</button><span id="review-bulk-page" aria-live="polite"></span><button id="review-bulk-next" type="button">Next</button></div>
+          <p id="review-bulk-summary"></p><ul id="review-bulk-items"></ul><div class="review-pager"><button id="review-bulk-prev" type="button" aria-label="Previous">‹ Previous</button><span id="review-bulk-page" aria-live="polite"></span><button id="review-bulk-next" type="button" aria-label="Next">Next ›</button></div>
           <label class="stack">Decision<select id="review-bulk-outcome" required><option value="" selected disabled>Choose a decision</option><option value="approve">Approve exceptions</option><option value="reject">Reject issues</option></select></label>
           <label class="stack">Reason<textarea id="review-bulk-reason" required maxlength="1000" rows="3"></textarea></label>
           <div class="actions"><button id="review-bulk-apply" type="submit" class="primary">Apply decisions</button><button id="review-bulk-cancel" type="button">Cancel</button></div>
