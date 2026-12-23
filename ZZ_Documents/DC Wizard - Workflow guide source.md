@@ -16,16 +16,27 @@ Start with a project and a representative PDF. Project setup holds the selected 
 1. **Choose a project.** In the **Projects** card select **Open shared project**, **Create project**, **Open project file** or a recent project. **Standards profiles** is separate. A shared project reads the latest published setup; DC Wizard does not silently use a cached version. Under **Continue a review**, resume the last review or expand **More review options** to open a shared review or backup.
 2. **Open a setup drawing.** Choose **Choose setup PDF** and use a representative sheet. The setup drawing is for mapping; it is not automatically part of the drawing set.
 3. **Map the evidence.** Select **Set title block area** and drag around the block. Select each named field in **Mapped fields & OCR**, then draw a tight box around its value. Map drawing number, title, revision and status first. Pause over small text for a sharper magnifier. This does not change OCR. Use **Add field** at the top of **Mapped fields & OCR** to add custom fields.
-4. **Test and save.** Use **Test setup drawing** and check the values against the PDF. Correct the box or its reading mode if necessary. Save the layout and **Save project** to retain its mappings. Repeat for each materially different title block or orientation.
+4. **Test and save.** Use **Test setup drawing** and check the values against the PDF. Correct the box or its reading mode if necessary. Choose **Save layout** and **Save project** to retain all layout mappings. For a different title block, choose **+ Add layout**.
 
 {pair setup magnifier|Project setup and a PDF detail rendered directly in the magnifier when the pointer pauses.}
 
 > **Vandelay starter:** Import the base profile or just the milestone variant you need from [Vandelay profiles](https://github.com/rikkih1987/Doc_Control_Checker/tree/main/ZZ_Documents/Vandelay). Its capture boxes are intentionally blank. Map the phase/status and revision history as well as number, title and revision.
 
+# Add multiple title block layouts
+Keep one project. Add a layout whenever the title block size or field positions differ.
+
+1. **Add layout.** Click **+ Add layout**, give it a name, and choose a representative PDF. Reuse existing field names if helpful; capture areas start blank.
+2. **Map and save.** The PDF size is detected for this new layout. Map the fields and select **Save layout**. The saved-layout count increases; the previous layout remains in the project.
+3. **Repeat.** Add A0, A1 or discipline-specific layouts as needed. Save the project after mapping. When editing a previously saved layout, choose its matching setup PDF. If two layouts share a size, configure **Identify this layout** before extraction.
+
+{img add-layout|Choose a name and example PDF, then add and map its fields.}
+
+{img layout-selector|Both layouts are saved in the same project. The selected layout is shown at the top.}
+
 # Layout recognition and preflight
 Keep one project. Save a separate layout for each title block whose capture areas differ.
 
-1. **Separate by sheet size first.** Open an A1 setup PDF, select **Use preview sheet size**, map it and **Save layout**. Repeat for A0. If Structural and Mechanical have the same field positions on a size, you can use one layout.
+1. **Separate by sheet size first.** Choose **+ Add layout** and an A1 example, map it and **Save layout**. Repeat for A0. The example PDF size is detected automatically. If Structural and Mechanical have the same field positions on a size, you can use one layout.
 2. **Identify same-size layouts.** In **Identify this layout**, add **Text in a mapped PDF area** and the exact printed label, such as STRUCTURAL or MECHANICAL. Use **Map an area** or copy a mapped field or another layout’s recognition area. You can also add a reliable filename prefix. All rules on that layout must match. Save the recognition rules, layout and project.
 3. **Run Profile preflight.** Check for missing capture areas and competing rules. Add up to 12 sample PDFs and choose their expected layouts. Optionally test a known pass and fail. Samples use page 1 and do not change the drawing set. Full-set and sequence checks still run on the actual submission.
 4. **Handle uncertain sheets.** Review → Drawings shows **Needs layout** when the clues are unreadable, do not match or point to more than one layout. Expand the row for the expected/read values and recognition crop. Filter or select the sheets, choose a layout and **Assign and re-extract**.

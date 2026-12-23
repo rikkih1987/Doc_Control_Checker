@@ -60,7 +60,7 @@ import { blockingIssues, decisionFor, issueKey, openIssues, saveDecision } from 
 import { recognisePresence } from './key-recognition.js';
 import { presenceFields, presenceLabel } from './presence-fields.js';
 import { installHelp, updateStepHelp } from './help.js';
-import { paperSizes, pdfSizeLabel, sheetSizeField } from './sheet-size.js';
+import { paperSizes, pdfSizeLabel, pdfPaperSize, sheetSizeField } from './sheet-size.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
 ui['capture-read-mode'].replaceChildren(...Object.entries(readModes).map(([mode, label]) => new Option(label, mode)));
@@ -440,7 +440,8 @@ function updateControls() {
   ui['single-page-pdf-note'].hidden = !requiresSinglePage(rules);
   ui['reset-failed-intake'].disabled = busy;
   ui['expected-pdfs-summary'].textContent = expected.length ? `${expected.length} PDF ${expected.length === 1 ? 'filename' : 'filenames'} on the intake checklist.` : 'No expected filenames added.';
-  ui['save-template'].disabled = ui['export-template'].disabled = busy || !mapped;
+  ui['save-template'].disabled=ui['save-template-bottom'].disabled=ui['export-template'].disabled=busy||!mapped||sharedActive();
+  ui['add-layout'].disabled=busy||sharedActive();
   ui['delete-template'].disabled = busy || !templateSource.startsWith('saved:');
   ui['use-sheet-size'].disabled = busy || !setupReady;
   ui['clear-sheet-size'].disabled = busy || !template.size;
@@ -491,7 +492,7 @@ function drawSetup(background = false) {
   const recognitionCount=template.recognition?.length ?? 0;
   ui['layout-recognition-status'].textContent=recognitionCount
     ? `${recognitionCount} rule${recognitionCount===1?'':'s'} to identify this layout before extraction. Save layout and project to keep edits.`
-    : 'Optional: add a label or filename prefix to distinguish layouts that use the same paper size.';
+    : 'Same sheet size? Identify by PDF label or filename prefix.';
   const failures = currentCoverage().failed;
   ui['drawing-intake-summary'].textContent =
     `${documents.size} PDFs connected${inputs.length > documents.size ? ` · ${inputs.length - documents.size} to reconnect` : ''}${failures ? ` · ${failures} skipped` : ''}`;
@@ -1419,6 +1420,8 @@ function updateTemplateList() {
     examples,
   );
   ui['saved-templates'].value = templateSource;
+  const total=templates.length;
+  ui['layout-summary'].textContent=total+' saved layout'+(total===1?'':'s')+' · '+(templateSource.startsWith('saved:')?'Editing '+template.name:'New layout — map fields and save.');
 }
 
 function loadTemplate(loaded, source = templates.includes(loaded) ? `saved:${loaded.name}` : '') {
@@ -1452,6 +1455,66 @@ function rememberTemplate(saved, replaceName = saved.name) {
   loadTemplate(saved);
   return storeSettings();
 }
+
+// Add a separate layout in the same project, with a representative PDF and
+// detected paper size. Field definitions can be carried over; never copy old
+// capture boxes or recognition rules to a different drawing automatically.
+function openAddLayout() {
+  if(busy||sharedActive())return;
+  const {dialog,body,footer,status,show}=createManagementDialog('Add title block layout',
+    'Choose an example PDF for this layout. Map its fields, then save it alongside your existing layouts.','add-layout-dialog');
+  const name=el('input');name.id='new-layout-name';name.maxLength=80;name.placeholder='e.g. A1 Mechanical';
+  const pdf=el('input');pdf.id='new-layout-pdf';pdf.type='file';pdf.accept='.pdf,application/pdf';
+  const reuse=el('input');reuse.type='checkbox';reuse.checked=true;
+  const reuseLabel=el('label','','check');reuseLabel.append(reuse,document.createTextNode(' Reuse existing field names (blank capture areas)'));
+  const start=action('Add & map fields',async()=>{
+    if(busy)return;
+    const label=name.value.trim(),file=pdf.files[0];
+    if(!label||templates.some(item=>canonical(item.name)===canonical(label))){status.textContent='Enter a unique layout name.';name.focus();return;}
+    if(!file||!/\.pdf$/i.test(file.name)){status.textContent='Choose a representative PDF for this layout.';return;}
+    // Save any mapped layout draft before replacing its example drawing or
+    // capture areas. Declining leaves the old layout untouched.
+    try{
+      if(Object.keys(template.boxes).length){
+        const current=checkedDraft();
+        const saved=templateSource.startsWith('saved:')?templates.find(item=>item.name===template.name):null;
+        if(!saved||JSON.stringify(saved)!==JSON.stringify(current)){
+          if(!window.confirm('Save the current mapped layout before adding another? Cancel keeps the current layout unchanged.'))return;
+          if(canonical(current.name)===canonical(label)){status.textContent='Choose a different name from the current layout.';return;}
+          rememberTemplate(current,saved?.name??current.name);
+        }
+      }
+      const previousFields=structuredClone(template.fields??[]);
+      busy=true;body.inert=true;start.disabled=true;updateControls();
+      const encoded=await encodeSetupDrawing(file);
+      await replaceSetupDrawing({file,data:encoded,page:1});
+      const page=await setupDocument.pdf.getPage(1);
+      const {width,height}=page.getViewport({scale:1});
+      const draft=newProjectTemplate(label,{width,height});
+      if(reuse.checked) {
+        for(const old of previousFields) {
+          const index=draft.fields.findIndex(item=>canonical(item.label)===canonical(old.label));
+          if(index>=0) draft.fields[index]={...old};
+          else if(draft.fields.length<64)draft.fields.push({...old});
+        }
+      }
+      const size=pdfPaperSize({width,height});
+      if(size&&Object.hasOwn(paperSizes,size))draft.sheetFormat=size;
+      draft.historyOrder=template.historyOrder;
+      loadTemplate(draft);
+      busy=false;dialog.close();drawSetup();drawRegions();
+      message('New layout “'+label+'” · map the fields on this PDF, then Save layout. Your other layouts remain saved.');
+    }catch(error){status.textContent=error.message;}
+    finally{busy=false;body.inert=false;start.disabled=false;updateControls();}
+  },'primary');
+  body.append(field('Layout name',name),field('Representative setup PDF',pdf),reuseLabel,
+    el('p','For layouts of the same size, use Identify this layout after mapping.','hint'));
+  footer.append(action('Cancel',()=>{if(!busy)dialog.close();}),start);
+  dialog.addEventListener('cancel',event=>{event.preventDefault();if(!busy)dialog.close();});
+  show();name.focus();
+}
+ui['add-layout'].addEventListener('click',openAddLayout);
+ui['save-template-bottom'].addEventListener('click',()=>ui['save-template'].click());
 
 ui['saved-templates'].addEventListener('change', event => {
   const selection = event.target.value;
@@ -4912,7 +4975,7 @@ function openCaptureEditor(field) {
   ui['remove-capture-field'].hidden = !field || fixed;
   ui['capture-editor-error'].hidden = true;
   ui['configure-field-check'].hidden=!field || !profileName;
-  ui['capture-purpose-note'].textContent=field?fieldPurpose(field)+' · determined by applied drawing rules. Reading mode controls text/OCR, not QA severity.':'New fields are metadata until used in an applied drawing check. Add a rule in Drawing checks if required.';
+  ui['capture-purpose-note'].textContent=field?fieldPurpose(field)+' · set by applied rules. Reading mode is separate.':'Metadata until used by a Step 2 check.';
   updateCaptureEditor();
   ui['capture-editor'].showModal();
   ui[fixed ? 'capture-read-mode' : 'capture-name'].focus();

@@ -703,3 +703,7 @@ button.drawing-run-badge { background:#fceced; color:#922a3a; }
 /* Add fields where the mapped field list is edited. */
 .mapped-fields-toolbar { gap:.5rem; margin:.45rem 0 .55rem; }
 .mapped-fields-toolbar .hint { flex:1 1 8rem; line-height:1.3; }
+
+.layout-main-actions { margin:.35rem 0 .5rem; }
+.layout-main-actions button { flex:1 1 7.5rem; min-height:2rem; }
+#layout-summary { font-weight:650; margin:.25rem 0; }

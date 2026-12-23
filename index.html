@@ -260,6 +260,11 @@
               <p class="hint setup-drawing-note" id="setup-pdf-status">Choose a representative drawing to map your capture areas.</p>
               <hr>
               <h3 class="section-heading">Title block layouts</h3>
+              <p class="hint" id="layout-summary"></p>
+              <div class="actions layout-main-actions">
+                <button type="button" id="add-layout" class="primary">+ Add layout</button>
+                <button type="button" id="save-template" class="save-action">Save layout</button>
+              </div>
               <label class="stack">Choose title block layout<select id="saved-templates"></select></label>
               <div class="actions">
                 <button type="button" id="delete-template" class="destructive-action">Remove saved layout</button>
@@ -290,7 +295,7 @@
                   <span class="hint">Add or map a drawing field.</span>
                 </div>
                 <div id="fields" class="fields"></div>
-                <p class="hint">QA check = used by an applied drawing rule (including dependent fields). Metadata = extracted for information, grouping or comparison; no drawing-check rule currently uses it. Metadata may still be required for Compare or submission records. Configure checks in Step 2.</p>
+                <p class="hint">QA check: used by Step 2 rules. Metadata: extracted for grouping, Compare or records.</p>
               </details>
               <details class="section-card">
                 <summary class="section-heading">Key plan &amp; north arrow</summary>
@@ -298,7 +303,7 @@
               </details>
               <label class="stack">Latest row in revision history<select id="history-order"><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
               <div class="actions">
-                <button type="button" id="save-template" class="save-action">Save layout</button>
+                <button type="button" id="save-template-bottom" class="save-action">Save mapped layout</button>
                 <button type="button" id="export-template" class="save-action">Save layout as…</button>
               </div>
               <button type="button" class="run-button" id="test-template">Test setup drawing</button>
