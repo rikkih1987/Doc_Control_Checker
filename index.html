@@ -60,7 +60,7 @@
         <section class="panel launch-recovery" aria-labelledby="launch-review-title">
           <div class="launch-recovery-summary">
             <div><h3 id="launch-review-title">Continue a review</h3>
-              <p id="launch-recovery-hint">Open an unfinished review from a shared folder or backup.</p></div>
+              <p id="launch-recovery-hint">Continue an unfinished shared review, or use optional local recovery.</p></div>
             <div class="actions launch-actions">
               <button type="button" id="launch-resume" hidden>Resume last review</button>
             </div>
@@ -69,7 +69,7 @@
             <summary>More review options</summary>
             <div class="launch-recovery-options">
               <div><p>Join or reconnect to a team's saved review.</p><button type="button" id="launch-shared-review">Open shared review</button></div>
-              <div><p>Restore a previously exported review backup.</p><button type="button" id="launch-backup">Open review backup</button></div>
+              <div><p><strong>Optional recovery</strong> — restore a previously exported local review backup.</p><button type="button" id="launch-backup">Open review backup</button></div>
             </div>
           </details>
         </section>
@@ -83,11 +83,20 @@
           <button type="button" id="step-compare">5. Compare<small id="stage-status-compare" class="stage-status"></small></button>
         </div>
         <div class="actions">
-          <label class="file-button">Open review backup<input id="open-session" type="file" accept=".json" aria-label="Open review backup"></label>
           <button type="button" id="open-issue-register">Issue Register</button><button type="button" id="open-shared-review">Open shared review</button>
-          <button type="button" id="save-session" class="save-action">Save review backup</button>
+          <button type="button" id="open-review-recovery" aria-haspopup="dialog">Recovery options</button>
         </div>
       </nav>
+      <dialog id="review-recovery-dialog" class="review-recovery-dialog" aria-labelledby="review-recovery-title">
+        <h2 id="review-recovery-title">Review recovery <span class="hint">(optional)</span></h2>
+        <p>Save or reopen a local recovery copy if you need to move a review to another computer or recover your work.</p>
+        <p class="hint">Normal shared reviews are saved centrally. A backup is not required to continue or complete a submission. It preserves the review data and decisions, but not the original drawing PDFs.</p>
+        <div class="recovery-options">
+          <section><h3>Save a local copy</h3><p>Keep the original PDFs so you can reconnect the drawing evidence later.</p><button type="button" id="save-session">Save review backup</button></section>
+          <section><h3>Restore a local copy</h3><p>Open a backup as a separate local review. Leave a shared review before restoring.</p><label class="file-button">Open review backup<input id="open-session" type="file" accept=".json" aria-label="Open review backup"></label></section>
+        </div>
+        <form method="dialog" class="actions"><button type="submit" autofocus>Done</button></form>
+      </dialog>
       <div class="register-note recovery" id="recovery" hidden>
         <p>There is a saved checkpoint from your last review on this browser.</p>
         <div class="actions"><button id="restore-checkpoint" type="button">Resume last review</button>

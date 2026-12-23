@@ -464,6 +464,7 @@ function updateControls() {
   ui['zoom-out'].disabled = reviewBusy() || !activeDocument || zoom <= minZoom;
   ui['zoom-in'].disabled = reviewBusy() || !activeDocument || zoom >= maxZoom;
   ui['save-session'].disabled = busy || (!sharedActive() && !hasLocalWorkspace());
+  ui['open-session'].disabled = busy || sharedActive();
   updateExportControls();
   ui['previous-register'].disabled = ui['clear-baseline'].disabled = ui['clear-previous-pdfs'].disabled = busy || sharedActive();
   ui['reference-link-compare'].disabled = busy || sharedActive();
@@ -4579,7 +4580,9 @@ async function saveLocalWorkspace() {
   return true;
 }
 
+ui['open-review-recovery'].addEventListener('click', () => ui['review-recovery-dialog'].showModal());
 ui['save-session'].addEventListener('click', () => {
+  if (ui['review-recovery-dialog'].open) ui['review-recovery-dialog'].close();
   try {
     download(sharedActive() ? 'draft-shared-review-backup.json' : 'drawing-review-backup.json',
       JSON.stringify(localSessionForSave(), null, 2), 'application/json');
@@ -4699,6 +4702,7 @@ async function restoreWorkspace(data) {
 }
 
 onFile('open-session', async file => {
+  if (ui['review-recovery-dialog'].open) ui['review-recovery-dialog'].close();
   const data = JSON.parse(await file.text());
   if (busy || ((inputs.length || results.length) && !window.confirm('Replace the open workspace with this review backup?'))) return;
   if (sharedActive()) { message('Leave shared review before opening a review backup.'); return; }
@@ -6354,7 +6358,7 @@ function updateProjectControls() {
   drawStandardsStatus();
   const startup=projectStartup();
   ui['launch-resume'].hidden=!checkpoint;
-  ui['launch-recovery-hint'].textContent=checkpoint?'Pick up your last unfinished submission or open another saved review.':'Open an unfinished review from a shared folder or backup.';
+  ui['launch-recovery-hint'].textContent=checkpoint?'Pick up your last unfinished submission or open another saved review.':'Continue an unfinished shared review, or use optional local recovery.';
   for (const button of ui['project-launch'].querySelectorAll('button')) button.disabled=busy;
   ui['launch-team'].disabled=busy || !directoryLoaded;
   ui['check-project-version'].hidden=!projectPin;

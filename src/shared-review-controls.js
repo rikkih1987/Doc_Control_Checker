@@ -122,7 +122,7 @@ function chooseWorkspaceSwitch(save) {
       resolve(result);
     }, {once:true});
     actions.append(cancel, discard, saveAndSwitch);
-    dialog.append(title, node('p', 'Opening this shared review will replace the solo work currently on screen. Save a copy first if you want to reopen it later.'),
+    dialog.append(title, node('p', 'Opening this shared review will replace the solo work currently on screen. Saving a separate recovery copy is optional; choose Switch without saving if you do not need the solo review.'),
       node('p', 'The review backup does not include the drawing PDFs. Keep the original files to reconnect them when you open it.', 'hint'), status, actions);
     document.body.append(dialog);
     dialog.showModal();

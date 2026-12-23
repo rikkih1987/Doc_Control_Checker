@@ -72,6 +72,7 @@ with sync_playwright() as p:
         page.set_default_timeout(15000)
         return page
     def backup(page):
+        page.locator('#open-review-recovery').click()
         with page.expect_download() as event:page.locator('#save-session').click()
         return json.loads(Path(event.value.path()).read_text())
     def replace(page,new_pdf,solo=False,screenshot=False):

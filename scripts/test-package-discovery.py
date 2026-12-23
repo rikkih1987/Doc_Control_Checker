@@ -54,6 +54,7 @@ with tempfile.TemporaryDirectory() as tmp:
         page.locator('#scan').click()
         expect(page.locator('#results-title')).to_be_visible(timeout=90000)
         with page.expect_download() as saved:
+            page.locator('#open-review-recovery').click()
             page.locator('#save-session').click()
         backup=saved.value.path()
         payload=json.loads(Path(backup).read_text(encoding='utf-8'))

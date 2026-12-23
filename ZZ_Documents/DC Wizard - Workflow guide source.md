@@ -13,7 +13,7 @@ Standards define reusable checks. Projects own the title-block mappings, team an
 # Project setup
 Start with a project and a representative PDF. Project setup holds the selected standards, layout mappings and team.
 
-1. **Choose a project.** In the **Projects** card select **Open shared project**, **Create project**, **Open project file** or a recent project. **Standards profiles** is separate. A shared project reads the latest published setup; DC Wizard does not silently use a cached version. Under **Continue a review**, resume the last review or expand **More review options** to open a shared review or backup.
+1. **Choose a project.** In the **Projects** card select **Open shared project**, **Create project**, **Open project file** or a recent project. **Standards profiles** is separate. A shared project reads the latest published setup; DC Wizard does not silently use a cached version. Under **Continue a review**, resume the last review or expand **More review options** to open a shared review or optional local backup.
 2. **Open a setup drawing.** Under **Title block layouts**, choose a representative setup PDF for the selected layout. It is for mapping only, not part of the submission.
 3. **Map the evidence.** Select **Set title block area** and drag around the block. Select each named field in **Mapped fields & OCR**, then draw a tight box around its value. Map drawing number, title, revision and status first. Pause over small text for a sharper magnifier. This does not change OCR. Use **Add field** at the top of **Mapped fields & OCR** to add custom fields.
 4. **Test and save.** Use **Test setup drawing** and check the values against the PDF. Correct the box or its reading mode if necessary. Choose **Save layout** and **Save project** to retain all layout mappings. For a different title block, choose **+ Add layout**.
@@ -133,7 +133,7 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 1. **Review the fields that are ready.** Text is read first, including native package labels. If the layout is known, review text findings while OCR and graphical checks queue. Key plan and north arrow checks run only after the text pass. Partial sheets cannot be signed off.
 2. **Prioritise OCR** moves a matching filename, drawing number, or known package ahead of queued work. The text pass always finishes first. Required text fallback and graphical checks run before optional package OCR.
 3. **Extraction performance.** Choose 2/4/6 text workers (default 6), 1/2/3 independent PDF parsers (default 3), and 1/2 OCR workers (default 1). **OCR and graphical renders** reuses nearby same-resolution crops by default; choose **Render each crop separately** to compare a reading. The 256/512 MB memory cache lasts for the session. Optional **Local disk staging** copies verified connected PDFs into a private local scratch folder (4 GB maximum); shared reviews still use original drawing identities. Clear staging when finished; manually remove the named scratch folder after an unexpected close. **Download last run timings** separates PDF rendering, image preparation, OCR and graphical matching.
-4. **Finish or resume.** After stopping, use **Extract drawing data** for pending new sheets and **Retry skipped extraction** for unfinished re-extractions or failed reads. Old results cannot be approved as current. Keep the original PDFs if you save a review backup to resume later.
+4. **Finish or resume.** After stopping, use **Extract drawing data** for pending new sheets and **Retry skipped extraction** for unfinished re-extractions or failed reads. Old results cannot be approved as current. Keep the original PDFs if you create an optional recovery copy.
 
 {img ocr-workers|Worker counts and memory budget are remembered by this browser; disk staging is opt-in each session.}
 {img ocr-live|Re-extraction allows Review of refreshed sheets while previous results stay hidden.}
@@ -143,7 +143,7 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 1. **Open the field that needs verification.** Select Waiting for OCR or expand a conflicting reading in Review → Drawings and choose **Verify manually**. The tool never chooses an OCR value just because it passes QA. Competing plausible readings are shown together.
 2. **Read the mapped PDF crop.** Enter the printed value and your name, or explicitly tick **Confirm the field is blank on the drawing**. Choose **Verify value**. For revision history, enter the latest printed revision and, if visible, its predecessor.
 3. **Check the result separately.** A conflicting QA reading cannot pass until verified. Verification records the value, alternatives, reviewer and time. The field can still fail its actual drawing rule. Waiting OCR cannot overwrite verified values.
-4. **Keep the record.** Save a review backup if you need to resume later. In the HTML QA report, open **Manually verified fields** to see the recorded details for the drawing.
+4. **Keep the record.** Shared decisions are saved centrally; a local recovery copy is optional. In the HTML QA report, open **Manually verified fields** to see the recorded details for the drawing.
 
 {img reading-conflict|Read the actual PDF crop, compare the competing native and SHX readings, and record the printed value and reviewer.}
 
@@ -154,7 +154,7 @@ Quick review uses your selection or filters, not just the current page.
 2. **Start Quick review.** Tick rows to review the selection in this view, or leave them unticked to review all filtered results. The button shows the count. While active, filters stay visible but locked. Select **Quick review active · Exit** to change them. **Issues** steps through checks; **Drawings** steps through PDFs, including clean sheets. **Skip open warnings** leaves them unchanged. **Back to Issues / Drawings** returns to the list.
 3. **Inspect and decide.** Expand a drawing to see **Expected**, **Recorded on drawing** and the mapped PDF crop when available. Correct the recorded value, reject, or **Approve exception** with a reason. Reject closes the check panel (or advances Quick review) but keeps the finding blocking; rejected rows are pale red. **Review all similar…** previews equivalent issues before a batch decision.
 4. **Confirm separately.** Use **Mark drawing reviewed** on a clean sheet. Resolve skips and check **Drawing set readiness** below the grid. It separates drawing checks from the register comparison. Use **Retry package scans** for grouping failures; drawing decisions stay unchanged.
-5. **Save or export.** Use **Export draft QA report** to send findings; use **Export failed or rejected CSV** in Issues when a data import needs them. **Manage exports** changes export columns only. Use **Save review backup** to reopen your work.
+5. **Export or recover.** Use **Export draft QA report** to send findings; use **Export failed or rejected CSV** in Issues for data import. **Manage exports** changes export columns only. **Recovery options → Save review backup** is optional, not a QA step.
 
 {img review-filter-empty|With Blocking and a search still active, zero matches does not mean there are no PDFs. **Clear search only** keeps Blocking; **Clear filters** resets the Issues view. In Drawings, use **Show all drawings**.}
 
@@ -259,7 +259,7 @@ The master folder is for DC Wizard records. Reference spreadsheets or online wor
 
 1. **Publish the setup.** In Project setup, choose **Publish to project folder** and select a dedicated folder on the approved share. DC Wizard creates **Project Profile**, **Example Drawings**, **Issue Register** and **HTML Reports**. Give profile publishers and reviewers the required folder permissions.
 2. **Open the latest.** Select **Open shared project** or a shared recent project. Choose **Start a new submission** and add only that submission’s PDFs. Reconnect the reference register through the existing Compare workflow. Set expected filenames before completion.
-3. **Keep a review pinned.** **Check for newer project setup** checks the shared folder. Updating an in-progress solo review clears results and decisions, but keeps connected PDFs. For a shared review use a new published review to adopt changes. Save a backup before switching. Completed records keep their original project and standards versions.
+3. **Keep a review pinned.** **Check for newer project setup** checks the shared folder. Updating an in-progress solo review clears results and decisions, but keeps connected PDFs. For a shared review use a new published review to adopt changes. Save an optional recovery copy before switching if you need the old work. Completed records keep their original project and standards versions.
 4. **Reconnect if needed.** Reopen the project folder or select it when asked. An unavailable folder is not a verified latest version. If the setup example is missing, choose a replacement PDF in Project setup and republish.
 
 {img project-launch|Projects, standards profiles, review team and review recovery have separate areas; the drawing set never loads automatically.}
@@ -281,3 +281,16 @@ Open **Issue Register** from a shared project. Use it to answer both “what is 
 3. **Check distribution scope.** The final report covers the entire submission, not just the current filters. Before sending one outside the review team, test the intended open/download route with a fictional report and confirm the recipient may see the full record.
 
 {img issue-register|Latest by drawing shows the revision, submission and saved QA report.}
+
+
+# Optional: Review recovery
+Recovery is separate from project setup, shared review and submission completion.
+
+1. **Normal shared reviews.** Open the project and shared review, reconnect PDFs and continue. Decisions are synchronised centrally. Do not create a backup as a routine step.
+2. **Save a recovery copy if needed.** In the toolbar select **Recovery options → Save review backup**. This exports the review data, extracted values, layout mappings and decisions separately from the shared record.
+3. **Restore a recovery copy.** Use **Recovery options → Open review backup** or the welcome screen's **More review options → Open review backup**. A backup opens as a local review, not a live shared review. Leave a shared review before restoring.
+4. **Reconnect the evidence.** Keep and reconnect the original PDFs. This copy does not contain the drawing PDFs; it is not a completed QA record or a substitute for the central Issue Register.
+
+{img review-recovery|The optional Recovery options dialog keeps backup and restore away from the normal submission workflow.}
+
+> **Example:** Move an unfinished solo review from one laptop to another without starting from scratch. For a shared review, open the shared folder instead.

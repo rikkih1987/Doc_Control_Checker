@@ -738,3 +738,15 @@ button.drawing-run-badge { background:#fceced; color:#922a3a; }
 #previous-submission-details > * + * { margin-top: .55rem; }
 .previous-submission-hash { overflow-wrap: anywhere; font-size: .74rem; }
 .previous-field-different { background: #fff0d9; }
+
+.review-recovery-dialog { width:min(39rem,calc(100% - 1.5rem)); max-width:none; max-height:calc(100% - 1.5rem); padding:1.1rem; border:1px solid var(--border); border-radius:12px; box-shadow:0 16px 60px #0e353044; }
+.review-recovery-dialog::backdrop { background:#153837a8; }
+.review-recovery-dialog h2 { margin:0 0 .65rem; }
+.review-recovery-dialog h2 .hint { font-size:.8rem; font-weight:400; }
+.review-recovery-dialog p { line-height:1.5; }
+.recovery-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; margin:1rem 0; }
+.recovery-options section { border:1px solid var(--border); border-radius:8px; padding:.75rem; display:flex; flex-direction:column; align-items:flex-start; }
+.recovery-options h3 { margin:0; font-size:1rem; }
+.recovery-options p { margin:.45rem 0 .8rem; flex:1; font-size:.85rem; color:var(--muted); }
+.review-recovery-dialog form { justify-content:flex-end; }
+@media(max-width:560px) { .recovery-options { grid-template-columns:1fr; } }

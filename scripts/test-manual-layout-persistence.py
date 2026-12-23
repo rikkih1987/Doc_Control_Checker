@@ -22,6 +22,7 @@ def pdf(right_value='C-001'):
 original=pdf()
 corrected=pdf('D-001')
 def backup(page):
+    page.locator('#open-review-recovery').click()
     with page.expect_download() as d:page.locator('#save-session').click()
     return json.loads(Path(d.value.path()).read_text())
 def open_profile(page):

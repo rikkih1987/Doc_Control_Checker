@@ -541,7 +541,7 @@ def run():
   draft.close()
   page.locator('#step-files').click()
   click('Manage drawings')
-  expect(manager.get_by_text('This shared drawing set is locked.',exact=False)).to_be_visible()
+  expect(manager.get_by_text('Select the current PDFs to reconnect their exact versions.',exact=False)).to_be_visible()
   expect(role('Assign package',manager)).not_to_be_visible()
   expect(role('Remove selected PDFs',manager)).not_to_be_visible()
   click('Done',manager)

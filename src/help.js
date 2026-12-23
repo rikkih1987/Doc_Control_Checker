@@ -46,6 +46,7 @@ const guidance = new Map(Object.entries({
   'zoom-in': 'Magnify the sheet. You can also scroll over the PDF to zoom at the pointer.',
   'zoom-out': 'Reduce magnification. You can also scroll over the PDF to zoom at the pointer.',
   'pan-mode': 'Drag to move around the sheet. Holding the mouse wheel and dragging also works.',
+  'open-review-recovery': 'Optional local backup and restore. Shared review and submission completion do not require a backup.',
   'save-session': 'Download a local backup of the register, layouts and decisions. This is not the live shared review. Keep the original PDFs to reconnect the evidence.',
   'open-session': 'Open a saved review backup as a local copy.',
 }));

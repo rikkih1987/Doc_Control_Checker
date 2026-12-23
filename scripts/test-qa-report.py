@@ -106,6 +106,7 @@ with TemporaryDirectory() as folder,sync_playwright() as p:
     expect(preview.locator('#metric-passed')).to_have_text('1')
     csv=download(app,app.locator('#export-csv'),folder)
     assert csv.suffix=='.csv' and 'A-001' in csv.read_text(encoding='utf-8-sig')
+    app.locator('#open-review-recovery').click()
     backup=download(app,app.locator('#save-session'),folder)
     cold=browser.new_page(accept_downloads=True)
     cold.on('dialog',lambda d:d.accept())
