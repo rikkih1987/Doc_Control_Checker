@@ -56,7 +56,7 @@ export async function latestPublication(project) {
         throw new Error('A published profile could not be verified: '+f.name);
       candidates.push({...entry,hash:f.hash});
     }
-    if (candidates.length>1) throw new Error('Two profiles were published at the same version. Ask the project lead to resolve the conflicting publications.');
+    if (candidates.length>1) throw new Error('Two profiles were published at the same version. Resolve the conflicting publications with your review team.');
     if (candidates.length) return candidates[0];
   }
   return null;

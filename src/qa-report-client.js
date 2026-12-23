@@ -6,7 +6,7 @@
   $('qa-data').remove();
   const e=value=>String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const states={fail:['✕','Failed'],pass:['✓','Passed'],warning:['!','Warning'],exception:['↳','Exception'],unchecked:['–','Not checked']};
-  const labels={approve:'Exception approved',reject:'QA rejected',return:'Returned to lead',ignore:'Warning skipped'};
+  const labels={approve:'Exception approved',reject:'QA rejected',return:'Returned for review',ignore:'Warning skipped'};
   const num=value=>Number(value).toLocaleString('en-GB');
   const countLabel=(value,singular,plural=singular+'s')=>num(value)+' '+(value===1?singular:plural);
   const byId=new Map(report.rows.map(row=>[row.id,row]));
@@ -70,7 +70,7 @@
   if(coverage.expectedMissing.length)coverageDetails.push('<p><strong>Expected PDFs not received</strong></p><ul class="check-list">'+coverage.expectedMissing.map(x=>'<li>'+e(x)+'</li>').join('')+'</ul>');
   if(coverage.priorMissing.length)coverageDetails.push('<p><strong>Previous register entries not found in this set</strong></p><ul class="check-list">'+coverage.priorMissing.map(x=>'<li>'+e(x.number)+' · '+e(x.title)+'</li>').join('')+'</ul>');
   if(coverage.items.length)coverageDetails.push('<ul class="check-list">'+coverage.items.map(x=>'<li>'+[x.excluded?'Excluded':x.stage,x.file,x.page?'Page '+x.page:'',x.reason,x.note].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul>');
-  if(report.audit?.length)coverageDetails.push('<details class="audit"><summary>Shared pack history</summary><ul class="check-list">'+
+  if(report.audit?.length)coverageDetails.push('<details class="audit"><summary>Submission and correction history</summary><ul class="check-list">'+
     report.audit.map(item=>'<li>'+[date(item.at),item.actor,item.kind,item.reason].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>');
   $('coverage-content').innerHTML=coverageDetails.join('');
   if(report.shared)$('report-footer').textContent=[report.shared.status,(report.shared.submission?'Submission ':'Shared pack ')+report.shared.pack,

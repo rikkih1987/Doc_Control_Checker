@@ -9,7 +9,7 @@ const defaults = Object.freeze({ query: '', state: 'attention', severity: '', re
 const reviewFilterLabels = { query: 'Search', state: 'Decision', severity: 'Severity', revision: 'Revision',
   template: 'Title block layout', discipline: 'Discipline', package: 'Drawing package', drawingStatus: 'Drawing status' };
 const storageKey = 'dcw.review.preferences.v1';
-const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', open: 'Open', reject: 'Rejected', approve: 'Approved', ignore: 'Ignored', return: 'Returned to lead' };
+const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', open: 'Open', reject: 'Rejected', approve: 'Approved', ignore: 'Ignored', return: 'Returned for review' };
 
 export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy, getExportBusy = getBusy,
   getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, startQueue, moveQueue, repaint, message,

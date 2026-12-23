@@ -128,7 +128,7 @@ export function openDrawingManager({ pickers, feedback, read, preview, edit, rem
     const { rows, packages, configuredPackages = [], shared, canReset, singlePage } = read.snapshot();
     const busy = read.busy();
     updateProgress();
-    notice.textContent = shared ? 'This shared drawing set is locked. Select the original PDFs to reconnect them without changing the published list.' :
+    notice.textContent = shared ? 'Select the current PDFs to reconnect their exact versions. To replace a drawing, use Upload corrected drawings from Add PDFs or Review.' :
       (singlePage ? 'One drawing per PDF is required. Multi-page PDFs are skipped.' : 'Package assignment is optional and does not affect drawing checks.');
     batch.hidden = shared;
     resetIntake.hidden = !canReset;

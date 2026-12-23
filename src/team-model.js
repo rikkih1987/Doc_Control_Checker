@@ -4,17 +4,20 @@ export const maxProfileTeam = 101;
 export const personKey = name => String(name ?? '').normalize('NFKC').trim().toLowerCase();
 export const validatePerson = name => !name || name.length > 80 || /[\x00-\x1f\x7f]/.test(name)
   ? 'Enter a name of 1–80 characters without line breaks.' : '';
-export const roleLabel = role => role === leadRole ? 'Lead reviewer' : 'Reviewer';
+export const roleLabel = () => 'Reviewer';
+// Historic lead roles are retained in immutable review records, but new actions use the same permissions.
+export const equalReviewerPermissions = 'equal-reviewers';
+export const canReview = (team, id) => Boolean(id && team?.some(person => person.id === id && person.active));
 export const canLead = (team, id) => Boolean(id && team?.some(person => person.id === id && person.active && person.role === leadRole));
 const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 90 && id.trim() === id && !/[\x00-\x1f\x7f]/.test(id);
 
 export function normaliseProfileTeam(value) {
   if (Array.isArray(value?.members)) return value.members
     .filter(person => validId(person?.id) && typeof person.name === 'string' && !validatePerson(person.name.trim()))
-    .map(({id,name,role}) => ({id,name:name.trim(),role:role === leadRole ? leadRole : reviewerRole,active:true}))
+    .map(({id,name,role}) => ({id,name:name.trim(),role:reviewerRole,active:true}))
     .slice(0,maxProfileTeam);
   const lead = String(value?.lead ?? '').trim().slice(0,80);
-  const legacy = [...(validatePerson(lead) ? [] : [{id:lead,name:lead,role:leadRole,active:true}])];
+  const legacy = [...(validatePerson(lead) ? [] : [{id:lead,name:lead,role:reviewerRole,active:true}])];
   for (const raw of Array.isArray(value?.reviewers) ? value.reviewers : []) {
     if (typeof raw !== 'string') continue;
     const name = raw.trim().slice(0,80);
@@ -23,7 +26,7 @@ export function normaliseProfileTeam(value) {
   return legacy.slice(0,maxProfileTeam);
 }
 
-export function validateTeam(team, {requireLead = false} = {}) {
+export function validateTeam(team, {requireLead = false, requireActive = false} = {}) {
   if (!Array.isArray(team) || team.length > maxProfileTeam) {
     throw new Error(`Use at most ${maxProfileTeam} team members per profile or shared review.`);
   }
@@ -34,6 +37,9 @@ export function validateTeam(team, {requireLead = false} = {}) {
   if (new Set(team.map(person => personKey(person.name))).size !== team.length ||
       new Set(team.map(person => person.id)).size !== team.length) {
     throw new Error('Use distinct names for the people on this team.');
+  }
+  if (requireActive && !team.some(person => person.active)) {
+    throw new Error('Keep at least one active reviewer.');
   }
   if (requireLead && !team.some(person => person.active && person.role === leadRole)) {
     throw new Error('Keep at least one active Lead reviewer.');

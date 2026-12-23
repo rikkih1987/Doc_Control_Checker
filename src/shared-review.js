@@ -1,7 +1,9 @@
-import { canLead, leadRole, reviewerRole, validateTeam } from './team-model.js';
+import {deriveReplacementSnapshot} from './drawing-replacements.js';
+import { canLead, canReview, equalReviewerPermissions, leadRole, reviewerRole, validateTeam } from './team-model.js';
 const format = 1;
 const packPrefix = 'DCW-pack-';
 const eventPrefix = 'decision-';
+const replacementPrefix = 'replacement-';
 const journalName = 'DC Wizard changes';
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const readCache = new WeakMap();
@@ -44,8 +46,10 @@ function validatePack(pack) {
     throw new Error('The shared folder has an invalid or unsupported shared review.');
   }
   const roster = initialTeam(pack);
-  validateTeam(roster,{requireLead:true});
-  if (!canLead(roster,pack.lead)) throw new Error('The published review does not name a valid publishing lead.');
+  if (pack.permissions !== undefined && pack.permissions !== equalReviewerPermissions) throw new Error('Unsupported shared review permissions.');
+  const equal = pack.permissions === equalReviewerPermissions;
+  validateTeam(roster,equal ? {requireActive:true} : {requireLead:true});
+  if (!(equal ? canReview(roster,pack.publisher ?? pack.lead) : canLead(roster,pack.lead))) throw new Error('The published review does not name a valid publishing reviewer.');
   const members = roster.filter(person => person.active).map(person => person.id);
   const sheets = validSnapshot(pack.snapshot);
   for (const [sheet, reviewer] of Object.entries(pack.assignments)) {
@@ -68,28 +72,32 @@ function initialTeam(pack) {
   return pack.team ?? [pack.lead, ...pack.reviewers].map(id => ({id,name:id,active:true,role:id === pack.lead ? leadRole : reviewerRole}));
 }
 
-// Older shared reviews used one fixed lead. Preserve the historical roles on
-// records written before project teams could contain more than one lead.
-const roleTeam = (team, pack) => Array.isArray(team) ? team.map(person => person && ({
-  ...person, role:person.role ?? (person.id === pack.lead ? leadRole : reviewerRole),
+// Older journals are evaluated with their original permissions so a held
+// legacy action is never silently promoted. New records identify equal permissions.
+const equalAction = (pack,event) => pack.permissions === equalReviewerPermissions || event.permissions === equalReviewerPermissions;
+const memberCanManage = (pack,event,roster) => (equalAction(pack,event) ? canReview : canLead)(roster,event.actor);
+const roleTeam = (team, pack, equal = false) => Array.isArray(team) ? team.map(person => person && ({
+  ...person, role:equal && (person.role === undefined || [leadRole,reviewerRole].includes(person.role)) ? reviewerRole :
+    person.role ?? (person.id === pack.lead ? leadRole : reviewerRole),
 })) : team;
-function validTeam(team) {
-  try { validateTeam(team,{requireLead:true}); return true; } catch { return false; }
+function validTeam(team,equal) {
+  try { validateTeam(team,equal ? {requireActive:true} : {requireLead:true}); return true; } catch { return false; }
 }
 function validateEvent(pack, context, event) {
   if (event?.type !== 'dcw-shared-review-event' || event.format !== format || !identifier(event.id) ||
       !kinds.has(event.kind) || !limit(event.at, 40) || !Number.isFinite(Date.parse(event.at))) return 'Invalid event format.';
   if (event.packId !== pack.id || event.packVersion !== pack.version) return 'The action refers to a different drawing set version.';
   if (event.teamBasis !== undefined && event.teamBasis !== null && !identifier(event.teamBasis)) return 'Invalid team change reference.';
-  const isLead = canLead(context.roster,event.actor);
+  if (event.permissions !== undefined && event.permissions !== equalReviewerPermissions) return 'Unsupported review permissions.';
+  const canManage = memberCanManage(pack,event,context.roster);
   if (event.kind === 'dismiss') {
-    return isLead && event.basis === null && event.resolve === undefined &&
+    return canManage && event.basis === null && event.resolve === undefined &&
       (event.sheetKey === '' || context.sheets.has(event.sheetKey)) && identifier(event.heldEventId) &&
       event.heldEventId !== event.id && limit(event.reason, 1000) ? '' : 'Invalid held-action dismissal.';
   }
   if (event.kind === 'team') {
-    return isLead && event.sheetKey === '' && (event.basis === null || identifier(event.basis)) &&
-      validTeam(roleTeam(event.team,pack)) && Array.isArray(event.seenReviewEvents) && event.seenReviewEvents.every(identifier) &&
+    return canManage && event.sheetKey === '' && (event.basis === null || identifier(event.basis)) &&
+      validTeam(roleTeam(event.team,pack,equalAction(pack,event)),equalAction(pack,event)) && Array.isArray(event.seenReviewEvents) && event.seenReviewEvents.every(identifier) &&
       (event.resolve === undefined || (event.basis === null && Array.isArray(event.resolve) && event.resolve.length >= 2 &&
         event.resolve.length <= 1000 && event.resolve.every(identifier) && new Set(event.resolve).size === event.resolve.length)) ? '' : 'Invalid team change.';
   }
@@ -97,11 +105,11 @@ function validateEvent(pack, context, event) {
   if (!context.sheets.has(event.sheetKey)) return 'The drawing is no longer part of this drawing set.';
   if (!context.members.includes(event.actor)) return 'The reviewer is not on the shared review roster.';
   if (event.basis !== null && !identifier(event.basis)) return 'Invalid previous decision reference.';
-  if (event.resolve !== undefined && (!isLead || event.basis !== null ||
+  if (event.resolve !== undefined && (!canManage || event.basis !== null ||
       !Array.isArray(event.resolve) || event.resolve.length < 2 || event.resolve.length > 1000 ||
       !event.resolve.every(identifier) || new Set(event.resolve).size !== event.resolve.length)) return 'Invalid conflict resolution.';
   if (event.kind === 'assign') {
-    if (!isLead || event.assignee !== '' && !context.members.includes(event.assignee)) return 'Invalid assignment.';
+    if (!canManage || event.assignee !== '' && !context.members.includes(event.assignee)) return 'Invalid assignment.';
     if (event.seenReviewEvents !== undefined && (!Array.isArray(event.seenReviewEvents) ||
       !event.seenReviewEvents.every(identifier))) return 'Invalid reassignment history.';
     return '';
@@ -201,13 +209,13 @@ export function deriveSharedReview(pack, events) {
       held.push({event,reason:'Invalid team change reference.'});
       return [];
     }
-    const team = roleTeam(event.team,pack);
+    const team = roleTeam(event.team,pack,equalAction(pack,event));
     return [{...event,team}];
   });
   const {accepted: teamEvents, tips: teamTips} = component(pendingTeam, held, (event, accepted) => {
     const parent = event.resolve ? commonHead(event.resolve.map(id => accepted.get(id)),accepted) : accepted.get(event.basis);
-    // Normal edits must come from a lead on their parent roster. A resolution
-    // comes from a lead on the last agreed roster, not one created by a fork.
+    // Edits must come from the parent roster under the action's permissions.
+    // A resolution comes from the last agreed roster, not one created by a fork.
     if (event.teamBasis !== undefined && event.teamBasis !== (parent?.id ?? null)) return 'Invalid team change reference.';
     return validateEvent(pack,{...context,roster:parent?.team ?? originalTeam},event);
   });
@@ -240,13 +248,13 @@ export function deriveSharedReview(pack, events) {
     const active = new Map(update.team.filter(person => person.active).map(person => [person.id,person.role]));
     const seen = new Set(update.seenReviewEvents);
     for (const person of former.filter(person => person.active)) {
-      const blocked = !active.has(person.id) ? 'inactive' : person.role === leadRole && active.get(person.id) !== leadRole ? 'demoted' : '';
+      const blocked = !active.has(person.id) ? 'inactive' : !equalAction(pack,update) && person.role === leadRole && active.get(person.id) !== leadRole ? 'demoted' : '';
       if (!blocked) continue;
       if (!fencesByMember.has(person.id)) fencesByMember.set(person.id, []);
       fencesByMember.get(person.id).push({id:update.id,seen,blocked});
     }
   }
-  const eventLeads = new Set();
+  const eventManagers = new Set();
   valid = valid.filter(event => {
     if (event.kind === 'team') return false;
     const basis = event.teamBasis ?? null;
@@ -254,15 +262,15 @@ export function deriveSharedReview(pack, events) {
     if (!roster) { held.push({event,reason:'The team record for this action could not be found.'}); return false; }
     const error = validateEvent(pack, {...context, roster,members:roster.filter(person => person.active).map(person => person.id)}, event);
     if (error) { held.push({event,reason:error}); return false; }
-    const lead = canLead(roster,event.actor);
+    const manager = memberCanManage(pack,event,roster);
     const fence = (fencesByMember.get(event.actor) ?? []).find(item =>
-      (item.blocked === 'inactive' || lead) && !item.seen.has(event.id) && !onBranch(basis,item.id));
+      (item.blocked === 'inactive' || !equalAction(pack,event) && manager) && !item.seen.has(event.id) && !onBranch(basis,item.id));
     if (fence) {
       held.push({event,reason:fence.blocked === 'inactive' ? 'This change was not visible when the reviewer was made inactive.' :
         'This lead change was not visible when the reviewer’s role changed.'});
       return false;
     }
-    if (lead) eventLeads.add(event.id);
+    if (manager) eventManagers.add(event.id);
     if (event.kind === 'dismiss') {
       const target = targetRecords.get(event.heldEventId);
       const targetSheet = context.sheets.has(target?.sheetKey) ? target.sheetKey : '';
@@ -308,7 +316,23 @@ export function deriveSharedReview(pack, events) {
   for (const group of scopeGroups(valid.filter(event => event.kind === 'assign'))) put(group, assignmentEvents, true);
   const actionable = valid.filter(event => {
     if (event.kind === 'assign') return false;
-    if (eventLeads.has(event.id)) return true;
+    if (eventManagers.has(event.id)) {
+      if (!equalAction(pack,event)) return true; // Original legacy lead behaviour.
+      const assignment = event.assignmentBasis ? eligibleAssignmentEvents.get(event.assignmentBasis) : null;
+      if (event.assignmentBasis && assignment?.sheetKey !== event.sheetKey) {
+        held.push({event,reason:'The recorded drawing assignment could not be found.'});
+        return false;
+      }
+      // No reviewer needs an assignment to act, but a concurrent reassignment
+      // still fences unseen changes and a contested assignment must be resolved.
+      const fences = handoffFences.get(fenceKey(event.sheetKey,event.assignmentBasis)) ?? [];
+      if (contestedAssignments.has(event.sheetKey) || fences.some(seen=>!seen.has(event.id))) {
+        held.push({event,reason:contestedAssignments.has(event.sheetKey) ?
+          'The drawing assignment has conflicting changes.' : 'The change was not visible when this drawing was reassigned.'});
+        return false;
+      }
+      return true;
+    }
     const assigned = event.assignmentBasis ? eligibleAssignmentEvents.get(event.assignmentBasis) : null;
     const hasAssignment = event.assignmentBasis ?
       assigned?.sheetKey === event.sheetKey && assigned.assignee === event.actor : pack.assignments[event.sheetKey] === event.actor;
@@ -326,7 +350,7 @@ export function deriveSharedReview(pack, events) {
     const kind = scopeOf(group[0].kind);
     put(group, kind === 'correction' ? corrections : kind === 'confirm' ? confirmations : decisions);
   }
-  return { assignments, assignmentEvents, decisions, corrections, confirmations, conflicts, team, teamHead,
+  return { assignments, assignmentEvents, decisions, corrections, confirmations, conflicts, team, teamHead, acceptedTeamEvents:teamEvents,
     dismissals, held: held.filter(({ event }) => !own(dismissals, event?.id)) };
 }
 
@@ -350,7 +374,7 @@ async function readEntry(name, handle, file) {
   const raw = await file.text();
   try { return JSON.parse(raw); }
   catch {
-    const error = new Error(`“${name}” is not readable as a complete review record. Retry sync; if it persists, ask the lead to inspect the shared folder.`);
+    const error = new Error(`“${name}” is not readable as a complete review record. Retry sync; if it persists, ask a reviewer to inspect the shared folder.`);
     error.incompleteWrite = true;
     throw error;
   }
@@ -380,13 +404,16 @@ async function writeNewFile(folder, name, data) {
   }
 }
 
-export async function publishSharedReview(folder, { snapshot, lead, reviewers = [], team, assignments = {}, version = 1 }) {
+export async function publishSharedReview(folder, { snapshot, publisher, lead = publisher, reviewers = [], team, assignments = {}, version = 1 }) {
   if (!folder) throw new Error('Choose a shared project folder first.');
+  publisher = cleanName(publisher ?? lead);
+  const members = roleTeam(team ?? [publisher,...reviewers.map(cleanName)].map(id=>({id,name:id,active:true})),{lead:publisher},true);
   const pack = {
     type: 'dcw-shared-review-pack', format, id: globalThis.crypto.randomUUID(), version,
-    createdAt: new Date().toISOString(), snapshot,
-    lead: cleanName(lead), reviewers: team ? team.filter(person => person.id !== lead).map(person => person.id) : reviewers.map(cleanName),
-    ...(team ? {team} : {}), assignments: { ...assignments },
+    permissions:equalReviewerPermissions, createdAt: new Date().toISOString(), snapshot,
+    // Keep the existing schema fields for old readers/audit; this is the publisher identity, not a privileged role.
+    publisher, lead:publisher, reviewers:members.filter(person=>person.id!==publisher).map(person=>person.id),
+    team:members, assignments: { ...assignments },
   };
   validatePack(pack);
   if ((await entries(folder, packPrefix)).length) throw new Error('This folder already contains a shared review. Open it or choose a separate folder for a new one.');
@@ -413,7 +440,7 @@ async function readSharedReviewOnce(folder, verify) {
   const started = Date.now(), cache = readCache.get(folder);
   const packs = await entries(folder, packPrefix);
   if (!packs.length) throw new Error('No DC Wizard shared review was found in this folder.');
-  if (packs.length !== 1) throw new Error('Multiple shared reviews are present in this folder. Ask the lead which drawing set to open.');
+  if (packs.length !== 1) throw new Error('Multiple shared reviews are present in this folder. Confirm which drawing set to open.');
   const [packName, packHandle] = packs[0];
   const packFile = await packHandle.getFile();
   let pack;
@@ -424,15 +451,15 @@ async function readSharedReviewOnce(folder, verify) {
     validatePack(pack);
     if (packName !== `${packPrefix}${pack.id}.json`) throw new Error('The shared review filename does not match its drawing set identifier.');
     if (cache?.packName === packName && JSON.stringify(cache.pack) !== JSON.stringify(pack)) {
-      throw new Error('The shared drawing set was edited in place. Ask the lead to publish the revision in a new folder.');
+      throw new Error('The shared drawing set was edited in place. Restore the original immutable review file before continuing.');
     }
   }
   const journal = await folder.getDirectoryHandle(journalName);
-  const files = await entries(journal, eventPrefix);
+  const files = [...await entries(journal,eventPrefix),...await entries(journal,replacementPrefix)];
   const currentNames = new Set(files.map(([name]) => name));
   const prior = cache?.packName === packName ? cache.records : new Map();
   if ([...prior.keys()].some(name => !currentNames.has(name))) {
-    throw new Error('A previously synced decision file is missing. Ask the lead to check the shared folder before continuing.');
+    throw new Error('A previously synced decision file is missing. Check the shared folder before continuing.');
   }
   const records = new Map(prior);
   const queue = verify ? files : files.filter(([name]) => !prior.has(name));
@@ -441,15 +468,54 @@ async function readSharedReviewOnce(folder, verify) {
   for (let i = 0; i < queue.length; i += 24) {
     for (const [name, event] of await Promise.all(queue.slice(i, i + 24).map(async ([name, handle]) => {
       const event = await readEntry(name, handle);
-      if (name !== `${eventPrefix}${event?.id}.json`) throw new Error(`Shared record “${name}” has a mismatched identifier.`);
+      const prefix=name.startsWith(replacementPrefix)?replacementPrefix:eventPrefix;
+      if (name !== `${prefix}${event?.id}.json`) throw new Error(`Shared record “${name}” has a mismatched identifier.`);
       if (prior.has(name) && JSON.stringify(prior.get(name)) !== JSON.stringify(event)) {
-        throw new Error(`Shared record “${name}” was edited outside DC Wizard. Ask the lead to check the shared folder before continuing.`);
+        throw new Error(`Shared record “${name}” was edited outside DC Wizard. Check the shared folder before continuing.`);
       }
       return [name, event];
     }))) records.set(name, event);
   }
-  const events = [...records.values()].sort((a, b) => compare(a.id, b.id));
-  const state = { folder, pack, events, ...deriveSharedReview(pack, events), lastSyncedAt: new Date().toISOString() };
+  const events = [...records].filter(([name])=>name.startsWith(eventPrefix)).map(([,event])=>event).sort((a,b)=>compare(a.id,b.id));
+  const replacements=[...records].filter(([name])=>name.startsWith(replacementPrefix)).map(([,record])=>record);
+  const knownPeople=new Set([...initialTeam(pack),...events.filter(event=>event.kind==='team').flatMap(event=>Array.isArray(event.team)?event.team:[])].map(person=>person?.id));
+  if(replacements.some(record=>record?.packId!==pack.id||!identifier(record.id)||!knownPeople.has(record.actor)))throw new Error('A correction record does not belong to this drawing set.');
+  const amended=deriveReplacementSnapshot(pack.snapshot,replacements);
+  if(amended.invalid.length)throw new Error('A corrected drawing record is invalid. Check the shared folder before continuing.');
+  const historical={...pack,snapshot:amended.historicalSnapshot};
+  const derived=deriveSharedReview(historical,events);
+  for(const record of replacements){
+    const roster=record.teamBasis?derived.acceptedTeamEvents.get(record.teamBasis)?.team:initialTeam(pack);
+    if(!canReview(roster,record.actor))throw new Error('A correction record has no valid active reviewer on its recorded team. Check the shared folder.');
+  }
+  const activeKeys=new Set(amended.snapshot.rows.map(sharedSheetKey));
+  const retiredKeys=new Set(amended.historicalSnapshot.rows.map(sharedSheetKey).filter(key=>!activeKeys.has(key)));
+  // Preserve the assignment across a replacement, but never a review decision.
+  for(const [key,ancestors] of amended.lineage){
+    const active=JSON.stringify([key,1]);
+    if(!derived.assignmentEvents[active]&&!derived.assignments[active]){
+      for(const ancestor of [...ancestors].reverse()){
+        const old=JSON.stringify([ancestor,1]);
+        if(derived.assignmentEvents[old]||derived.assignments[old]){
+          const person=derived.assignments[old];
+          if(person&&derived.team.some(member=>member.id===person&&member.active))derived.assignments[active]=person;
+          break;
+        }
+      }
+    }
+  }
+  for(const map of [derived.assignments,derived.assignmentEvents,derived.decisions,derived.corrections,derived.confirmations]){
+    for(const [key,value] of Object.entries(map)){
+      const sheet=typeof value==='string'?key:value.sheetKey;
+      if(retiredKeys.has(sheet))delete map[key];
+    }
+  }
+  derived.conflicts=derived.conflicts.filter(item=>!retiredKeys.has(item.sheetKey));
+  derived.held=derived.held.filter(item=>!retiredKeys.has(item.event?.sheetKey));
+  for(const conflict of amended.conflicts)derived.conflicts.push({kind:'replacement',key:conflict.fromKey,sheetKey:JSON.stringify([conflict.fromKey,1]),events:conflict.records});
+  const state={folder,pack:{...pack,snapshot:amended.snapshot,assignments:Object.fromEntries(Object.entries(pack.assignments).filter(([key])=>activeKeys.has(key)))},events,...derived,
+    replacements:amended.records,replacementHeads:amended.heads,replacementConflicts:amended.conflicts,
+    lastSyncedAt:new Date().toISOString()};
   if (!cache || started >= cache.started) {
     const newest = readCache.get(folder);
     if (!newest || started >= newest.started) readCache.set(folder, { started, packName, packFile, pack, records });
@@ -469,12 +535,11 @@ function prepareEvent(current, expectedPack, action, context, seenByDrawing) {
   }
   const actor = current.team.find(person => person.id === cleanName(action.actor) && person.active);
   if (!actor) throw new Error('This reviewer is inactive. Refresh and choose an active team member.');
-  const isLead = canLead(current.team,actor.id);
   if (action.kind !== 'team' && current.conflicts.some(item => item.kind === 'team')) {
-    throw new Error('A Lead reviewer must resolve conflicting team changes before other actions can be saved.');
+    throw new Error('An active reviewer must resolve conflicting team changes before other actions can be saved.');
   }
   const event = {
-    type: 'dcw-shared-review-event', format, id: globalThis.crypto.randomUUID(), packId: pack.id, packVersion: pack.version,
+    type: 'dcw-shared-review-event', format, permissions:equalReviewerPermissions, id: globalThis.crypto.randomUUID(), packId: pack.id, packVersion: pack.version,
     at: new Date().toISOString(), kind: action.kind, actor: cleanName(action.actor), sheetKey: action.sheetKey,
     basis: action.basis ?? null, actorName:actor.name, ...(current.teamHead ? {teamBasis:current.teamHead.id} : {}),
   };
@@ -484,16 +549,16 @@ function prepareEvent(current, expectedPack, action, context, seenByDrawing) {
     const competing = current.conflicts.find(item => item.kind === 'team');
     if (competing ? JSON.stringify(event.resolve) !== JSON.stringify(competing.events.map(item => item.id).sort(compare)) :
         event.resolve !== undefined || event.basis !== (current.teamHead?.id ?? null)) throw new Error(advanceError);
-    event.team = roleTeam(action.team,pack);
-    validateTeam(event.team,{requireLead:true});
+    event.team = roleTeam(action.team,pack,true);
+    validateTeam(event.team,{requireActive:true});
     const supplied = new Set(event.team.map(person => person.id));
     if (!competing && current.team.some(person => !supplied.has(person.id))) {
       throw new Error('Set a reviewer inactive instead of removing them. This keeps their history.');
     }
     const active = new Map(event.team.filter(person => person.active).map(person => [person.id,person.role]));
     const inactive = new Set((competing?.events.flatMap(item => item.team) ?? current.team)
-      .filter(person => person.active && (!active.has(person.id) || person.role === leadRole && active.get(person.id) !== leadRole)).map(person => person.id));
-    event.seenReviewEvents = current.events.filter(item => inactive.has(item.actor) && identifier(item.id)).map(item => item.id);
+      .filter(person => person.active && !active.has(person.id)).map(person => person.id));
+    event.seenReviewEvents = [...current.events,...(current.replacements??[])].filter(item => inactive.has(item.actor) && identifier(item.id)).map(item => item.id);
   } else if (event.kind === 'assign') {
     event.assignee = cleanName(action.assignee);
     event.assigneeName = current.team.find(person => person.id === event.assignee)?.name ?? '';
@@ -507,11 +572,8 @@ function prepareEvent(current, expectedPack, action, context, seenByDrawing) {
   } else {
     const latestAssignment = current.assignmentEvents[event.sheetKey]?.id ?? null;
     event.assignmentBasis = own(action, 'assignmentBasis') ? action.assignmentBasis : latestAssignment;
-    if (event.assignmentBasis !== latestAssignment || current.conflicts.some(item => item.kind === 'assign' && item.sheetKey === event.sheetKey) && !isLead) {
+    if (event.assignmentBasis !== latestAssignment || current.conflicts.some(item => item.kind === 'assign' && item.sheetKey === event.sheetKey)) {
       throw new Error('This drawing’s assignment changed. Refresh the shared review before saving.');
-    }
-    if (!isLead && current.assignments[event.sheetKey] !== event.actor) {
-      throw new Error('This drawing is no longer assigned to you. Refresh your queue or ask the lead.');
     }
     if (event.kind === 'confirm') {
       event.confirmed = action.confirmed;
@@ -536,7 +598,7 @@ function prepareEvent(current, expectedPack, action, context, seenByDrawing) {
     kind === 'correction' ? current.corrections : kind === 'confirm' ? current.confirmations : current.decisions)[key];
   if (conflict) {
     if (JSON.stringify(event.resolve) !== JSON.stringify(conflict.events.map(item => item.id).sort(compare))) {
-      throw new Error('Conflicting actions are on hold. Ask the lead to resolve them before saving.');
+      throw new Error('Conflicting actions are on hold. Resolve them before saving.');
     }
   } else if (event.resolve !== undefined || event.basis !== (head?.id ?? null)) throw new Error(advanceError);
   return event;
@@ -579,4 +641,32 @@ export async function writeSharedReviewEvents(folder, expectedPack, actions) {
 
 export async function writeSharedReviewEvent(folder, expectedPack, action) {
   return (await writeSharedReviewEvents(folder, expectedPack, [action]))[0];
+}
+
+export async function writeSharedReplacements(folder, expectedPack, actorId, drafts) {
+  if(!drafts.length||drafts.length>5000)throw new Error('Choose between 1 and 5,000 corrected PDFs.');
+  const current=await readSharedReview(folder,{verify:true});
+  if(current.pack.id!==expectedPack.id||current.pack.version!==expectedPack.version)throw new Error('The shared review changed. Reopen it before replacing drawings.');
+  const actor=current.team.find(person=>person.id===actorId&&person.active);
+  if(!actor)throw new Error('Choose an active reviewer before replacing drawings.');
+  if(current.conflicts.some(item=>item.kind==='team'))throw new Error('Resolve team conflicts before replacing drawings.');
+  if(new Set(drafts.map(record=>record.fromKey)).size!==drafts.length)throw new Error('Two updated PDFs target the same drawing.');
+  const active=new Map(current.pack.snapshot.inputs.map(input=>[input.key,input]));
+  const records=drafts.map(draft=>{
+    const source=active.get(draft.fromKey);
+    if(!source||source.hash!==draft.fromHash)throw new Error('A drawing was already replaced. Refresh and match the updated PDFs again.');
+    const heads=current.replacementHeads.get(source.key)??[];
+    const expected=heads.length>1?heads.map(record=>record.id).sort():[];
+    if(JSON.stringify(expected)!==JSON.stringify(draft.resolves??[]))throw new Error('A competing correction changed. Refresh before resolving it.');
+    return {...draft,actor:actor.id,actorName:actor.name,packId:current.pack.id,teamBasis:current.teamHead?.id??null};
+  });
+  // Validate all candidate records before writing anything.
+  if(deriveReplacementSnapshot(current.pack.snapshot,records.map(r=>({...r,resolves:[]}))).invalid.length)throw new Error('Invalid corrected PDF or extraction record.');
+  const journal=await folder.getDirectoryHandle(journalName);
+  const saved=[];
+  for(const record of records){
+    try{await writeNewFile(journal,`${replacementPrefix}${record.id}.json`,record);saved.push(record);}
+    catch(error){throw Object.assign(new Error(saved.length+' of '+records.length+' corrections saved. Refresh to confirm before retrying. '+error.message),{saved});}
+  }
+  return saved;
 }

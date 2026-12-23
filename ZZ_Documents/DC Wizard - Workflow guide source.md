@@ -163,44 +163,56 @@ Compare checks the submitted drawings against the mapped reference register. It 
 > **Vandelay:** A prepared issue-register export can support membership checks. This is not a live DDI status audit or a combined PDF index check.
 
 
+# Corrected drawings
+Keep the submission intact when the design team returns corrected PDFs.
+
+1. In **Review** or **Add PDFs**, choose **Upload corrected drawings**. Pick only the revised single-sheet PDFs. Readings are prepared separately; current drawings are untouched.
+2. **Confirm the match.** A unique extracted drawing number is suggested. If there is no unique match, search for the intended drawing. Enter a reason if its number differs. Unreadable or unchanged PDFs cannot silently replace an original.
+3. **Replace & recheck.** Confirm the replacements. The latest PDF becomes active and its approvals reset. Unchanged drawings retain their reviewed status unless cross-drawing checks now find a new issue.
+4. **Check history and sync.** Use **Correction history** for previous findings, versions, reviewer and time. On shared reviews any active reviewer can upload. Put corrected PDFs where colleagues can reconnect them. If two corrections conflict, the prior version remains active until a reviewer explicitly uploads the intended correction again. No completed record is overwritten.
+
+{img corrected-drawings|Match each corrected PDF with its existing drawing before replacing it.}
+
+> **Example:** 20 of 1,500 drawings fail. Upload those 20 replacements, not the other 1,480. Review the new findings and complete the same submission when ready.
+
 # Optional: Set up the review team
 A solo project can have no team. Set up a team before publishing when more than one person will review the drawings.
 
 1. From the welcome page, choose **Review team → Manage review team**, or open **Project setup → Manage project → Team**. Add people once or use **Paste list**, then **Save team list**. Names from saved or imported profiles appear automatically. This reusable list is local to the browser.
-2. In **Projects**, choose **Edit team** on the relevant project. Set each person to **Reviewer**, **Lead reviewer**, or **Not assigned**. The same person can have a different role on another project. Select **Save project team**.
-3. Use **Save project** in Project setup to export a portable JSON with the selected names, roles and layout settings. On another laptop, import it and check **Edit team**; you do not need to enter its people again.
+2. In **Projects**, choose **Edit team** on the relevant project. Set each person to **Reviewer** or **Not assigned**. All active reviewers have the same capabilities. Select **Save project team**.
+3. Use **Save project** in Project setup to export a portable JSON with the selected reviewers and layout settings. On another laptop, import it and check **Edit team**; you do not need to enter its people again.
 4. A shared review copies the team when published. Later profile or directory edits do not silently change it. Names are self-declared and not Windows sign-in.
 
-{img directory|Reusable review team directory. Assign roles separately in each project.}
-{img team|Roles assigned specifically to the Riverside Works project.}
+{img directory|Reusable review team directory. Choose membership separately in each project.}
+{img team|Reviewers assigned specifically to the Riverside Works project.}
 
 # Optional: Publish and assign
 Use an approved shared project folder. The same folder synchronises reviews; there is no manual merge step.
 
 1. **Prepare the drawing set.** Finish extraction, resolve file skips or explicitly exclude out-of-scope files, apply the rules and enter the expected PDF list. Put the original PDFs where reviewers can reach them.
-2. **Publish once.** In **Review → Share this review**, confirm the team. Choose the lead in **Publishing as** and select **Choose folder & publish**. Pick a dedicated empty folder on the approved share. At least one active lead is required; more than one is allowed.
-3. **Assign work.** In **Assignments**, search or filter by package, select drawings, choose the reviewer, then **Assign selected**. Reassignment keeps earlier decisions. Use **Team members** in the live review to update its roster or role settings without altering the project setup.
+2. **Publish once.** In **Review → Share this review**, confirm the team. Choose your name in **Publishing as** and select **Choose folder & publish**. Pick a dedicated empty folder on the approved share. At least one active reviewer is required.
+3. **Assign work.** In **Assignments**, search or filter by package, select drawings, choose the reviewer, then **Assign selected**. Reassignment keeps earlier decisions. Use **Team members** in the live review to update its roster without altering the project setup.
 
-{img publish|Choose which Lead reviewer is publishing the session.}
-{img assign|A lead’s Assignments view, with drawings and the person assigned to each.}
+{img publish|Choose which reviewer is publishing the session.}
+{img assign|The Assignments view, with drawings and the person assigned to each.}
 
-> **What is shared:** DC Wizard saves separate change records and rereads the folder while open. **Refresh now** checks immediately. Shared-folder permissions still govern file access; role names are not authenticated.
+> **What is shared:** DC Wizard saves separate change records and rereads the folder while open. **Refresh now** checks immediately. Shared-folder permissions still govern file access; reviewer names are not authenticated.
 
 # Optional: Review and issue
-Reviewers work from their assigned queue. Any active lead can finish and export, even if the person who published the set is unavailable.
+Assignments organise the work; they do not restrict permissions. Any active reviewer can assign, approve, export and complete the submission.
 
-1. **Join.** At startup, expand **Continue a review → More review options** and select **Open shared review** (also available in the workspace), open the same folder and choose your name. If you have solo work on screen, use **Save and switch** if you need it later. From **Add PDFs → Manage drawings**, reconnect the original PDFs. The published set cannot be edited here. Reviewers see **My queue**, not the entire set.
-2. **Review and sync.** Record decisions against the PDF evidence. Check **Last synced** and use **Refresh now** after handovers or connection problems. The lead handles **Sync conflicts** and held actions; do not assume the most recent visible action won.
-3. **Verify the output.** Shared working exports are **Draft**. An active Lead can verify and download a QA report once the expected PDFs, checks, confirmations and sync are clear. For a registered submission, use **Complete submission** separately.
+1. **Join.** At startup, expand **Continue a review → More review options** and select **Open shared review** (also available in the workspace), open the same folder and choose your name. If you have solo work on screen, use **Save and switch** if you need it later. From **Add PDFs → Manage drawings**, reconnect the original PDFs. Use **Upload corrected drawings** to replace a version. **My assigned drawings** filters the list; **Show all drawings** restores the complete set.
+2. **Review and sync.** Record decisions against the PDF evidence. Check **Last synced** and use **Refresh now** after handovers or connection problems. Any active reviewer can resolve **Sync conflicts** and held actions; do not assume the most recent visible action won.
+3. **Verify the output.** Shared working exports are **Draft**. Any active reviewer can verify and download a full QA report once the expected PDFs, checks, confirmations and sync are clear. For a registered submission, use **Complete submission** separately.
 
-{img queue|A reviewer has a named My queue view and can refresh the shared folder.}
+{img queue|My assigned drawings filters the worklist; final QA covers the whole submission.}
 
-> **HDR pilot:** Use the same build on two managed Edge laptops and the actual Windows share. Open the project on laptop two, confirm roles carry across, try simultaneous saves, test reconnect/failed sync, and have a second lead finish after the publisher closes the app. Do not treat this pilot as formal sign-off.
+> **HDR pilot:** Use the same build on two managed Edge laptops and the actual Windows share. Open the project on laptop two, confirm membership carries across, try simultaneous saves, test reconnect/failed sync, and have a second reviewer finish after the publisher closes the app. Do not treat this pilot as formal sign-off.
 
 # Shared project and versioning
 The master folder is for DC Wizard records. Reference spreadsheets or online workbooks remain in their original location.
 
-1. **Publish the setup.** In Project setup, choose **Publish to project folder** and select a dedicated folder on the approved share. DC Wizard creates **Project Profile**, **Example Drawings**, **Issue Register** and **HTML Reports**. Give profile publishers and leads the required folder permissions.
+1. **Publish the setup.** In Project setup, choose **Publish to project folder** and select a dedicated folder on the approved share. DC Wizard creates **Project Profile**, **Example Drawings**, **Issue Register** and **HTML Reports**. Give profile publishers and reviewers the required folder permissions.
 2. **Open the latest.** Select **Open shared project** or a shared recent project. Choose **Start a new submission** and add only that submission’s PDFs. Reconnect the reference register through the existing Compare workflow. Set expected filenames before completion.
 3. **Keep a review pinned.** **Check for newer project setup** checks the shared folder. Updating an in-progress solo review clears results and decisions, but keeps connected PDFs. For a shared review use a new published review to adopt changes. Save a backup before switching. Completed records keep their original project and standards versions.
 4. **Reconnect if needed.** Reopen the project folder or select it when asked. An unavailable folder is not a verified latest version. If the setup example is missing, choose a replacement PDF in Project setup and republish.
@@ -212,7 +224,7 @@ A draft report can be exported at any point. A completed submission is a separat
 
 1. **Clear blockers.** Check every expected PDF, reconnect the sources, resolve failures by correcting and rechecking the drawings, and mark them reviewed. Approving a blocking exception does not turn it into a pass for submission completion.
 2. **Verify required Compare.** If required, every submitted drawing must match. Reselect the current local/network register or let DC Wizard re-read the connected direct link. Changed required data blocks completion. For a shared review, load the register before publishing; if it changes, update and republish the review. Optional Compare does not block; the QA report records whether you ran it and any differences found.
-3. **Record it.** In Review choose **Complete submission**, confirm the name/package, purpose and reviewer, and select **Save QA completion**. In a shared review this requires an active Lead. DC Wizard verifies the saved report and submission record. Retry if saving is interrupted. **QA complete** does not mean drawings were issued.
+3. **Record it.** In Review choose **Complete submission**, confirm the name/package, purpose and reviewer, and select **Save QA completion**. In a shared review any active reviewer can complete. DC Wizard verifies the saved report and submission record. Retry if saving is interrupted. **QA complete** does not mean drawings were issued.
 
 {img complete-submission|The completion dialogue checks the submission details and the reference file without changing the source register.}
 

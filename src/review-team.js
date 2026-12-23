@@ -1,5 +1,5 @@
 import { action, createManagementDialog, el, group, openListDialog } from './list-dialog.js';
-import { leadRole, maxProfileTeam, normaliseProfileTeam, personKey, reviewerRole, roleLabel, validatePerson, validateTeam } from './team-model.js';
+import { leadRole, maxProfileTeam, normaliseProfileTeam, personKey, reviewerRole, validatePerson, validateTeam } from './team-model.js';
 
 export { personKey, validatePerson };
 const newMemberId = () => {
@@ -10,15 +10,15 @@ const newMemberId = () => {
 };
 export function normaliseRoster(value) {
   const team = normaliseProfileTeam(value);
-  return {lead:team.find(person => person.role === leadRole)?.name ?? '',
-    reviewers:team.filter(person => person.role === reviewerRole).map(person => person.name)};
+  const oldLead = Array.isArray(value?.members) ? value.members.find(person => person.role === leadRole)?.name : value?.lead;
+  const lead = team.find(person => personKey(person.name) === personKey(oldLead))?.name ?? '';
+  return {lead, reviewers:team.filter(person => person.name !== lead).map(person => person.name)};
 }
 
-function selectRole(member, change, {unassigned = false} = {}) {
+function selectRole(member, change) {
   const select = el('select');
-  select.setAttribute('aria-label', `Role for ${member.name}`);
-  if (unassigned) select.append(new Option('Not assigned',''));
-  select.append(new Option('Reviewer',reviewerRole),new Option('Lead reviewer',leadRole));
+  select.setAttribute('aria-label', `Membership for ${member.name}`);
+  select.append(new Option('Not assigned',''),new Option('Reviewer',reviewerRole));
   select.value = member.role ?? '';
   select.addEventListener('change', () => change(select.value));
   return select;
@@ -27,7 +27,7 @@ function selectRole(member, change, {unassigned = false} = {}) {
 export function editTeamDirectory(directory, onSave, onClose) {
   return openListDialog({
     id:'team-directory-dialog', title:'Manage review team',
-    description:'Reusable team directory stored in this browser. Add, rename or archive people here; assign Reviewer or Lead reviewer roles in each project using Edit team.',
+    description:'Reusable team directory stored in this browser. Add, rename or archive people here; choose the reviewers for each project using Edit team.',
     item:'Member', inputLabel:'Name', addEntryLabel:'Add member', columns:['Name','Status'], initial:directory,
     display:member => [member.name, member.archived ? 'Archived' : 'Available'],
     textOf:member => member.name, makeEntry:(name,old) => old ? {...old,name} : {id:newMemberId(),name},
@@ -41,7 +41,7 @@ export function editTeamDirectory(directory, onSave, onClose) {
 
 export function editProfileTeam({name, roster, directory, onSave, onClose, onManage}) {
   const {dialog, body, footer, status, show} = createManagementDialog('Edit team',
-    `${name || 'Current workspace'} · Choose a role for each person. This will not change any live shared review.`, 'profile-team-dialog');
+    `${name || 'Current workspace'} · Choose the reviewers for this project. This will not change any live shared review.`, 'profile-team-dialog');
   const original = new Map(roster.map(person => [person.id,person]));
   const selected = new Map(original);
   const people = new Map([...roster,...directory.filter(person => !person.archived || selected.has(person.id))].map(person => [person.id,person]));
@@ -58,7 +58,7 @@ export function editProfileTeam({name, roster, directory, onSave, onClose, onMan
   assignedFilter.append(new Option('All team members','all'),new Option('Assigned only','assigned'),new Option('Not assigned','unassigned'));
   toolbar.append(assignedFilter);
   const pageControls = el('div','','actions');
-  body.append(toolbar,list,pageControls,el('p','Names are self-declared. Add a Lead reviewer before publishing a shared review. A solo project can have an empty team.','hint'));
+  body.append(toolbar,list,pageControls,el('p','Names are self-declared. All active reviewers have equal capabilities. Add at least one reviewer before publishing a shared review. A solo project can have an empty team.','hint'));
   let page = 0, saving = false;
   function values() { return [...selected.values()]; }
   function dirty() { return JSON.stringify(values()) !== JSON.stringify([...original.values()]); }
@@ -67,7 +67,7 @@ export function editProfileTeam({name, roster, directory, onSave, onClose, onMan
       (assignedFilter.value === 'all' || (assignedFilter.value === 'assigned') === selected.has(person.id)));
     const pages = Math.max(1,Math.ceil(visible.length/30)); page = Math.min(page,pages-1);
     const table = el('table'), head = el('thead'), header = el('tr'), tbody = el('tbody');
-    header.append(el('th','Name'),el('th','Role in this project'));
+    header.append(el('th','Name'),el('th','Project membership'));
     head.append(header); table.append(head,tbody);
     for (const person of visible.slice(page*30,(page+1)*30)) {
       const row = el('tr'), role = el('td'), member = selected.get(person.id);
@@ -78,7 +78,7 @@ export function editProfileTeam({name, roster, directory, onSave, onClose, onMan
         updateSummary();
         // In filtered views an unassigned/assigned change removes the row immediately.
         if (assignedFilter.value !== 'all') { draw(); search.focus(); }
-      }, {unassigned:true}));
+      }));
       row.append(el('td',person.name + (person.archived ? ' (archived)' : '')),role); tbody.append(row);
     }
     list.replaceChildren(visible.length ? table : el('p',people.size ? 'No matching people.' : 'No people added yet. Add them in Manage project → Team.', 'register-note hint'));
@@ -88,8 +88,7 @@ export function editProfileTeam({name, roster, directory, onSave, onClose, onMan
     updateSummary();
   }
   function updateSummary() {
-    const count = values().filter(person => person.role === leadRole).length;
-    summary.textContent = `${selected.size} assigned · ${count} lead ${count === 1 ? 'reviewer' : 'reviewers'}`;
+    summary.textContent = `${selected.size} ${selected.size === 1 ? 'reviewer' : 'reviewers'} assigned`;
   }
   const cancel = action('Cancel', () => dialog.dispatchEvent(new Event('cancel',{cancelable:true})));
   const save = action('Save project team', async () => {
@@ -113,17 +112,16 @@ export function editProfileTeam({name, roster, directory, onSave, onClose, onMan
 export function editLiveTeam({team, onSave, readOnly, publishing = false, onClose}) {
   return openListDialog({
     id:'team-members-dialog', title:publishing ? 'Team for this review' : 'Team members',
-    description:publishing ? 'Choose at least one Lead reviewer. These changes apply to this review only, not the project.' :
-      readOnly ? 'Names are self-declared. Only a Lead reviewer can edit the shared team.' :
+    description:publishing ? 'Choose at least one active reviewer. All reviewers have equal capabilities. These changes apply to this review only, not the project.' :
+      readOnly ? 'Select an active reviewer and resolve any team conflicts before editing the shared team.' :
         'Names are self-declared. Inactive members keep their history and assignments. Reassign their work in Review.',
-    item:'Member', columns:['Name','Role','Status'], initial:team,
-    display:member => [member.name,roleLabel(member.role),member.active ? 'Active' : 'Inactive'],
+    item:'Member', columns:['Name','Status'], initial:team,
+    display:member => [member.name,member.active ? 'Active' : 'Inactive'],
     textOf:member => member.name, makeEntry:(name,old) => old ? {...old,name} : {id:newMemberId(),name,active:true,role:reviewerRole},
     key:personKey, validate:validatePerson, limit:maxProfileTeam, saveLabel:'Save team', readOnly, hiddenRow:member => !member.active, onClose,
-    onSave(members) { validateTeam(members,{requireLead:true}); return onSave(members); },
+    onSave(members) { validateTeam(members,{requireActive:true}); return onSave(members.map(member => ({...member,role:reviewerRole}))); },
     getRowAction(member, set) {
-      const box = group(selectRole(member, role => set({...member,role})),
-        action(member.active ? 'Set inactive' : 'Reactivate', () => set({...member,active:!member.active})));
+      const box = group(action(member.active ? 'Set inactive' : 'Reactivate', () => set({...member,active:!member.active})));
       return box;
     },
   });

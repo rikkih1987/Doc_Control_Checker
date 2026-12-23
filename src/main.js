@@ -1,3 +1,5 @@
+import {replacementMatches,replacementRecord,deriveReplacementSnapshot,rawDrawingNumber,oldDrawingNumber} from './drawing-replacements.js';
+import {writeSharedReplacements} from './shared-review.js';
 import { openStandardsManager } from './standards-controls.js';
 import { addStandardsVersion, adoptStandards, hasProjectOverrides, latestStandards, mappedFieldPurpose, parseStandardsProfile, standardsFields, standardsRules, standardsUsage, projectType } from './standards-profile.js';
 import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings } from './project-register.js';
@@ -24,7 +26,7 @@ import { createPdfCache } from './pdf-cache.js';
 import { scanPdfFolders } from './folder-scan.js';
 import { action, createManagementDialog, el, field, group, openListDialog } from './list-dialog.js';
 import { editProfileTeam, editTeamDirectory } from './review-team.js';
-import { collectTeamDirectory, leadRole, normaliseProfileTeam, personKey, resolveProfileTeam } from './team-model.js';
+import { collectTeamDirectory, normaliseProfileTeam, personKey, resolveProfileTeam } from './team-model.js';
 import { createSharedReviewControls } from './shared-review-controls.js';
 import { sharedSheetKey, sharedSheetReviewBasis } from './shared-review.js';
 import { applySharedReviewState, captureSharedBaseline } from './shared-review-projection.js';
@@ -218,16 +220,18 @@ let packageDraft = [];
 let packageRunNeeded = false;
 const sharedActive = () => Boolean(sharedReview?.active);
 const sharedScope = row => !sharedActive() || sharedReview.inScope(row);
+const sharedViewScope = row => !sharedActive() || sharedReview.inView(row);
 const sharedWriteAllowed = row => !sharedActive() || Boolean(sharedReview.actor && sharedScope(row));
 let sharedReview, sharedBaseline, sharedPackId, sharedStale = 0;
+let replacementHistory=[];
+const pendingReplacementEntries=new Map();
 let switchingWorkspace = false, verifyingFinal = false;
 let rosterDraft = {members:[]};
 let teamDirectory = [], directoryLoaded = false;
 function setReviewRoster(value) {
   rosterDraft = {members:resolveProfileTeam(value,teamDirectory)};
   const count = rosterDraft.members.length;
-  const leads = rosterDraft.members.filter(member => member.role === leadRole).length;
-  ui['review-team-summary'].textContent = count ? `${count} assigned · ${leads} lead ${leads === 1 ? 'reviewer' : 'reviewers'}` : 'Only needed for a shared review.';
+  ui['review-team-summary'].textContent = count ? `${count} ${count === 1 ? 'reviewer' : 'reviewers'} assigned` : 'Only needed for a shared review.';
 }
 function reviewRoster() { return rosterDraft; }
 async function adoptProfilePeople(...rosters) {
@@ -359,7 +363,7 @@ function exportCoverage(coverage = currentCoverage(), final = false) {
 }
 
 function finalRegisterBlocker(status = currentReadiness()) {
-  if (!sharedReview?.isLead) return 'Only an active Lead reviewer can export the final QA report.';
+  if (!sharedReview?.canManage) return 'Choose an active reviewer before exporting the final QA report.';
   if (sharedReview.lastError || !sharedReview.state.lastSyncedAt) return 'Reconnect or refresh the shared folder.';
   if (sharedStale || sharedReview.state.conflicts?.length || sharedReview.state.held?.length) {
     return 'Resolve shared conflicts and held changes first.';
@@ -381,10 +385,10 @@ function updateExportControls() {
   ui['export-qa-report'].disabled = reviewBusy() || draftQaExporting || unavailable;
   ui['review-drawing-export'].textContent = shared ? 'Export filtered draft CSV' : 'Export filtered CSV';
   const final = ui['export-final-register'];
-  final.hidden = !shared || !sharedReview.isLead;
+  final.hidden = !shared || !sharedReview.canManage;
   final.textContent = projectPin ? 'Verify & download QA report' : 'Verify & export final QA report';
   final.disabled = busy || draftQaExporting || verifyingFinal || !shared || Boolean(finalRegisterBlocker());
-  final.title = shared && sharedReview.isLead ? finalRegisterBlocker() : '';
+  final.title = shared && sharedReview.canManage ? finalRegisterBlocker() : '';
   final.textContent = verifyingFinal ? 'Verifying shared folder…' : 'Verify & export final QA report';
 }
 
@@ -421,6 +425,9 @@ function updateControls() {
   ui['save-profile'].disabled = busy || !profileName || Boolean(projectPin) || isActiveProfileArchived();
   ui['open-expected-pdfs'].disabled = busy;
   ui['open-drawing-manager'].disabled = busy;
+  const canReplace=!busy&&!draftQaExporting&&!verifyingFinal&&results.some(row=>row.input.pages===1)&&(!sharedActive()||!!sharedReview.actor);
+  for(const id of ['upload-corrected-files','upload-corrected-review'])ui[id].disabled=!canReplace;
+  ui['replacement-history'].disabled=!replacementHistory.length;
   ui['edit-layout-recognition'].disabled=busy || sharedActive();
   ui['open-profile-preflight'].disabled=ui['intake-profile-preflight'].disabled=busy || sharedActive();
   if (drawingManager?.dialog.open) {
@@ -710,7 +717,7 @@ function drawDrawingProgress(force = false) {
   lastProgressPaint = now;
   const shared = sharedActive();
   const rows = shared ? results.filter(sharedScope) : results;
-  const allowed = shared && !sharedReview.isLead ? new Set(rows.map(row => row.input.key)) : null;
+  const allowed = shared && !sharedReview.canManage ? new Set(rows.map(row => row.input.key)) : null;
   const scopedInputs = allowed ? inputs.filter(input => allowed.has(input.key)) : inputs;
   let connected = 0, pages = 0, failed = 0, partial = 0, openChecks = 0, needsReview = 0, blockedSheets = 0;
   for (const input of scopedInputs) { if (documents.has(input.key)) connected++; pages += input.pages; }
@@ -786,7 +793,7 @@ function renderProgressDetails(filter, state) {
   const dialog = ui['drawing-progress-dialog'];
   const shared = state?.shared ?? sharedActive();
   const rows = state?.rows ?? (shared ? results.filter(sharedScope) : results);
-  const allowed = state?.allowed ?? (shared && !sharedReview.isLead ? new Set(rows.map(row => row.input.key)) : null);
+  const allowed = state?.allowed ?? (shared && !sharedReview.canManage ? new Set(rows.map(row => row.input.key)) : null);
   const scopedInputs = state?.scopedInputs ?? (allowed ? inputs.filter(input => allowed.has(input.key)) : inputs);
   const reconnectSkips = state?.reconnectSkips ?? (recentReconnectSkips?.inputs === inputs ? recentReconnectSkips.files : null);
   const loadFailures = reconnectSkips?.size ? new Map([...(allowed ? [] : skippedLoads),...reconnectSkips]) :
@@ -2943,21 +2950,21 @@ function drawRegister() {
   reviewControls.render();
   ui['review-package-label'].hidden = !rules.drawingPackages?.length && !results.some(row => row.packages?.length);
   ui['package-grouping-status'].hidden = !packageRunNeeded;
-  const visibleRows = results.filter(sharedScope);
+  const visibleRows = results.filter(sharedViewScope);
   drawPackageScanIssues(visibleRows);
   const advisory = ui['review-package-lookalikes'];
   const lookalikes = progressRun ? [] : packageLookalikes(visibleRows);
   advisory.hidden = !lookalikes.length;
   if (lookalikes.length) advisory.textContent = `Review possible package lookalikes (${lookalikes.length})`;
-  const disconnectedCount = sharedActive() && !sharedReview.isLead
+  const disconnectedCount = sharedActive() && (!sharedReview.canManage || sharedReview.onlyMine)
     ? new Set(visibleRows.filter(row => !documents.has(row.input.key)).map(row => row.input.key)).size
     : inputs.filter(input => !documents.has(input.key)).length;
-  ui['results-summary'].textContent = sharedActive() && !sharedReview.actor ? 'Choose your name to see your review queue.' :
+  ui['results-summary'].textContent = sharedActive() && !sharedReview.actor ? 'Choose your name to review the drawing set.' :
     `${visibleRows.length} sheets · ${visibleRows.filter(isFlagged).length} with open checks` +
     (disconnectedCount ? ` · ${disconnectedCount} PDFs to reconnect` : '');
   const readiness=currentReadiness();
   drawReadiness(readiness);
-  drawReviewSignoff(visibleRows,readiness);
+  drawReviewSignoff(results.filter(sharedScope),readiness);
   if (reviewControls.mode !== 'drawings') return;
   const allMatching = filteredDrawings();
   reviewControls.showDrawingFilterResults?.(allMatching.length, visibleRows.length);
@@ -3312,7 +3319,7 @@ function drawStageStatus() {
     verification,
     files: progressiveIntake ? ['Loading drawing batches', 'todo'] : skipped ? [`${extracted}/${pages} extracted · ${skipped} skipped`, 'todo'] :
       !pages ? ['Choose PDFs', 'todo'] : extracted < pages ? [`${extracted}/${pages} extracted`, 'todo'] : [`${pages} extracted`, 'ready'],
-    review: progressiveIntake ? [results.length ? `${results.length} sheets available · more loading` : 'Awaiting first batch', 'todo'] : sharedActive() ? [!sharedReview.actor ? 'Choose your review name' : sharedReview.isLead ? 'Shared review' : 'My queue', 'todo'] : !results.length ? ['Awaiting extraction', 'todo'] : skipped ? [`${skipped} unresolved skips`, 'todo'] : review ? [`${review} sheets with open checks`, 'todo'] : ['No open drawing checks', 'ready'],
+    review: progressiveIntake ? [results.length ? `${results.length} sheets available · more loading` : 'Awaiting first batch', 'todo'] : sharedActive() ? [!sharedReview.actor ? 'Choose your review name' : 'Shared review', 'todo'] : !results.length ? ['Awaiting extraction', 'todo'] : skipped ? [`${skipped} unresolved skips`, 'todo'] : review ? [`${review} sheets with open checks`, 'todo'] : ['No open drawing checks', 'ready'],
     compare: referenceDraftPending ? ['Confirm register mapping', 'todo'] :
       !baseline ? ['Choose a reference', 'todo'] : !results.length ? ['Reference ready', 'todo'] :
       skipped || results.length < pages ? ['Comparison provisional', 'todo'] : ['Comparison available', 'ready'],
@@ -3746,7 +3753,7 @@ function comparisonExportRow(item, check) {
 
 function comparisonExportData() {
   const { drawings, coverage, unidentified } = comparisonResults();
-  return { drawings: sharedActive() && !sharedReview.isLead ? drawings.filter(item => item.row && sharedScope(item.row)) : drawings,
+  return { drawings: sharedActive() && (!sharedReview.canManage || sharedReview.onlyMine) ? drawings.filter(item => item.row && sharedViewScope(item.row)) : drawings,
     coverage: exportCoverage({ ...scopedExportCoverage(coverage), unidentified }) };
 }
 const comparisonExportName = () => sharedActive() ? 'draft-drawing-register-comparison' : 'drawing-register-comparison';
@@ -4126,9 +4133,9 @@ ui['clear-baseline'].addEventListener('click', () => {
   message('Reference comparison cleared.');
 });
 
-function scopedExportCoverage(coverage = currentCoverage()) {
-  if (!sharedActive() || sharedReview.isLead) return coverage;
-  const visible = new Set(results.filter(sharedScope).map(row => JSON.stringify([row.input.path || row.input.name, row.number])));
+function scopedExportCoverage(coverage = currentCoverage(), globalScope = !sharedActive() || sharedReview.canManage && !sharedReview.onlyMine) {
+  if (globalScope) return coverage;
+  const visible = new Set(results.filter(sharedViewScope).map(row => JSON.stringify([row.input.path || row.input.name, row.number])));
   return { ...coverage, items: coverage.items.filter(item =>
     item.stage === 'Extraction' && visible.has(JSON.stringify([item.file, item.page]))) };
 }
@@ -4138,8 +4145,8 @@ ui['export-csv'].addEventListener('click', async () => {
   busy = true;
   refresh();
   try {
-    const scopedRows = results.filter(sharedScope);
-    await exportRegister('csv', scopedRows, rules, sharedActive() && !sharedReview.isLead ? [] : missing,
+    const scopedRows = results.filter(sharedViewScope);
+    await exportRegister('csv', scopedRows, rules, sharedActive() && (!sharedReview.canManage || sharedReview.onlyMine) ? [] : missing,
       exportCoverage(scopedExportCoverage()), sharedActive() ? 'draft-drawing-register' : 'drawing-register');
   }
   catch (error) { message('Could not export the register data. '+error.message); }
@@ -4147,11 +4154,16 @@ ui['export-csv'].addEventListener('click', async () => {
 });
 
 async function downloadQaSnapshot(final = false, save, completion, duringProcessing = false) {
-  const rows = results.filter(sharedScope);
-  const globalScope = !sharedActive() || sharedReview.isLead;
+  const globalScope=final||!sharedActive()||sharedReview.canManage&&!sharedReview.onlyMine;
+  const rows=results.filter(globalScope?sharedScope:sharedViewScope);
   const visibleKeys = new Set(rows.map(sharedSheetKey));
   const audit = sharedActive() ? sharedReview.state.events.filter(event => event.sheetKey ? visibleKeys.has(event.sheetKey) : globalScope) : [];
-  const coverage = exportCoverage(scopedExportCoverage(),final);
+  for(const record of replacementHistory)if(globalScope){
+    const old=record.previous??{};
+    audit.push({kind:record.applied===false?'Correction candidate not applied':'Corrected drawing uploaded',actor:record.actorName,at:record.at,reason:(old.input?.name??'Previous PDF')+' → '+record.input?.name+' · '+(old.number??'')+' · '+(record.note??'')});
+    for(const finding of old.findings??[])audit.push({kind:'Previous drawing finding',actor:record.actorName,at:record.at,reason:(old.input?.name??'')+' · '+finding.message+' · '+(finding.decision?.outcome??'Unresolved')+(finding.decision?.actor?' by '+finding.decision.actor:'')});
+  }
+  const coverage = exportCoverage(scopedExportCoverage(currentCoverage(),globalScope),final);
   if (completion) coverage.sharedExport = { ...coverage.sharedExport,
     final:true, submission:true, status:'QA complete · not proof of issue', pack:completion.id, actor:completion.actor };
   const expectedMissing = globalScope ? currentReadiness().missingPdfs : [];
@@ -4216,6 +4228,7 @@ function snapshot({ local = false } = {}) {
   if (!local) try { layouts = availableTemplates(); } catch { /* Saved layouts remain usable while the draft is being edited. */ }
   const session = saveSession({ inputs, rows: results, rules, templates: layouts, baseline, expected });
   session.profileName = profileName;
+  session.replacementHistory=replacementHistory;
   session.standardsProfile = standardsPin;
   session.projectPin = projectPin;
   session.referenceRead = referenceRead;
@@ -4310,6 +4323,7 @@ async function restoreWorkspace(data) {
       typeof item[1]?.note === 'string' && item[1].note.trim())
     .map(([file, { stage, reason, note }]) => [file.slice(0, 2048), { stage, reason: reason.slice(0, 500), note: note.slice(0, 500) }]));
   results = saved.rows;
+  replacementHistory=Array.isArray(data.replacementHistory)?data.replacementHistory:[];
   packageRunNeeded = data.packageGroupingStale === true;
   templates = saved.templates;
   rules = saved.rules;
@@ -4403,25 +4417,25 @@ function currentReadiness() {
 }
 
 function drawReviewSignoff(visibleRows,status) {
-  const soloOrLead=!sharedActive() || sharedReview.isLead;
-  const blocked=soloOrLead ? status.blocked : visibleRows.filter(row=>blockingIssues(row).length).length;
-  const pending=soloOrLead ? status.pending : visibleRows.filter(rowAwaitingOcr).length;
+  const soloOrReviewer=!sharedActive() || sharedReview.canManage;
+  const blocked=soloOrReviewer ? status.blocked : visibleRows.filter(row=>blockingIssues(row).length).length;
+  const pending=soloOrReviewer ? status.pending : visibleRows.filter(rowAwaitingOcr).length;
   const hasRows=Boolean(visibleRows.length);
-  const incomplete=(soloOrLead ? status.coverage.incomplete || status.unassigned : visibleRows.some(row=>row.error || !row.template)) ||
+  const incomplete=(soloOrReviewer ? status.coverage.incomplete || status.unassigned : visibleRows.some(row=>row.error || !row.template)) ||
     visibleRows.some(row=>rules.drawingChecks.some(check=>check.kind!=='revisionSequence' && checkEvaluationBlocker(check,row)));
   const kind=blocked?'blocking':pending || progressRun?'pending':!hasRows || incomplete || !rules.drawingChecks.length?'neutral':'pass';
   const label=blocked?`${blocked} blocking`:pending?`${pending} awaiting extraction`:progressRun?'Processing':
     !rules.drawingChecks.length?'No drawing checks configured':!hasRows || incomplete?'Not complete':'No blocking checks';
   reviewBadge(ui['review-drawing-check-status'],kind,label);
-  const compare=currentRegisterComparison({rows:visibleRows,globalScope:soloOrLead});
+  const compare=currentRegisterComparison({rows:visibleRows,globalScope:soloOrReviewer});
   const compareKind={matched:'pass',differences:compare.mode==='required'?'blocking':'warning',pending:'pending',stale:'warning'}[compare.status]??'neutral';
   reviewBadge(ui['review-register-check-status'],compareKind,compare.label);
   const title=ui['review-signoff-title'], reason=ui['review-signoff-reason'];
-  ui['complete-submission'].hidden=!soloOrLead;
+  ui['complete-submission'].hidden=!soloOrReviewer;
   const busyLabel='Drawing batches are still processing. Review available rows while you wait.';
-  if (!soloOrLead) {
+  if (!soloOrReviewer) {
     title.textContent='Draft review';
-    reason.textContent='Your project lead completes the submission.';
+    reason.textContent='Choose your reviewer name to complete the submission.';
   } else if (!projectPin) {
     title.textContent='Draft only';
     reason.textContent=progressRun?busyLabel:'Open a published shared project to record a completed submission.';
@@ -4441,15 +4455,12 @@ function drawReadiness(status = currentReadiness()) {
   const shared = sharedActive();
   const title = ui['readiness-title'];
   const contents = ui['readiness-list'];
-  if (shared && !sharedReview.isLead) {
-    const queue = results.filter(sharedScope);
-    const pending = queue.filter(row => !row.confirmed || blockingIssues(row).length).length;
-    title.textContent = !sharedReview.actor ? 'Shared review · choose your name' : 'My queue · ' +
-      (!queue.length ? 'no assigned drawings' : pending ? `${pending} awaiting completion` : 'no outstanding assigned drawings');
+  if (shared && !sharedReview.canManage) {
+    title.textContent = 'Shared review · choose your name';
     box.classList.remove('ready');
     contents.replaceChildren(cell('p', sharedReview.lastError ?
-      'Shared folder unavailable. Showing your last synced queue.' :
-      'The lead checks drawing set readiness and exports the final QA report separately.', 'hint'));
+      'Shared folder unavailable. Refresh before recording decisions.' :
+      'Every active reviewer can verify drawing set readiness and export the final QA report.', 'hint'));
     return;
   }
   const blocker = shared ? finalRegisterBlocker(status) : '';
@@ -5466,7 +5477,7 @@ function appendFieldEvidence(parent, row, id) {
   parent.append(evidence);
 }
 
-const decisionLabels = { return: 'Returned to lead', approve: 'Approved', reject: 'Rejected', ignore: 'Ignored' };
+const decisionLabels = { return: 'Returned for review', approve: 'Approved', reject: 'Rejected', ignore: 'Ignored' };
 const queueKey = (row, issue) => JSON.stringify([row.input.key, row.number, issueKey(row, issue)]);
 const quickDrawingKey = row => JSON.stringify([row.input.key, row.number]);
 function resetQuickCheck() { currentCheck = undefined; quick = false; }
@@ -5476,7 +5487,7 @@ function quickDrawingEntries(rows = filteredDrawings()) {
     const key = quickDrawingKey(original);
     const getRow = () => {
       const row = results.includes(original) ? original : results.find(item => quickDrawingKey(item) === key);
-      return row && sharedScope(row) ? row : null;
+      return row && sharedViewScope(row) ? row : null;
     };
     return { key, selected: bulkSelection.has(original), available: documents.has(original.input.key) && !original.error,
       getRow, render: defer => quickDrawingCard(getRow(), severity, defer) };
@@ -5538,7 +5549,7 @@ const currentReviewKey = () => {
 
 function queueEntries() {
   const entries = new Map();
-  for (const row of results.filter(sharedScope)) for (const issue of openIssues(row)) {
+  for (const row of results.filter(sharedViewScope)) for (const issue of openIssues(row)) {
     if (!row.error) entries.set(queueKey(row, issue), { row, issue });
   }
   return entries;
@@ -5623,7 +5634,7 @@ async function recordDecision(row, issue, outcome, reason) {
 const reviewControls = createReviewControls({
   ui, cell, button, evidence: checkEvidence,
   getResults: () => results, getCoverage: currentCoverage, getDocuments: () => documents, getBusy: reviewBusy, getExportBusy: () => busy,
-  isRowInScope: sharedScope, canDecide: sharedWriteAllowed, includePackItems: () => !sharedActive() || sharedReview.isLead, getExportInfo: sharedExportInfo,
+  isRowInScope: sharedViewScope, canDecide: sharedWriteAllowed, includePackItems: () => !sharedActive() || sharedReview.canManage && !sharedReview.onlyMine, getExportInfo: sharedExportInfo,
   getCurrentKey: currentReviewKey, keyFor: queueKey, open: openCheck,
   getDrawingStatus: () => filter, resetDrawingStatus: () => { filter = 'all'; }, getDrawingQa:drawingQaStatus,
   getQuickDrawings: quickDrawingEntries, openQuickDrawing, resetQuickCheck,
@@ -5645,6 +5656,170 @@ const reviewControls = createReviewControls({
     else { drawRegister(); drawCheckReview(); }
   },
 });
+
+// Replacement snapshots change the active version only. Keep unchanged row
+// objects, PDF handles and approvals; supply fresh baseline for new versions.
+function reconcileReplacementSnapshot(data,shared=false) {
+  const currentKeys=new Set(inputs.map(i=>i.key));
+  const nextKeys=new Set(data.inputs.map(i=>i.key));
+  const changed=currentKeys.size!==nextKeys.size||[...currentKeys].some(key=>!nextKeys.has(key));
+  replacementHistory=Array.isArray(data.replacementHistory)?data.replacementHistory:[];
+  if(!changed)return;
+  const saved=parseSession(data),currentInputs=new Map(inputs.map(i=>[i.key,i]));
+  const currentRows=new Map(results.map(row=>[sharedSheetKey(row),row]));
+  const retired=inputs.filter(i=>!nextKeys.has(i.key));
+  inputs=saved.inputs.map(input=>currentInputs.get(input.key)??input);
+  const inputMap=new Map(inputs.map(i=>[i.key,i]));
+  results=saved.rows.map(row=>{
+    const existing=currentRows.get(sharedSheetKey(row));
+    if(existing)return existing;
+    row.input=inputMap.get(row.input.key);
+    const entry=pendingReplacementEntries.get(row.input.key);
+    if(entry){entry.input=row.input;documents.set(row.input.key,entry);}
+    if(shared&&sharedBaseline)sharedBaseline.set(sharedSheetKey(row),captureSharedBaseline([row]).get(sharedSheetKey(row)));
+    return row;
+  });
+  for(const input of retired){
+    const entry=documents.get(input.key);documents.delete(input.key);
+    if(entry)void entry.close().catch(()=>{});
+    if(!inputs.some(i=>i.hash===input.hash)){byteCache.delete(input.hash);void diskStage.delete(input.hash);}
+    if(sharedBaseline)for(let i=1;i<=input.pages;i++)sharedBaseline.delete(JSON.stringify([input.key,i]));
+  }
+  expected=saved.expected;comparisonCache=undefined;comparisonReviewIndex=-1;
+  bulkSelection.clear();reviewControls.resetSession();currentCheck=undefined;quick=false;
+  if(selectedRow&&!results.includes(selectedRow)){selectedRow=undefined;selectedResult=undefined;void showPage(undefined,1);}
+}
+function openCorrectionHistory(){
+  const {dialog,body,footer,show}=createManagementDialog('Correction history','Original results remain in the submission audit. Current checks and approvals use the latest PDF only.','correction-history-dialog');
+  for(const record of replacementHistory.slice().reverse()){
+    const old=record.previous??{},section=el('section','','section-card');
+    section.append(el('strong',(old.number||'Drawing')+' · '+(old.input?.name??'Previous PDF')+' → '+record.input.name),
+      el('p',record.actorName+' · '+new Date(record.at).toLocaleString()+' · '+(record.applied===false?'Not applied · ':'')+(record.note||'Corrected PDF'),'hint'));
+    const list=el('ul');for(const finding of old.findings??[])list.append(el('li',finding.message+' · '+(finding.decision?.outcome??'Unresolved')+(finding.decision?.actor?' by '+finding.decision.actor:'')));
+    if(list.childElementCount)section.append(list);
+    body.append(section);
+  }
+  dialog.addEventListener('cancel',event=>{event.preventDefault();dialog.close();});
+  footer.append(action('Close',()=>dialog.close()));show();
+}
+async function openCorrectedDrawings(){
+  if(busy||!results.length||sharedActive()&&!sharedReview.actor)return;
+  if(sharedActive()&&!await sharedReview.sync({force:true}))return;
+  if(!sharedActive())try{ensureDrawingChecksApplied(readRuleForm());}catch(error){showRuleBlocker(error,{focus:ui['apply-project-rules']});return;}
+  const {dialog,body,footer,status,show,close}=createManagementDialog('Upload corrected drawings',
+    'Replace PDFs within this submission. Only new files are extracted; previous approvals on the replaced drawings are cleared. Other drawings retain their results.','corrected-drawings-dialog');
+  const picker=el('input');picker.type='file';picker.accept='.pdf,application/pdf';picker.multiple=true;picker.id='corrected-pdf-files';
+  const actor=el('input');actor.maxLength=90;actor.placeholder='Your name';actor.value=sharedActive()?sharedReview.actorName:'';actor.disabled=sharedActive();
+  const note=el('input');note.maxLength=300;note.placeholder='e.g. Revised following QA comments';
+  const table=el('div'),items=[];let running=false,committed=false;
+  const choices=()=>results.filter(row=>row.input.pages===1);
+  const labels=new Map();
+  const list=el('datalist');list.id='corrected-drawing-targets';
+  choices().forEach((row,index)=>{const label=(valueOf(row,'number')||'Unreadable number')+' · '+row.input.name+' · '+(index+1);labels.set(label,row);const option=el('option');option.value=label;list.append(option);});
+  const apply=action('Replace & recheck',async()=>{
+    if(running||!items.length)return;
+    const ready=items.filter(item=>item.row&&labels.has(item.match.value));
+    if(ready.length!==items.length||!actor.value.trim()){status.textContent='Confirm a target for every corrected PDF and enter the reviewer name.';return;}
+    if(new Set(ready.map(item=>labels.get(item.match.value).input.key)).size!==ready.length){status.textContent='Choose a different target for each PDF; two files target the same drawing.';return;}
+    if(ready.some(item=>!results.includes(labels.get(item.match.value)))){status.textContent='The drawing set changed. Close and reopen this dialog.';return;}
+    if(ready.some(item=>item.row.input.hash===labels.get(item.match.value).input.hash)){status.textContent='An updated PDF is identical to its current version. Remove it and choose a changed PDF.';return;}
+    const uncertain=ready.some(item=>item.needsConfirmationReason||rawDrawingNumber(item.row)!==oldDrawingNumber(labels.get(item.match.value)));
+    if(uncertain&&!note.value.trim()){status.textContent='Enter a reason for uncertain matches or differing drawing numbers.';return;}
+    if(!window.confirm('Replace '+ready.length+' PDF(s), reset their QA approvals, and keep the remaining drawings unchanged?'+(uncertain?' Some drawing numbers differ; confirm the chosen targets are correct.':'')))return;
+    running=true;busy=true;apply.disabled=picker.disabled=true;dialog.inert=true;updateControls();
+    try{
+    const drafts=ready.map(item=>{
+      const old=labels.get(item.match.value), row=item.row;
+      row.input.manualPackages=old.input.manualPackages??[];
+      row.packages=combinePackageNames(row.automaticPackages??[],row.input.manualPackages);
+      const saved=saveSession({inputs:[row.input],rows:[row],rules,templates,baseline:null});
+      const reading={...saved.rows[0],template:row.template,templateIndex:null,confirmed:null,decisions:{}};
+      const previous={input:structuredClone(old.input),number:valueOf(old,'number'),revision:valueOf(old,'revision'),title:valueOf(old,'title'),
+        row:{...saveSession({inputs:[old.input],rows:[old],rules,templates,baseline:null}).rows[0],template:old.template,templateIndex:null},
+        findings:(old.issues??[]).map(issue=>({message:issue.text??issue.message??issue.group??'Drawing check',expected:issue.expected,observed:issue.observed,decision:decisionFor(old,issue)??null}))};
+      const conflicts=sharedActive()?sharedReview.state.replacementConflicts?.find(c=>c.fromKey===old.input.key):null;
+      return replacementRecord({packId:sharedActive()?sharedReview.state.pack.id:null,actor:sharedActive()?sharedReview.actor:actor.value.trim(),actorName:actor.value.trim(),
+        from:old.input,previous,reading,input:row.input,resolves:conflicts?.records.map(r=>r.id)??[],note:note.value.trim()});
+    });
+    for(const item of ready)pendingReplacementEntries.set(item.row.input.key,item.entry);
+      if(sharedActive()){
+        await writeSharedReplacements(sharedReview.state.folder,sharedReview.state.pack,sharedReview.actor,drafts);
+        if(!await sharedReview.sync({force:true}))throw new Error('Corrections saved; refresh the shared review to see the latest changes.');
+      }else{
+        const next=deriveReplacementSnapshot(snapshot(),drafts);
+        if(next.invalid.length||next.conflicts.length)throw new Error('Could not validate these corrections. Nothing was replaced.');
+        reconcileReplacementSnapshot(next.snapshot);
+      }
+      committed=true;dialog.close();
+      refresh();
+      const applied=ready.filter(item=>results.some(row=>row.input.key===item.row.input.key)).length;
+      message(applied+' of '+ready.length+' corrected PDFs applied. '+(applied<ready.length?'Resolve competing corrections in shared review before completion.':'Review updated findings; approvals on replaced PDFs were reset.'));
+    }catch(error){if(sharedActive()&&error.saved?.length)await sharedReview.sync({force:true});status.textContent=error.message;apply.disabled=true;}
+    finally{for(const item of ready)pendingReplacementEntries.delete(item.row.input.key);running=false;busy=false;dialog.inert=false;picker.disabled=false;refresh();sharedReview?.render();}
+  });
+  apply.disabled=true;
+  footer.append(action('Cancel',()=>{if(!running)dialog.close();}),apply);
+  body.append(field('Corrected PDF files',picker),field('Reviewed by',actor),field('Reason / note (required for uncertain matches)',note),list,table);
+  function clearDrafts(){for(const item of items)if(item.entry&&!documents.has(item.row?.input.key??item.target?.input.key))void item.entry.close().catch(()=>{});items.length=0;table.replaceChildren();}
+  dialog.addEventListener('cancel',event=>{event.preventDefault();if(!running)dialog.close();});
+  dialog.addEventListener('close',()=>{if(!committed)clearDrafts();else for(const item of items)if(!documents.has(item.row?.input.key??item.target?.input.key))void item.entry?.close().catch(()=>{});},{once:true});
+  picker.addEventListener('change',async()=>{
+    if(running)return;
+    clearDrafts();const files=[...picker.files];if(!files.length)return;
+    running=true;busy=true;picker.disabled=true;apply.disabled=true;updateControls();
+    const batch=createBatchOcr(createOcr);
+    try{
+      const candidates=sharedActive()?templates:availableTemplates();
+      // First perform native text reads on every replacement, then finish OCR
+      // and graphical evidence, without touching the active drawing set.
+      for(const [index,file] of files.entries()){
+        status.textContent='Reading corrected PDFs '+(index+1)+' of '+files.length+'…';
+        const item={file};items.push(item);let source;
+        try{
+          source=await withDrawingDeadline(signal=>openDrawingPdf(file,{signal}));
+          if(source.pdf.numPages!==1)throw new Error('Use a single-sheet PDF.');
+          const input={key:JSON.stringify([source.hash,file.name,crypto.randomUUID()]),hash:source.hash,name:file.name,path:file.name,pages:1};
+          item.entry=pdfCache.register(input,file,source);source=undefined;
+          const target={input,number:1};item.target=target;
+          try{item.row=await readTimedSheet(item.entry,target,candidates,null,batch,{probe:true});}
+          catch(error){if(error!==deferDrawingOcr)throw error;}
+        }catch(error){item.problem=error.message;}
+        finally{if(source)void source.close().catch(()=>{});}
+      }
+      for(const [index,item] of items.entries()){
+        if(item.problem)continue;
+        status.textContent='Finishing corrected PDF '+(index+1)+' of '+items.length+'…';
+        try{
+          if(!item.row||rowAwaitingOcr(item.row)){
+            const seed=item.row;
+            const read=await readTimedSheet(item.entry,item.target,candidates,null,batch,{seed});
+            if(seed&&rowAwaitingOcr(seed)){mergeOcrFields(seed,read);item.row=seed;}else item.row=read;
+          }
+          const row=item.row;
+          if(row.error||row.ocrError||rowAwaitingOcr(row)||!row.template||!rawDrawingNumber(row))throw new Error('Could not reliably extract this drawing. Original remains unchanged.');
+          setAutomaticPackages(row,await groupDrawing(row,item.entry,batch));
+          if(row.packageScanIssue)throw new Error('Could not finish grouping this drawing. Retry the PDF.');
+          row.decisions={};row.confirmed=null;
+          const matches=replacementMatches(results,row,item.file.name);const section=el('section','','section-card');
+          section.append(el('strong',item.file.name+' · '+valueOf(row,'number')+' · Rev '+(valueOf(row,'revision')||'—')));
+          item.match=el('input');item.match.setAttribute('list',list.id);item.match.placeholder='Search existing drawing number or filename';
+          const suggested=[...labels].find(([,old])=>old===matches.suggested);
+          if(suggested)item.match.value=suggested[0];
+          item.needsConfirmationReason=!suggested;
+          section.append(field('Replace existing drawing',item.match),el('p',suggested?'Exact drawing number match. Confirm the target above.':matches.filename.length?'Filename is similar, but drawing number must be confirmed.':'No unique number match. Search and explicitly select the intended existing drawing.','hint'));
+          table.append(section);
+        }catch(error){item.problem=error.message;}
+      }
+      for(const item of items.filter(item=>item.problem))table.append(el('p',item.file.name+' · '+item.problem,'register-note'));
+      apply.disabled=items.some(item=>item.problem)||!items.length;
+      status.textContent=apply.disabled?'Some PDFs could not be prepared. Choose the corrected files again; no drawings changed.':'Confirm matches, then Replace & recheck. No changes have been applied yet.';
+    }catch(error){status.textContent=error.message;}
+    finally{batch.reset();running=false;busy=false;picker.disabled=false;updateControls();sharedReview?.render();}
+  });
+  show();
+}
+ui['upload-corrected-files'].onclick=ui['upload-corrected-review'].onclick=()=>void openCorrectedDrawings();
+ui['replacement-history'].onclick=openCorrectionHistory;
 
 sharedReview = createSharedReviewControls({
   mount: ui['shared-review-tools'], getSnapshot: snapshot,
@@ -5673,19 +5848,20 @@ sharedReview = createSharedReviewControls({
       sharedPackId = undefined;
       sharedStale = 0;
     } else {
+      if(sharedPackId===state.pack.id&&sharedBaseline)reconcileReplacementSnapshot(state.pack.snapshot,true);
       if (sharedPackId !== state.pack.id || !sharedBaseline) {
         sharedBaseline = captureSharedBaseline(results);
         sharedPackId = state.pack.id;
       }
       sharedStale = applySharedReviewState(results, sharedBaseline, state, rules, previousPack);
     }
-    if (scopeChanged || (selectedRow && !sharedScope(selectedRow))) {
+    if (scopeChanged || (selectedRow && !sharedViewScope(selectedRow))) {
       bulkSelection.clear();
       reviewControls.resetSession();
       currentCheck = undefined;
       quick = false;
     }
-    if (selectedRow && !sharedScope(selectedRow)) {
+    if (selectedRow && !sharedViewScope(selectedRow)) {
       selectedRow = undefined; selectedResult = undefined;
       void showPage(undefined, 1);
     }
@@ -5739,6 +5915,7 @@ function drawCheckReview(keepDraft = false) {
   const reject = button('Reject', () => decide('reject'), {
     'data-help': 'Record rejection and keep the check open until it is resolved.',
   });
+  const returnForReview=button('Return for review',()=>decide('return'));
   const similar = button('Review all similar…', () => reviewControls.previewSimilar(queueKey(row, issue)), {
     'data-help': 'Preview equivalent issues with the same decision state across your review scope. Filters do not narrow this action.',
   });
@@ -5783,7 +5960,6 @@ function drawCheckReview(keepDraft = false) {
   corrected.addEventListener('input', () => { correct.disabled = !actionable || reviewBusy() || corrected.value.trim() === valueOf(row, field?.id); });
   correct.disabled = true;
   retrySheet.disabled = busy || !connected || sharedActive();
-  const returnToLead = button('Return to lead', () => decide('return'));
   function noteRequired(outcome) { return outcome === 'return' || (outcome === 'approve' && issue.blocking !== false); }
   async function decide(outcome) {
     if (!actionable || (noteRequired(outcome) && !reason.value.trim())) return;
@@ -5796,7 +5972,7 @@ function drawCheckReview(keepDraft = false) {
   function update() {
     approve.disabled = reviewBusy() || !actionable || (issue.blocking !== false && !reason.value.trim());
     reject.disabled = reviewBusy() || !actionable;
-    returnToLead.disabled = reviewBusy() || !actionable || !reason.value.trim();
+    returnForReview.disabled=reviewBusy()||!actionable||!reason.value.trim();
     reopen.disabled = reviewBusy() || !actionable;
   }
   reason.addEventListener('input', update);
@@ -5809,7 +5985,7 @@ function drawCheckReview(keepDraft = false) {
       setStep('sheet');
     }));
   }
-  actions.append(...(row.error ? [retrySheet] : [approve, reject, similar, ...(sharedActive() && !sharedReview.isLead ? [returnToLead] : [])]), ...(decision && !row.error ? [reopen] : []), ...(quick && reviewControls.mode === 'quick' ? [next] : []), close);
+  actions.append(...(row.error ? [retrySheet] : [approve, reject, ...(sharedActive()?[returnForReview]:[]), similar]), ...(decision && !row.error ? [reopen] : []), ...(quick && reviewControls.mode === 'quick' ? [next] : []), close);
   const layoutEvidence=issue.group==='Title block layout'?recognitionEvidencePanel(row):null;
   panel.replaceChildren(header, location, cell('p', issue.group || 'Check', 'hint'), description,
     ...(details.textContent ? [details] : []),
@@ -5850,7 +6026,7 @@ function updateProjectControls() {
   ui['publish-project-profile'].disabled=busy || sharedActive() || !profileName;
   ui['connect-project-folder'].disabled=busy || sharedActive();
   ui['open-issue-register'].disabled=busy;
-  ui['complete-submission'].disabled=!projectPin || busy || draftQaExporting || verifyingFinal || (sharedActive() && !sharedReview.isLead);
+  ui['complete-submission'].disabled=!projectPin || busy || draftQaExporting || verifyingFinal || (sharedActive() && !sharedReview.canManage);
   if (!startup && projectPin) ui['profile-file'].textContent=
     'Shared project · '+projectPin.name+' · v'+projectPin.version+
     (!project ? ' · Reconnect to verify latest' : observedPublication?.hash!==projectPin.hash ?
@@ -5870,7 +6046,7 @@ async function clearDrawingSet() {
   byteCache.clear();
   await diskStage.clear();
   resetPdfParsers();
-  inputs=[]; results=[]; expected=[]; missing=[];
+  inputs=[]; results=[]; expected=[]; missing=[]; replacementHistory=[];
   skippedLoads=new Map(); excludedLoads=new Map();
   selectedRow=selectedResult=currentCheck=undefined;
   bulkSelection.clear();
@@ -5935,7 +6111,7 @@ ui['check-project-version'].onclick=()=>actOnProject(async()=>{
   if (!latest || latest.projectId!==projectPin.projectId) throw new Error('Latest version could not be verified.');
   observedPublication=latest;
   if (latest.hash===projectPin.hash) return message('You’re using the latest published project setup (v'+latest.version+').');
-  if (sharedActive()) return message('New project setup v'+latest.version+' is available. This shared review stays pinned to v'+projectPin.version+'. The lead can create a new shared review to adopt the changes.');
+  if (sharedActive()) return message('New project setup v'+latest.version+' is available. This shared review stays pinned to v'+projectPin.version+'. Any active reviewer can create a new shared review to adopt the changes.');
   if (!window.confirm('Use project setup v'+latest.version+'? Current PDFs stay loaded, but extracted results and decisions are cleared. Save a review backup first if needed.')) return;
   const parsed=parseProjectProfile(latest.profile);
   parsed.setupDrawing=await loadPublishedExample(project,latest.profile);
@@ -5998,7 +6174,7 @@ function completionReasons(readiness=currentReadiness(), compare=currentRegister
   return reasons;
 }
 function openCompleteSubmission() {
-  if (busy || draftQaExporting || verifyingFinal || (sharedActive()&&!sharedReview.isLead)) return;
+  if (busy || draftQaExporting || verifyingFinal || (sharedActive()&&!sharedReview.canManage)) return;
   if (!projectPin) {
     message('Open a published shared project before completing a submission. Use Export QA report for an unregistered draft.');
     return;
@@ -6032,7 +6208,7 @@ function openCompleteSubmission() {
       project=connected; observedPublication=latest;
       const pin=projectPin;
       const original=latest.hash===pin.hash ? latest : await findPublication(connected,pin);
-      const token=()=>JSON.stringify(sharedReview?.state.events);
+      const token=()=>JSON.stringify([sharedReview?.state.events,sharedReview?.state.replacements]);
       if (sharedActive() && !await sharedReview.sync({verify:true})) throw new Error('Shared decisions could not be verified.');
       const sharedToken=sharedActive()?token():'';
       const originalRules=parseRules(original.profile.rules,original.profile.templates);
@@ -6080,7 +6256,8 @@ function openCompleteSubmission() {
       const basis={projectId:pin.projectId,profileName:pin.name,profileVersion:pin.version,profileHash:pin.hash,
         ...(standardsPin?{standardsProfile:standardsPin}:{}),name:label.value.trim(),purpose:purpose.value.trim(),drawings:submissionDrawings(results),
         rules,layouts:templates,expected:[...expected].sort(),reference,
-        sharedReview:sharedActive()?{id:sharedReview.state.pack.id,version:sharedReview.state.pack.version}:null};
+        sharedReview:sharedActive()?{id:sharedReview.state.pack.id,version:sharedReview.state.pack.version}:null,
+        ...(replacementHistory.length?{replacementHistory}:{})};
       // Identify the review basis independently of retry time and the rendering of its HTML evidence.
       const identity={...basis,reference:reference?{digest:refDigest,mapping:reference.mapping,outcomes:reference.outcomes}:null,
         findings:await digest(JSON.stringify(results.map(r=>[r.input.hash,r.number,r.issues,r.decisions,r.values])))};
@@ -6090,7 +6267,7 @@ function openCompleteSubmission() {
       status.textContent='Preparing and verifying the final QA report…';
       await downloadQaSnapshot(true,async html=>{
         if (sharedActive()) {
-          if (!await sharedReview.sync({verify:true}) || token()!==sharedToken || !sharedReview.isLead)
+          if (!await sharedReview.sync({verify:true}) || token()!==sharedToken || !sharedReview.canManage)
             throw new Error('The shared review changed while generating the report. Reopen this dialogue and verify again.');
         }
         if (compare.mode==='required' && referenceInput?.web) await verifyReference();
