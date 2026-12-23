@@ -1,3 +1,8 @@
+import { presenceFields } from './presence-fields.js';
+const graphicIds=new Set(presenceFields.map(field=>field.id));
+export const isGraphicalField = id => graphicIds.has(id);
+export const awaitingGraphics = row => (row?.pendingOcr??[]).some(isGraphicalField);
+export const pendingReadingLabel = row => awaitingGraphics(row) ? ((row.pendingOcr??[]).every(isGraphicalField) ? 'Waiting for graphical checks' : 'Waiting for OCR / graphical checks') : 'Waiting for OCR';
 export function rowAwaitingOcr(row) {
   return Boolean(row?.pendingOcr?.length);
 }
@@ -18,7 +23,7 @@ export function ocrDependencyState(row, dependencies) {
   for (const id of dependencies) {
     const reading = id === 'history' ? row.history : row.values?.[id];
     if (reading?.override !== undefined) continue;
-    if (pending.includes(id)) return {pending:true,id,reason:row.ocrError || 'Waiting for OCR.'};
+    if (pending.includes(id)) return {pending:true,id,reason:row.ocrError || (isGraphicalField(id)?'Waiting for graphical check.':'Waiting for OCR.')};
     if (reading?.source === 'PDF text missing') return {pending:false,id,reason:'PDF text was not found in a text-only field. Check the capture area or enable OCR fallback.'};
   }
   return null;
@@ -33,6 +38,8 @@ export function mergeOcrFields(row, update) {
   }
   for (const id of row.pendingOcr ?? []) {
     if (id === 'history') { row.history = update.history; continue; }
+    if (id==='sheetSize') { row.sheetSize=update.sheetSize??row.sheetSize; continue; }
+    if (isGraphicalField(id)) { row.presence??={}; row.presence[id]=update.presence?.[id]??{status:'untested'}; continue; }
     const before = row.values[id];
     const after = update.values[id] ?? {value:'',source:'OCR unavailable',review:true};
     row.values[id] = before?.override === undefined ? after : {...after,override:before.override};
@@ -66,7 +73,7 @@ export function manualOcrVerifications(row) {
 }
 
 export function verifyWaitingOcrField(row, id, input, {allowAlreadyRead=false}={}) {
-  if (!row.template?.boxes?.[id] || (!row.pendingOcr?.includes(id) && !allowAlreadyRead)) {
+  if (isGraphicalField(id) || id==='sheetSize' || !row.template?.boxes?.[id] || (!row.pendingOcr?.includes(id) && !allowAlreadyRead)) {
     throw new Error('This field is no longer waiting for OCR.');
   }
   const record=parseManualOcrVerification(input);

@@ -1,3 +1,4 @@
+import { createPdfParserPool } from './pdf-parser-pool.js';
 import { whileDrawingActive } from './drawing-deadline.js';
 import { deferDrawingOcr } from './drawing-pipeline.js';
 import { selectOcrReading } from './ocr-evidence.js';
@@ -11,7 +12,7 @@ import { extractionFields, parseRevisionHistory, validFormat } from './checks.js
 const standalone = document.getElementById('standalone-assets');
 GlobalWorkerOptions.workerSrc = pdfWorker;
 let embeddedWorkers;
-let standalonePdfWorker;
+
 const workerUrls = new Map();
 
 function embeddedWorker(name) {
@@ -23,6 +24,16 @@ function embeddedWorker(name) {
   }
   return workerUrls.get(name);
 }
+const pdfParserPool=createPdfParserPool(()=>{
+  const port=new Worker(standalone?embeddedWorker('pdfWorker'):pdfWorker,{type:standalone?'classic':'module'});
+  try {
+    const worker=new PDFWorker({port});
+    return {worker,destroy(){try{worker.destroy();}finally{port.terminate();}}};
+  } catch(error){port.terminate();throw error;}
+});
+export const setPdfParserCount=count=>pdfParserPool.setLimit(count);
+export const resetPdfParsers=()=>pdfParserPool.reset();
+
 const assets = new URL(`${import.meta.env.BASE_URL}engines/`, document.baseURI);
 const ocrAssets = new URL('ocr/', assets);
 const maxOcrPixels = 8_000_000;
@@ -73,23 +84,26 @@ class FileRangeTransport extends PDFDataRangeTransport {
   abort() { this.stopped = true; }
 }
 
-export async function openPdf(file, { signal, isolated = false, knownHash, ranged = false, timings } = {}) {
+export async function openPdf(file, { signal, isolated = false, knownHash, ranged = false, timings, cached = false, expectedHash, retainVerifiedBytes } = {}) {
   // PDF.js uses this Map method in the worker’s range-stream path.
   const useRange = ranged && knownHash && file.size > 1024 * 1024 && typeof Map.prototype.getOrInsertComputed === 'function';
   const measure = (key, work) => timings ? timings.measure(key,work) : work();
-  const data = useRange ? undefined : await measure('pdfBytes', () => readPdfBytes(file, signal));
+  const data = useRange ? undefined : await measure(cached?'pdfCachedBytes':'pdfBytes', () => readPdfBytes(file, signal));
   signal?.throwIfAborted();
   const digest = knownHash ? null : await measure('pdfHash', () => crypto.subtle.digest('SHA-256', data));
   const hash = knownHash || Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
   signal?.throwIfAborted();
+  if(expectedHash && hash!==expectedHash)throw new Error('Staged PDF identity changed.');
+  if(!knownHash && data && retainVerifiedBytes)retainVerifiedBytes(hash,file,data);
   const pdfAssets = standalone ? new URL('https://pdf-assets.invalid/') : new URL('pdf/', assets);
   const port = isolated ? new Worker(standalone ? embeddedWorker('pdfWorker') : pdfWorker, { type: standalone ? 'classic' : 'module' }) : null;
-  if (!isolated && standalone && !standalonePdfWorker) {
-    standalonePdfWorker = new PDFWorker({ port: new Worker(embeddedWorker('pdfWorker')) });
-  }
-  const worker = isolated ? new PDFWorker({ port }) : standalone ? standalonePdfWorker : undefined;
+  const lease=isolated?null:pdfParserPool.acquire();
+  let worker;
+  try {worker=isolated?new PDFWorker({port}):lease.worker;}
+  catch(error){port?.terminate();lease?.release();throw error;}
   const range = useRange ? new FileRangeTransport(file,signal,() => { void close().catch(() => {}); },timings) : undefined;
-  const task = getDocument({
+  let task;
+  try {task = getDocument({
     ...(range ? {range,length:file.size,rangeChunkSize:256 * 1024,disableAutoFetch:true,disableStream:true} : {data}), worker,
     cMapUrl: new URL('cmaps/', pdfAssets).href,
     cMapPacked: true,
@@ -99,23 +113,26 @@ export async function openPdf(file, { signal, isolated = false, knownHash, range
     useWorkerFetch: standalone ? true : undefined,
     useSystemFonts: standalone ? false : undefined,
     enableXfa: false,
-  });
+  });}catch(error){lease?.release();if(port){try{worker.destroy();}finally{port.terminate();}}throw error;}
   let closing;
   let stopped = false;
+  let cancelClose;
+  const abortedClose=new Promise(resolve=>{cancelClose=resolve;});
   const stopWorker = () => {
-    if (!port || stopped) return;
-    stopped = true;
-    worker.destroy();
-    port.terminate();
+    if(stopped)return;
+    stopped=true;
+    lease?.release();
+    if(port){try{worker.destroy();}finally{port.terminate();}}
   };
-  const close = () => {
+  const close=()=>{
     range?.abort();
-    return closing ??= task.destroy().finally(stopWorker);
+    return closing ??= Promise.race([Promise.resolve().then(()=>task.destroy()),abortedClose]).finally(stopWorker);
   };
-  const abort = () => {
-    // Future opens use a fresh worker if a shared worker stopped responding.
-    if (!isolated && worker === standalonePdfWorker) standalonePdfWorker = undefined;
-    void close().catch(() => {});
+  const abort=()=>{
+    // A timed-out document must not terminate another document using the same parser.
+    lease?.retire();
+    void close().catch(()=>{});
+    cancelClose();
     stopWorker();
   };
   signal?.addEventListener('abort', abort, { once: true });
@@ -216,9 +233,10 @@ export async function readPageEvidence(page) {
       height: Math.abs(y2 - y1) / viewport.height }];
   });
 
+  let pageText;
   return {
     size: { width: viewport.width, height: viewport.height },
-    text: [...items, ...shxItems].map(item => item.text).join(' '),
+    get text() { return pageText ??= [...items, ...shxItems].map(item => item.text).join(' '); },
     textIn: box => [readRegion(items, box), readRegion(shxItems, box)].join(' ').replace(/\s+/g, ' '),
     coverage: template => extractionFields(template).filter(({ id }) => template.boxes[id] && cleanValue(
       readRegion(items, template.boxes[id]) || readRegion(shxItems, template.boxes[id]), id)).length,
@@ -412,7 +430,13 @@ export async function extractPage(page, evidence, template, rules, getOcr, signa
   return { values, history, pendingOcr };
 }
 
+const regionReadCache = new WeakMap();
 function readRegion(items, box) {
+  if(!box)return '';
+  let cache=regionReadCache.get(items);
+  if(!cache){cache=new Map();regionReadCache.set(items,cache);}
+  const key=[box.x,box.y,box.width,box.height].join(',');
+  if(cache.has(key))return cache.get(key);
   const matches = items.filter(item => item.x >= box.x && item.x <= box.x + box.width &&
     item.y >= box.y && item.y <= box.y + box.height).sort((first, second) => first.y - second.y);
   const lines = [];
@@ -424,8 +448,10 @@ function readRegion(items, box) {
       lines.push([item]);
     }
   }
-  return lines.map(line => line.sort((first, second) => first.x - second.x)
+  const value=lines.map(line => line.sort((first, second) => first.x - second.x)
     .map(item => item.text.trim()).join(' ')).join('\n');
+  if(cache.size<256)cache.set(key,value);
+  return value;
 }
 
 function cleanValue(text, field) {

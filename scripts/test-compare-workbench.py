@@ -58,6 +58,7 @@ with sync_playwright() as p:
         mimeType='application/json',buffer=json.dumps(profile).encode()))
     page.locator('#step-files').click()
     page.get_by_role('button',name='Manage drawings',exact=True).click()
+    page.locator('#extract-in-batches').uncheck()
     page.locator('#files').set_input_files([pdf(f'A-00{i}') for i in range(1,5)])
     dialog = page.locator('#drawing-manager')
     expect(dialog.get_by_text('4 PDFs connected',exact=False)).to_be_visible()

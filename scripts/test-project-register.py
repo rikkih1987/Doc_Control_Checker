@@ -28,7 +28,7 @@ profile['reviewRoster']={'members':[
     {'name':'Alex Morgan','id':'alex','role':'lead'},{'name':'Jordan Blake','id':'jordan','role':'reviewer'}]}
 profile['rules']['referenceMapping']=dict(sourceFile='project-register.csv',sheet='CSV',header=1,first=2,last=None,columns={
     'number':dict(index=1,heading='Drawing number'), 'revision':dict(index=2,heading='Revision',mode='exact')})
-fs={'/':None}
+fs={'/':None,'/local-scratch':None}
 errors=[]
 fail=[False]
 def io_fs(source,method,path,arg=None):
@@ -39,7 +39,10 @@ def io_fs(source,method,path,arg=None):
         if path not in fs and arg: fs[path]=None if arg=='directory' else ''
         return path in fs
     if method=='get':return fs[path]
-    if method=='remove':fs.pop(path,None);return True
+    if method=='remove':
+        for k in list(fs):
+            if k==path or k.startswith(path+'/'):fs.pop(k,None)
+        return True
     if method=='write':
         if fail[0] and '/Issue Register/' in path:
             fail[0]=False;return False
@@ -51,9 +54,9 @@ init="""(() => {
       async removeEntry(n){return fs('remove',join(p,n));},
       async getDirectoryHandle(n,o){let k=join(p,n);if(!await fs('exists',k,o?.create?'directory':null))throw new DOMException('Missing','NotFoundError');return dir(k);},
       async getFileHandle(n,o){let k=join(p,n);if(!await fs('exists',k,o?.create?'file':null))throw new DOMException('Missing','NotFoundError');return file(k);}});
-    let file=p=>({kind:'file',async getFile(){return new File([await fs('get',p)],p.split('/').pop());},
-      async createWritable(){let value;return {async write(x){value=x},async close(){if(!await fs('write',p,value))throw new Error('Network write interrupted');},async abort(){}}}});
-    window.showDirectoryPicker=async()=>dir('/');
+    let file=p=>({kind:'file',async getFile(){const value=await fs('get',p);return new File([Array.isArray(value)?new Uint8Array(value):value],p.split('/').pop());},
+      async createWritable(){let value;return {async write(x){value=x instanceof Blob?Array.from(new Uint8Array(await x.arrayBuffer())):x},async close(){if(!await fs('write',p,value))throw new Error('Network write interrupted');},async abort(){}}}});
+    window.showDirectoryPicker=async opts=>dir(opts?.id==='dc-wizard-local-staging'?'/local-scratch':'/');
 })()"""
 profile['rules']['referenceComparisonMode']='required'
 profile['standardsProfile']={'type':'hdr-doc-control-standards','version':1,'id':'11111111-1111-4111-8111-111111111111',
@@ -90,6 +93,7 @@ with sync_playwright() as p:
     d.get_by_role('button',name='Save expected list').click()
     page.locator('#open-drawing-manager').click()
     drawing=pdf(expected,'A-002','P03')
+    page.locator('#extract-in-batches').uncheck()
     page.locator('#files').set_input_files(drawing)
     manager=page.locator('#drawing-manager')
     expect(manager.get_by_text('1 PDF connected',exact=False)).to_be_visible()
@@ -196,6 +200,27 @@ with sync_playwright() as p:
     dlg.get_by_role('button',name='Save QA completion').click()
     expect(page.locator('#status')).to_contain_text('QA complete')
     assert sum(bool(v) for k,v in fs.items() if k.startswith('/Issue Register/'))==2
+    # A colleague opens the same shared review in another browser tab, stages
+    # only a matching PDF into their own separate local folder and clears it.
+    reviewer=app();reviewer.locator('#launch-review-options > summary').click()
+    reviewer.locator('#launch-shared-review').click()
+    expect(reviewer.locator('#shared-review-tools')).to_contain_text('Shared review',timeout=20000)
+    reviewer.locator('#step-files').click()
+    reviewer.locator('#extraction-performance > summary').click()
+    reviewer.locator('#local-staging-settings summary').click()
+    reviewer.locator('#local-staging-start').click()
+    expect(reviewer.locator('#local-staging-status')).to_contain_text('Local staging active')
+    reviewer.locator('#open-drawing-manager').click()
+    reviewer.locator('#files').set_input_files([drawing,pdf('unrelated.pdf','A-999','P03')])
+    expect(reviewer.locator('#status')).to_contain_text('1 published PDFs reconnected',timeout=30000)
+    staged=[v for k,v in fs.items() if k.startswith('/local-scratch/') and k.endswith('.pdf')]
+    assert len(staged)==1 and bytes(staged[0])==drawing['buffer']
+    reviewer.locator('#drawing-manager').get_by_role('button',name='Done',exact=True).click()
+    reviewer.locator('#local-staging-clear').click()
+    expect(reviewer.locator('#local-staging-status')).to_contain_text('Local staging off')
+    assert not any(k.startswith('/local-scratch/') for k in fs)
+    assert sum(bool(v) for k,v in fs.items() if k.startswith('/Issue Register/'))==2
+
     assert not errors,errors
     ctx.close();browser.close()
     print('Shared profile, Compare freshness, fail/retry, idempotency, register and final report passed.')

@@ -67,6 +67,7 @@ with TemporaryDirectory() as folder,sync_playwright() as p:
     app.locator('#apply-project-rules').click()
     app.locator('#step-files').click()
     app.get_by_role('button',name='Manage drawings',exact=True).click()
+    app.locator('#extract-in-batches').uncheck()
     app.locator('#files').set_input_files([pdf('A-001 - Foundation plan.pdf','A-001','P03'),pdf('A-002.pdf','A-002','P03')])
     dlg=app.locator('#drawing-manager')
     expect(dlg.get_by_text('2 PDFs connected',exact=False)).to_be_visible()

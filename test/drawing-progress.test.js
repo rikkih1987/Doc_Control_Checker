@@ -28,7 +28,7 @@ test('reports waiting, OCR, load failures, extraction failures and QA failures w
     ruleCount:3,unresolved:r=>r.issues,blocking:r=>r.issues.filter(i=>i.blocking),incompleteCheck:()=>''});
   assert.deepEqual(items.map(i=>[i.loaded,i.extraction,i.checked,i.result]),[
     ['done','done','done','Blocking checks'],['done','failed','notRun','Extraction skipped'],
-    ['done','active','notRun','OCR running'],['done','done','waiting','Checks queued'],
+    ['done','active','notRun','OCR / graphical checks running'],['done','done','waiting','Checks queued'],
     ['done','done','done','Passed so far'],['notRun','notRun','notRun','Reconnect PDF'],
     ['skipped','notRun','notRun','Loading skipped'],
   ]);

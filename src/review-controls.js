@@ -17,7 +17,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   getDrawingStatus = () => 'all', resetDrawingStatus = () => {}, getDrawingQa, getQuickDrawings, openQuickDrawing, resetQuickCheck, getIssueQueuePosition }) {
   const filters = { ...defaults };
   const filterKinds = () => parseReviewKinds(filters.severity);
-  const kindLabels = {blocking:'Blocking', warning:'Warnings', skipped:'Skipped', pending:'Waiting for OCR', pass:'Passed'};
+  const kindLabels = {blocking:'Blocking', warning:'Warnings', skipped:'Skipped', pending:'Waiting for OCR / graphics', pass:'Passed'};
   const activeKinds = (view = mode) => filterKinds().filter(kind => view !== 'issues' || !['pending','pass'].includes(kind));
   let mode = 'issues', group = null, issuePage = 0, drawingPage = 0, drawingSort = 'number', drawingGroup = '', batchPage = 0, draft = [], draftSnapshots = new Map();
   let hiddenColumns = new Set(), hiddenColumnKeys = new Set(), columnOrder = [];

@@ -88,9 +88,9 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 1. **Open Manage drawings.** Use **Choose PDFs**, drop files in or select **Pick folder**. Go straight to the folder of single sheets. Clear **Include subfolders** for a flat folder. Reopen the dialogue to add more without replacing your drawings.
 2. **Find and organise PDFs.** Search by filename, drawing number or package. Filter by status or package. Tick individual rows, use the page checkbox, or **Select all filtered**. Choose a package **From project rules** or enter a drawing-set label, then choose **Assign package**. Manual and automatic packages can coexist; neither is required. **Remove manual package** leaves automatic matches intact. **Remove selected PDFs** removes them from the set, not from disk.
 3. **Set the expected list if needed.** Choose **Done**, then open **Expected drawings**. Add filenames, **Paste list** or **Import CSV**, review the preview and choose **Save expected list**.
-4. **Extract the new sheets.** Choose **Extract drawing data** after the PDFs connect. Only **Re-extract loaded sheets** reruns existing results. A single-sheet rule skips multi-page files.
+4. **Extract the new sheets.** With automatic extraction off, choose **Extract drawing data** after PDFs connect. Only **Re-extract loaded sheets** reruns existing results. A single-sheet rule skips multi-page files.
 
-**Review while loading:** In **Manage drawings**, tick **Start review while PDFs load** before choosing PDFs. Select **Review loaded drawings** as soon as the first sheet is extracted. Text-based sheets keep moving while scans wait in the OCR queue. Export and final readiness wait for the full set.
+**Review while loading:** **Start review while PDFs load** is on by default in Manage drawings. Untick to connect only. Select **Review loaded drawings** as soon as text results arrive. All native text is read before OCR or graphical checks. Draft reports remain provisional; final QA waits for the full set.
 
 {img intake|Manage drawings: filter the list and see automatic and manual packages separately.}
 {img timing-download|Use the timings report to compare the same set on local disk and on the project share.}
@@ -99,21 +99,21 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 
 # Track drawing progress
 
-1. **Read the checklist from top to bottom.** PDF loading counts files. Extraction counts sheets. A green tick on loading can still have a separate skipped-files count. If loading is finished but OCR is running, leave DC Wizard to process the queue.
+1. **Read the checklist from top to bottom.** PDF loading counts files. Extraction counts sheets. A green tick on loading can still have a separate skipped-files count. The status shows PDF text first, followed by OCR / graphics after the text pass completes.
 2. **Open View drawing progress.** Search by filename or page, or filter to items still processing or skipped/failed. Expand a row to see the reason. **Checked** means the rules ran; the separate **QA result** tells you if the sheet passed or needs review.
-3. **Review while batches run.** Text checks are available even when other fields show **Waiting for OCR**. You can resolve completed findings, but not sign off a partial sheet. Results remain provisional. Use **Retry skipped extraction** for a connected PDF, or select an unreadable/unconnected PDF again after fixing it.
+3. **Review while batches run.** Text checks are available even when other fields show **Waiting for OCR** or **Waiting for graphical checks**. You can resolve completed findings, but not sign off a partial sheet. Results remain provisional. Use **Retry skipped extraction** for a connected PDF, or select an unreadable/unconnected PDF again after fixing it.
 
 {img progress-checklist|The live checklist separates loading, extraction, drawing checks and submission.}
 {img progress-details|Per-drawing progress separates the completion of a check from its QA result.}
 # Work while OCR runs
 
-1. **Review the fields that are ready.** When the layout is known, text checks can be resolved while another field is marked **Waiting for OCR**. A correction you make stays in place when OCR returns. You cannot mark the whole sheet complete while OCR is pending.
-2. **Prioritise OCR** moves a matching filename, drawing number, or known package ahead of queued work. Active reads keep going. Required drawing data is handled before optional package OCR.
-3. **Choose the worker count before a run.** Open **Add PDFs → Extraction performance**. Leave **1 worker** unless you want to compare it with **2 workers** on the same drawing set. Two can use more CPU and memory. Use **Download last run timings** and compare speed, accuracy and how responsive Review feels.
+1. **Review the fields that are ready.** Text is read first, including native package labels. If the layout is known, review text findings while OCR and graphical checks queue. Key plan and north arrow checks run only after the text pass. Partial sheets cannot be signed off.
+2. **Prioritise OCR** moves a matching filename, drawing number, or known package ahead of queued work. The text pass always finishes first. Required text fallback and graphical checks run before optional package OCR.
+3. **Extraction performance.** Choose 2/4/6 text workers (default 6), 1/2/3 independent PDF parsers (default 3), and 1/2 OCR workers (default 1). The 256/512 MB memory cache lasts for the session. Optional **Local disk staging** copies verified connected PDFs into a private local scratch folder (4 GB maximum); shared reviews still use original drawing identities. Clear staging when finished; manually remove the named scratch folder after an unexpected close. Compare settings using **Download last run timings**.
 4. **Finish or resume.** After stopping, use **Extract drawing data** to continue pending sheets. **Retry skipped extraction** is available when OCR actually failed. Keep the original PDFs if you save a review backup to resume later.
 
-{img ocr-workers|This browser remembers the choice. Changing it does not affect an active run.}
-{img ocr-live|A text check can already be in Review while two workers read other fields.}
+{img ocr-workers|Worker counts and memory budget are remembered by this browser; disk staging is opt-in each session.}
+{img ocr-live|Text checks are reviewable while the OCR and graphical queue is processing.}
 
 # Verify a field manually
 
@@ -127,7 +127,7 @@ Use one PDF per drawing. Keep source PDFs accessible so you can reconnect them l
 # Review
 Quick review uses your selection or filters, not just the current page.
 
-1. **Find the right work.** Select **Blocking**, **Warnings**, or both. In **Drawings** you can also filter **Waiting for OCR** or **Passed**. The tick and outline mean a filter is selected; the badge colour and label show a result. Read **Active filters** and the result count to see exactly what’s in view.
+1. **Find the right work.** Select **Blocking**, **Warnings**, or both. In **Drawings** you can also filter **Waiting for OCR / graphics** or **Passed**. The tick and outline mean a filter is selected; the badge colour and label show a result. Read **Active filters** and the result count to see exactly what’s in view.
 2. **Start Quick review.** Tick rows to review the selection in this view, or leave them unticked to review all filtered results. The button shows the count. While active, filters stay visible but locked. Select **Quick review active · Exit** to change them. **Issues** steps through checks; **Drawings** steps through PDFs, including clean sheets. **Skip open warnings** leaves them unchanged. **Back to Issues / Drawings** returns to the list.
 3. **Inspect and decide.** Expand a drawing to see **Expected**, **Recorded on drawing** and the mapped PDF crop when available. Correct the recorded value, reject, or **Approve exception** with a reason. **Review all similar…** previews equivalent issues before a batch decision.
 4. **Confirm separately.** Use **Mark drawing reviewed** on a clean sheet. Resolve skips and check **Drawing set readiness** below the grid. It separates drawing checks from the register comparison. Use **Retry package scans** for grouping failures; drawing decisions stay unchanged.

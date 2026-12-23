@@ -168,6 +168,7 @@ export function matchTemplate(candidates, evidence, sizes = new Map()) {
   if (!candidates.length) return { warning: 'No mapped layout is available. Save a title block layout before extracting.' };
   const printedCodes = new Set([...sizes.values()].filter(size => size && size.confidence >= 65).map(size => size.code));
   const measured = pdfPaperSize(evidence.size);
+  const text=candidates.some(layout=>(layout.criteria??[]).some(c=>c.purpose!=='verify'))?canonical(evidence.text):'';
   const scores = candidates.flatMap(template => {
     const expected = template.sheetFormat || pdfPaperSize(template.size);
     const matchesSize = template.size && ['width', 'height'].every(axis =>
@@ -177,7 +178,6 @@ export function matchTemplate(candidates, evidence, sizes = new Map()) {
     const matchesPrinted = usePrinted && printed.code === expected;
     let points = matchesSize || (expected && measured === expected) ? 3 : template.size ? -2 : 0;
     if (usePrinted) points += matchesPrinted ? 12 : -6;
-    const text = canonical(evidence.text);
     const criteria = template.criteria ?? [];
     for (const [index, criterion] of criteria.entries()) {
       if (criterion.purpose === 'verify') continue;

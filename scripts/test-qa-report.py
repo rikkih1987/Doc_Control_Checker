@@ -53,6 +53,7 @@ with TemporaryDirectory() as folder,sync_playwright() as p:
     expect(app.locator('#profile-file')).to_contain_text('Riverside QA')
     app.locator('#step-files').click()
     app.get_by_role('button',name='Manage drawings',exact=True).click()
+    app.locator('#extract-in-batches').uncheck()
     app.locator('#files').set_input_files([pdf('A-001.pdf','A-001','P02'),pdf('A-002.pdf','A-002','P03'),pdf('typo.pdf','A-003','P03'),
       dict(name='bad.pdf',mimeType='application/pdf',buffer=b'broken')])
     dlg=app.locator('#drawing-manager')

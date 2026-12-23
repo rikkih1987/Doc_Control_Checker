@@ -2,7 +2,7 @@ import { openStandardsManager } from './standards-controls.js';
 import { addStandardsVersion, adoptStandards, hasProjectOverrides, latestStandards, mappedFieldPurpose, parseStandardsProfile, standardsFields, standardsRules, standardsUsage, projectType } from './standards-profile.js';
 import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings } from './project-register.js';
 import { drawingNumberKey } from './drawing-identity.js';
-import { recogniseLayout } from './layout-recognition.js';
+import { recogniseLayout, layoutSizeCompatible } from './layout-recognition.js';
 import { profilePreflight } from './profile-preflight.js';
 import { openLayoutRecognition, openProfilePreflight } from './layout-recognition-controls.js';
 import { captureQaEvidence, exportQaReport } from './qa-report-export.js';
@@ -10,8 +10,11 @@ import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
 import { drawingProgressItems, drawingProgressOverview, progressPageKey } from './drawing-progress.js';
 import { renderDrawingProgressDialog } from './drawing-progress-dialog.js';
+import { createPdfDiskStage } from './pdf-disk-stage.js';
+import { createPdfByteCache } from './pdf-byte-cache.js';
+import { installPerformanceChoice, reviewPublishThreshold } from './text-performance.js';
 import { installOcrWorkerPreference } from './ocr-worker-preference.js';
-import { checkDependencies, currentManualOcrVerification, mergeOcrFields, rowAwaitingOcr, verifyWaitingOcrField } from './ocr-review.js';
+import { checkDependencies, currentManualOcrVerification, mergeOcrFields, rowAwaitingOcr, verifyWaitingOcrField, isGraphicalField, pendingReadingLabel } from './ocr-review.js';
 import { createDrawingTimings } from './drawing-timings.js';
 import { loupeCrop } from './capture-loupe.js';
 import { runPdfIntake } from './pdf-intake.js';
@@ -38,7 +41,7 @@ import { checkEvaluationBlocker, checkRuleSummary } from './check-builder-model.
 import { makeDrawingCheckBuilder } from './check-builder.js';
 import { compareAgainstReference, comparisonFieldDisplay, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence } from './ocr-evidence.js';
-import { createOcr, extractPage, openPdf, previewViewport, readLayoutLabelText, readLayoutLabelOcr, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
+import { createOcr, extractPage, openPdf, setPdfParserCount, resetPdfParsers, previewViewport, readLayoutLabelText, readLayoutLabelOcr, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
 import { canonical, captureFields, checkConfiguredDrawings, checkRegister, defaultRules, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, toCsv, workspaceKey } from './templates.js';
 import { addCoverageColumns, exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
@@ -119,7 +122,43 @@ let activeFolderScan, activePdfIntake, pendingFolderPicker;
 const documents = new Map();
 let activeDocument;
 let runTimings, latestTimings;
-const openDrawingPdf = (file, options) => openPdf(file, { ...options, timings:runTimings });
+const byteCache=createPdfByteCache();
+const diskStage=createPdfDiskStage({onChange:drawDiskStage});
+function drawDiskStage(){
+  const mb=Math.round(diskStage.bytes/1024**2);
+  ui['local-staging-status'].textContent=diskStage.active
+    ? 'Local staging active · '+mb+' MB of 4096 MB · '+diskStage.name+(diskStage.failures?' · '+diskStage.failures+' cache failures; original files used':'')
+    : 'Local staging off.';
+  if(diskStage.cleanupFailures.length)ui['local-staging-status'].textContent+=' Remove leftover scratch folders manually: '+diskStage.cleanupFailures.join(', ');
+  ui['local-staging-start'].hidden=diskStage.active;
+  ui['local-staging-clear'].hidden=!diskStage.active&&!diskStage.cleanupFailures.length;
+}
+const openDrawingPdf = async (file, options = {}) => {
+  const cached=options.knownHash && byteCache.get(options.knownHash,file.size);
+  if(cached)runTimings?.record('pdfCacheHit',0);
+  if(!cached&&options.knownHash&&diskStage.active){
+    const staged=await withDrawingDeadline(()=>diskStage.get(options.knownHash,file.size),5000,{signal:options.signal}).catch(()=>undefined);
+    options.signal?.throwIfAborted();
+    if(staged){
+      try{
+        const opened=await openPdf(staged,{...options,knownHash:undefined,expectedHash:options.knownHash,ranged:false,cached:true,timings:runTimings});
+        runTimings?.record('pdfDiskStageHit',0);
+        return opened;
+      }catch(error){options.signal?.throwIfAborted();await diskStage.delete(options.knownHash);}
+    }
+  }
+  let stageCandidate;
+  const opened=await openPdf(cached||file,{...options,...(cached?{ranged:false,cached:true}:{}),timings:runTimings,
+    retainVerifiedBytes:(hash,source,data)=>{
+      const start=performance.now();
+      try{if(byteCache.put(hash,source,data))runTimings?.record('pdfCacheStore',performance.now()-start);}
+      catch{/* Cache allocation is best-effort; extraction remains authoritative. */}
+      if(diskStage.active&&options.stageOnConnect){
+        try{stageCandidate=byteCache.get(hash,source.size)??new File([data],source.name,{type:'application/pdf'});}catch{}
+      }
+    }});
+  return {...opened,stageCandidate};
+};
 const pdfCache = createPdfCache(openDrawingPdf,{pinned:entry => entry === activeDocument});
 const pageCount = entry => entry.input?.pages ?? entry.pdf?.numPages;
 const acquirePdf = (entry,signal) => entry.acquire ? entry.acquire(signal) : Promise.resolve({pdf:entry.pdf,release() {}});
@@ -144,8 +183,29 @@ let results = [];
 let busy = false;
 let draftQaExporting = false;
 const getOcrWorkers = installOcrWorkerPreference(ui['ocr-worker-count'],{isBusy:()=>busy});
+const getTextWorkers=installPerformanceChoice(ui['text-worker-count'],'hdr.doc-control.text-workers.v1',[2,4,6],6,{isBusy:()=>busy});
+const getCacheMb=installPerformanceChoice(ui['pdf-byte-cache'],'hdr.doc-control.byte-cache.v1',[0,256,512],256,{isBusy:()=>busy,onChange:mb=>byteCache.setLimit(mb*1024*1024)});
+const getPdfParsers=installPerformanceChoice(ui['pdf-parser-count'],'hdr.doc-control.pdf-parsers.v1',[1,2,3],3,{isBusy:()=>busy,onChange:setPdfParserCount});
+ui['local-staging-start'].addEventListener('click',async()=>{
+  if(busy||diskStage.active)return;
+  if(!supportsFolderScan){message('Local disk staging needs a browser that supports folder access. Memory caching remains available.');return;}
+  if(!window.confirm('Use a private, approved local disk folder, not a shared or synced folder. DC Wizard will copy verified PDFs into a new temporary subfolder (up to 4 GB). If the browser closes unexpectedly, delete that subfolder manually. Continue?'))return;
+  try{
+    const root=await window.showDirectoryPicker({mode:'readwrite',id:'dc-wizard-local-staging'});
+    if(busy||diskStage.active)return;
+    await diskStage.start(root);
+    message('Local PDF staging enabled for drawings connected from now on. Shared review data is unchanged.');
+  }catch(error){if(error?.name!=='AbortError')message('Could not start local staging: '+error.message);}
+});
+ui['local-staging-clear'].addEventListener('click',async()=>{
+  if(busy)return;
+  const clean=await diskStage.clear();
+  message(clean?'Local staging cleared. Original PDFs and review decisions are unchanged.':'Staging stopped. Delete the listed scratch folder manually.');
+});
+drawDiskStage();
+
 let progressiveIntake, progressRun, recentReconnectSkips, recentIntake;
-let lastProgressPaint = -Infinity, lastProgressDetailPaint = -Infinity;
+let lastProgressPaint = -Infinity, lastProgressDetailPaint = -Infinity, progressPaintTimer;
 const newProgressRun = options => ({ targets:new Set(), pageStates:new Map(), extracted:0, extractFailures:0, ...options });
 const reviewBusy = () => busy && !progressiveIntake;
 let step = 'template';
@@ -411,7 +471,7 @@ function updateControls() {
   ui['restore-checkpoint'].disabled = ui['clear-checkpoint'].disabled = busy || sharedActive();
 }
 
-function drawSetup() {
+function drawSetup(background = false) {
   drawStageStatus();
   drawDrawingProgress();
   ui['setup-pdf-status'].textContent = setupDocument
@@ -425,6 +485,7 @@ function drawSetup() {
   ui['drawing-intake-summary'].textContent =
     `${documents.size} PDFs connected${inputs.length > documents.size ? ` · ${inputs.length - documents.size} to reconnect` : ''}${failures ? ` · ${failures} skipped` : ''}`;
   drawingManager?.draw();
+  if(background && busy){updateControls();return;}
   ui.fields.replaceChildren(...template.fields.map(captureControls),
     captureControls({ ...sheetSizeField, readMode: template.sheetSizeReadMode }));
   ui['presence-controls'].replaceChildren(...presenceFields.map(({ id, label }) => {
@@ -636,10 +697,16 @@ function drawDrawingProgress(force = false) {
     Boolean(inputs.length || skippedLoads.size || excludedLoads.size || progressRun);
   board.hidden = !visible || (step === 'review' && !board.closest('dialog'));
   ui['review-progress-history'].hidden = step !== 'review' || !visible || Boolean(progressRun);
-  if (!visible) return;
+  if (!visible) {clearTimeout(progressPaintTimer);progressPaintTimer=undefined;return;}
   ui['prioritise-ocr'].hidden = step==='review' || !progressRun?.extract || !progressRun.prioritize;
   const now = performance.now();
-  if (!force && progressRun && now - lastProgressPaint < 230) return;
+  if (!force && progressRun && now - lastProgressPaint < 230) {
+    // Paint the last scheduler state even if held OCR jobs emit no more
+    // progress events. This avoids a stale queue count or text-phase label.
+    progressPaintTimer??=setTimeout(()=>{progressPaintTimer=undefined;drawDrawingProgress(true);},230-(now-lastProgressPaint));
+    return;
+  }
+  clearTimeout(progressPaintTimer);progressPaintTimer=undefined;
   lastProgressPaint = now;
   const shared = sharedActive();
   const rows = shared ? results.filter(sharedScope) : results;
@@ -661,9 +728,9 @@ function drawDrawingProgress(force = false) {
     const active=progressRun.lanes?.ocrActive ?? 0;
     const finished=rows.length-partial-failed;
     const n=value=>value.toLocaleString('en-GB');
-    const parts=[`${n(connected)} PDFs connected`,`${n(finished)} sheets extracted`,
+    const parts=[`${n(connected)} PDFs connected`,`${n(finished)} sheets extracted`,progressRun.lanes?.textPhase==='complete'?'Text pass complete':'PDF text pass first',
       ...(rules.drawingChecks.length ? ['Drawing-check results are provisional'] : []),
-      ...(waiting || active ? [`OCR: ${n(active)} active · ${n(waiting)} waiting`] : partial ? [`${n(partial)} sheets need OCR`] : [])];
+      ...(waiting || active ? [`OCR / graphics: ${n(active)} active · ${n(waiting)} waiting`] : partial ? [`${n(partial)} sheets need OCR`] : [])];
     const text=parts.join(' · ');
     if (detail.textContent!==text) detail.textContent=text;
   }
@@ -876,13 +943,13 @@ async function addFiles(files, scanNote = '', discovery = null) {
   if (!sharedActive() && ui['extract-in-batches'].checked) {
     try {
       candidates = availableTemplates();
-      if (!candidates.length) throw new Error('Map a title block layout before starting drawing batches.');
-      ensureDrawingChecksApplied(readRuleForm());
+      if (!candidates.length) candidates=undefined; // A project without mappings may still connect PDFs.
+      else ensureDrawingChecksApplied(readRuleForm());
     } catch (error) { showExtractionBlocker(error); return; }
   }
   busy = true;
   recentReconnectSkips = undefined;
-  const ocrWorkers = getOcrWorkers(), existingPartial = new Map(), previews = new Set();
+  const ocrWorkers = getOcrWorkers(), textWorkers=getTextWorkers(), existingPartial = new Map(), previews = new Set();
   const run = progressRun = newProgressRun({kind:'load',extract:Boolean(candidates),ocrWorkers,total:files.length,
     checked:0,connected:0,duplicates:0,loadFailures:0,pendingFiles:new Map(files.map((file,i)=>[file,
       {id:`load:${i}:${sourceLabel(file)}`,name:sourceLabel(file),loaded:'waiting'}])), reconnectFailures:new Map()});
@@ -925,7 +992,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
       opened = await timings.measure('pdfIntake', () => withDrawingDeadline(async signal => {
         const readable = typeof file.getFile === 'function' ? await timings.measure('fileHandle', () => file.getFile()) : file;
         signal.throwIfAborted();
-        return { ...await openDrawingPdf(readable, {signal}), readable };
+        return { ...await openDrawingPdf(readable, {signal,stageOnConnect:true}), readable };
       },undefined,{signal}));
       signal.throwIfAborted();
       const { pdf, hash, close, readable } = opened;
@@ -953,6 +1020,10 @@ async function addFiles(files, scanNote = '', discovery = null) {
         excludedLoads.delete(label);
       }
       const reference = input ?? { key:JSON.stringify([hash,label]), path, name:file.name, hash, pages:pdf.numPages };
+      if(opened.stageCandidate&&diskStage.active){
+        await timings.measure('pdfDiskStageWrite',()=>withDrawingDeadline(stageSignal=>diskStage.put(hash,opened.stageCandidate,stageSignal),10000,{signal})).catch(()=>{});
+        signal.throwIfAborted();
+      }
       if (!input) { inputs.push(reference); indexInput(reference); }
       documents.set(reference.key,pdfCache.register(reference,readable,{pdf,close}));
       opened = undefined; // Ownership moved to the cache.
@@ -994,8 +1065,8 @@ async function addFiles(files, scanNote = '', discovery = null) {
       lastPaint = now;
       const elapsed = Math.floor((Date.now() - intakeStarted) / 1000);
       const reading = currentReaders[0] ? ` · Reading ${sourceLabel(currentReaders[0])}${currentReaders.length > 1 ? ` and ${currentReaders.length-1} more` : ''}` : '';
-      const {text, ocrActive, ocrWaiting} = extractionState;
-      const activeExtraction = candidates ? ' · Text ' + text + ' active · OCR ' + ocrActive + ' active / ' + ocrWaiting + ' waiting' : '';
+      const {text, ocrActive, ocrWaiting, textPhase} = extractionState;
+      const activeExtraction = candidates ? ' · '+(textPhase==='complete'?'Text pass complete':'PDF text first')+' · Text ' + text + ' active · OCR / graphics ' + ocrActive + ' active / ' + ocrWaiting + ' waiting' : '';
       const review = progressiveIntake ? ' · ' + progressiveIntake.extracted + ' sheets ready for Review' : '';
       message((checkedTotal === files.length && candidates ? 'PDF loading finished · Extracting drawing data · ' : 'Loading PDFs · ') + checkedTotal + ' of ' + files.length + ' checked · ' + connected + ' connected · ' + failures + ' skipped · ' + elapsed + 's' + reading + activeExtraction + review);
     };
@@ -1020,22 +1091,23 @@ async function addFiles(files, scanNote = '', discovery = null) {
         timings.firstReady();
       }
       if (!row.error && !firstSuccess) { firstSuccess = true; publish(); }
-      else if (unpublished >= 25) publish();
-      else publishTimer ??= setTimeout(publish,700);
+      else if (unpublished >= reviewPublishThreshold(files.length)) publish();
+      else publishTimer ??= setTimeout(publish,850);
     };
     if (candidates) pipeline = makeSheetPipeline(candidates,undefined,{signal,timings,complete,ocrWorkers,
       preview(row) {
         if (!previews.has(row)) { previews.add(row); results.push(row); }
         unpublished++;
         if (!firstSuccess) { firstSuccess=true; publish(); }
-        else publishTimer ??= setTimeout(publish,700);
+        else publishTimer ??= setTimeout(publish,850);
       },updated(row) {
       if (!row.packageScanIssue) packageProblems.delete(row);
       unpublished++;
-      publishTimer ??= setTimeout(publish,700);
+      publishTimer ??= setTimeout(publish,850);
     },run,changed(state) {
+      const phaseChanged=extractionState.textPhase!==state.textPhase;
       extractionState = state;
-      showProgress();
+      showProgress(phaseChanged);
     }});
     const consume = pipeline ? async key => {
       if (typeof key !== 'string') return;
@@ -1049,7 +1121,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
       }
     } : undefined;
     const loadBatch = async (chunk, offset) => {
-      const unchecked = await runPdfIntake(chunk,{signal,load,consume,update({checked,current}) {
+      const unchecked = await runPdfIntake(chunk,{signal,load,consume,concurrency:textWorkers,update({checked,current}) {
         ui.progress.value = checkedTotal = offset + checked;
         currentReaders = current;
         showProgress(checkedTotal === files.length);
@@ -1093,7 +1165,7 @@ async function addFiles(files, scanNote = '', discovery = null) {
     if (step === 'files' && !activeDocument && documents.size) void showPage(documents.values().next().value, 1);
     timings.review(() => refresh(!finishedBatches,Boolean(finishedBatches)));
     if (finishedBatches?.extracted) timings.firstShown();
-    finishTimings(timings,{ocrWorkers:candidates ? ocrWorkers : undefined,connected, loadSkipped:failures, processed, extractionSkipped:extractSkipped, packageScansSkipped:packageProblems.size, stopped:signal.aborted, interrupted:Boolean(unexpected)});
+    finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),cacheMb:getCacheMb(),ocrWorkers:candidates ? ocrWorkers : undefined,connected, loadSkipped:failures, processed, extractionSkipped:extractSkipped, packageScansSkipped:packageProblems.size, stopped:signal.aborted, interrupted:Boolean(unexpected)});
     if (skippedLoads.size || extractSkipped) ui['skipped-drawings'].open = true;
     const outcome = sharedActive() ? `${connected} published PDFs reconnected.${failures ? ` ${failures} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` :
       `${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.`;
@@ -1161,6 +1233,8 @@ async function removeDocuments(selection) {
   const entries = removing.map(input => documents.get(input.key)).filter(Boolean);
   inputs = inputs.filter(input => !keys.has(input.key));
   for (const key of keys) documents.delete(key);
+  const retainedHashes=new Set(inputs.map(input=>input.hash));
+  for(const input of removing)if(!retainedHashes.has(input.hash)){byteCache.delete(input.hash);await diskStage.delete(input.hash);}
   results = results.filter(row => !keys.has(row.input.key));
   if (selectedRow && keys.has(selectedRow.input.key)) selectedRow = undefined;
   for (const row of bulkSelection) if (keys.has(row.input.key)) bulkSelection.delete(row);
@@ -2047,13 +2121,21 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
       const evidence=packageEvidence.get(seed) ?? {items:[],shxItems:[]};
       Object.assign(row,await extractPage(page,evidence,seed.template,rules,getOcr,signal,{seed,priority:options.priority}));
       row.template=seed.template;
-      row.sheetSize=seed.sheetSize;
+      row.sheetSize={...seed.sheetSize};
       row.templateWarning=seed.templateWarning;
       row.layoutRecognition=seed.layoutRecognition;
-      row.presence=seed.presence;
+      row.presence={...seed.presence};
+      if(seed.pendingOcr?.includes('sheetSize')) {
+        row.sheetSize.printed=await readPrintedSize(page,evidence,seed.template.boxes.sheetSize,getOcr,'ocr',signal);
+      }
+      for(const {id} of presenceFields) if(seed.pendingOcr?.includes(id)){
+        const read=()=>recognisePresence(page,seed.template.boxes[id],seed.template.presenceReferences[id],id==='northArrow',signal);
+        row.presence[id]=await (runTimings?runTimings.measure('graphicalRecognition',read):read());
+        signal?.throwIfAborted();
+      }
       return row;
     }
-    const evidence = await whileDrawingActive(signal,() => readPageEvidence(page));
+    const evidence = await whileDrawingActive(signal,() => runTimings?runTimings.measure('pdfTextAndAnnotations',()=>readPageEvidence(page)):readPageEvidence(page));
     if (rules.drawingPackages?.some(pkg => !pkg.manualOnly)) packageEvidence.set(row, evidence);
     signal?.throwIfAborted();
     const identification=chosen?null:await recogniseLayout(candidates,{
@@ -2067,13 +2149,25 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
     const sizeCandidates=chosen?[chosen]:identification?.handled?(identification.template?[identification.template]:[]):eligible;
     const sizes = new Map();
     const crops = new Map();
+    const deferredSize=new Set();
     for (const layout of sizeCandidates) {
       signal?.throwIfAborted();
       const box = layout.boxes.sheetSize;
       if (!box) continue;
       const key = [box.x, box.y, box.width, box.height, layout.sheetSizeReadMode].join(',');
-      if (!crops.has(key)) crops.set(key, await readPrintedSize(page, evidence, box, getOcr, layout.sheetSizeReadMode, signal));
-      sizes.set(layout, crops.get(key));
+      if (!crops.has(key)) {
+        try { crops.set(key, await readPrintedSize(page,evidence,box,getOcr,layout.sheetSizeReadMode,signal)); }
+        catch(error){
+          // A securely identified layout can read a printed size later.
+          // Legacy competing layouts may depend on this evidence: defer the
+          // sheet instead of guessing which mapped fields should be used.
+          const unambiguous=chosen || identification?.handled&&identification.template===layout ||
+            sizeCandidates.length===1&&layoutSizeCompatible(layout,evidence.size);
+          if(error!==deferDrawingOcr || !options.probe || !unambiguous)throw error;
+          deferredSize.add(layout);crops.set(key,undefined);
+        }
+      }
+      sizes.set(layout,crops.get(key));
     }
     signal?.throwIfAborted();
     const matched = chosen ? { template: chosen } : identification?.handled ? identification : matchTemplate(eligible, evidence, sizes);
@@ -2087,10 +2181,14 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
     if (row.template) {
       Object.assign(row, await extractPage(page, evidence, row.template, rules, getOcr, signal, {textFirst:options.probe}));
       row.presence = {};
+      if(deferredSize.has(row.template))row.pendingOcr.push('sheetSize');
       for (const { id } of presenceFields) {
         signal?.throwIfAborted();
         const box = row.template.boxes[id];
-        if (box) row.presence[id] = await recognisePresence(page, box, row.template.presenceReferences[id], id === 'northArrow', signal);
+        if (box) {
+          if(options.probe)row.pendingOcr.push(id);
+          else {const read=()=>recognisePresence(page,box,row.template.presenceReferences[id],id==='northArrow',signal);row.presence[id]=await (runTimings?runTimings.measure('graphicalRecognition',read):read());signal?.throwIfAborted();}
+        }
       }
       for (const { id } of reviewFields(row.template)) {
         const override = target.values?.[id]?.override;
@@ -2174,18 +2272,21 @@ async function groupDrawing(row, entry, batch, { signal, probe = false } = {}) {
   let usedOcr = false, trouble;
   try {
     const classification = await withDrawingDeadline(async inner => {
-      const lease = await acquirePdf(entry,inner);
+      const existingEvidence=packageEvidence.get(row);
+      const classify=(page,evidence)=>classifyDrawingPackages(page,evidence,row.template,rules.drawingPackages,
+        probe?requireDrawingOcr:()=>{usedOcr=true;return batch.get(inner);},inner,
+        {resetOcr:()=>batch?.reset(),problem:value=>{trouble=value;}});
+      // Native classification already has the page text. Do not acquire a
+      // second decoded PDF or render anything until a slow read is necessary.
+      if(probe && existingEvidence)return await classify(null,existingEvidence);
+      const lease=await acquirePdf(entry,inner);
       try {
-        const page = await whileDrawingActive(inner,() => lease.pdf.getPage(row.number));
+        const page=await whileDrawingActive(inner,()=>lease.pdf.getPage(row.number));
         inner.throwIfAborted();
-        const evidence = packageEvidence.get(row) ?? await whileDrawingActive(inner,() => readPageEvidence(page));
+        const evidence=existingEvidence??await whileDrawingActive(inner,()=>readPageEvidence(page));
         inner.throwIfAborted();
-        return await classifyDrawingPackages(page, evidence, row.template, rules.drawingPackages,
-          probe ? requireDrawingOcr : () => {
-            usedOcr = true;
-            return batch.get(inner);
-          }, inner, { resetOcr: () => batch?.reset(), problem: value => { trouble = value; } });
-      } finally { lease.release(); }
+        return await classify(page,evidence);
+      } finally {lease.release();}
     }, 12_000, {signal});
     row.packageDiscoveries = classification.discoveries;
     if (trouble) row.packageScanIssue = trouble;
@@ -2215,7 +2316,7 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
       isolated:!probe&&(job.target.extractionTimedOut||/after 60 seconds/.test(job.target.error??'')),
     }));
   async function classify(row,job,probe,lane=0) {
-    if (!row.error&&!rowAwaitingOcr(row)&&rules.drawingPackages?.some(pkg=>!pkg.manualOnly)) {
+    if (!row.error&&(probe||!rowAwaitingOcr(row))&&rules.drawingPackages?.some(pkg=>!pkg.manualOnly)) {
       const names=await timings.measure(probe?'packageText':'packageOcr',
         ()=>groupDrawing(row,job.entry,worker(lane,'packageRecognition'),{signal,probe}));
       setAutomaticPackages(row,names);
@@ -2223,16 +2324,20 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
     return row;
   }
   async function finalizeFields(row,job) {
+    if(rowAwaitingOcr(row))return {row};
+    if(job.packageNativeDone)return {row};
+    const followUp=()=>({row,next:{...job,seed:undefined,packageRow:row,optional:true}});
+    if(job.packageNeedsOcr)return followUp();
     try { return {row:await classify(row,job,true)}; }
     catch (error) {
       if(error!==deferDrawingOcr) throw error;
       row.packageScanIssue='pending';
       setAutomaticPackages(row,[]);
-      return {row,next:{...job,seed:undefined,packageRow:row,optional:true}};
+      return followUp();
     }
   }
   const pipeline=createDrawingPipeline({
-    signal,changed,slowLimit:ocrWorkers,
+    signal,changed(state){if(state.textPhase==='complete')timings.textPassComplete();changed(state);},slowLimit:ocrWorkers,textFirst:true,
     complete(row) { run?.pageStates.delete(progressPageKey(row.input,row.number)); complete(row); },
     async probe(job) {
       const key=progressPageKey(job.target.input,job.target.number);
@@ -2250,12 +2355,17 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
         const row=await read(job,true);
         if (signal?.aborted || run !== progressRun) return {};
         if (rowAwaitingOcr(row)) {
+          const next={...job,seed:row};
+          // Native package discovery belongs to the text pass too; any image
+          // fallback is deferred until the required field/graphics queue finishes.
+          if(rules.drawingPackages?.some(pkg=>!pkg.manualOnly)){
+            try{await classify(row,job,true);next.packageNativeDone=true;}
+            catch(error){if(error!==deferDrawingOcr)throw error;row.packageScanIssue='pending';next.packageNeedsOcr=true;}
+          }
           packageEvidence.delete(row);
           run?.pageStates.set(key,'waitingOcr');
-          // With a known layout, even a fully scanned sheet can be read manually
-          // while all its mapped fields wait for OCR.
           if (!rowAwaitingOcr(old) && progressiveIntake) preview(row);
-          return {next:{...job,seed:row}};
+          return {next};
         }
         return await finalizeFields(row,job);
       } catch (error) {
@@ -2295,7 +2405,7 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
       run.queued?.delete(key);
       const needsGroups=rules.drawingPackages?.some(pkg=>!pkg.manualOnly);
       const changed=pipeline.replaceQueued(job=>job.seed===row&&!job.packageRow,job=>{
-        if (!needsGroups) return null;
+        if (!needsGroups || job.packageNativeDone) return null;
         row.packageScanIssue='pending';
         return {...job,seed:undefined,packageRow:row,optional:true};
       });
@@ -2363,7 +2473,7 @@ async function refreshPackageGroups(retryOnly = false) {
 async function runExtraction(queue, candidates, chosen) {
   if (busy || !queue.length || sharedActive()) return;
   busy = true;
-  const ocrWorkers = getOcrWorkers(), previews = new Set();
+  const ocrWorkers = getOcrWorkers(), textWorkers=getTextWorkers(), previews = new Set();
   const run = progressRun = newProgressRun({kind:'extract',extract:true,ocrWorkers,queued:new Set(queue.map(row=>progressPageKey(row.input,row.number)))});
   const existing = new Map(results.map((row,index) => [row,index]));
   // Never let edits made during re-extraction disappear when an old row is replaced.
@@ -2394,22 +2504,23 @@ async function runExtraction(queue, candidates, chosen) {
       if (existing.has(row) || previews.has(row)) return;
       previews.add(row); results.push(row);
       unpublished++;
-      if (!previewShown || unpublished >= 25) { previewShown=true; publish(); }
-      else publishTimer ??= setTimeout(publish,700);
+      if (!previewShown || unpublished >= reviewPublishThreshold(queue.length)) { previewShown=true; publish(); }
+      else publishTimer ??= setTimeout(publish,850);
     },
-    changed({text,ocrActive,ocrWaiting}) {
-      Object.assign(run,{extracted:processed-skipped,extractFailures:skipped,lanes:{text,ocrActive,ocrWaiting}});
-      drawDrawingProgress();
+    changed({text,ocrActive,ocrWaiting,textPhase}) {
+      const phaseChanged=run.lanes?.textPhase!==textPhase;
+      Object.assign(run,{extracted:processed-skipped,extractFailures:skipped,lanes:{text,ocrActive,ocrWaiting,textPhase}});
+      drawDrawingProgress(phaseChanged);
       const now = performance.now();
-      if (now - lastStatus < 120) return;
+      if (!phaseChanged && now - lastStatus < 120) return;
       lastStatus = now;
-      message('Extracting drawings · ' + processed + '/' + queue.length + ' completed · Text ' + text + ' active · OCR ' + ocrActive + ' active / ' + ocrWaiting + ' waiting');
+      message((textPhase==='complete'?'Text pass complete · OCR / graphics':'Extracting PDF text first')+' · ' + processed + '/' + queue.length + ' completed · Text ' + text + ' active · OCR / graphics ' + ocrActive + ' active / ' + ocrWaiting + ' waiting');
     },
     updated(row) {
       if (!row.packageScanIssue) packageProblems.delete(row);
       if (progressive) {
         unpublished++;
-        publishTimer ??= setTimeout(publish,700);
+        publishTimer ??= setTimeout(publish,850);
       }
     },
     complete(row) {
@@ -2429,8 +2540,8 @@ async function runExtraction(queue, candidates, chosen) {
       ui.progress.value = ++processed;
       if (progressive) {
         unpublished++;
-        if ((!row.error && !rowAwaitingOcr(row) && progressiveIntake.extracted === 1) || unpublished >= 25) publish();
-        else publishTimer ??= setTimeout(publish,700);
+        if ((!row.error && !rowAwaitingOcr(row) && progressiveIntake.extracted === 1) || unpublished >= reviewPublishThreshold(queue.length)) publish();
+        else publishTimer ??= setTimeout(publish,850);
       } else if (Date.now() - lastCheckpointAt > 1800) void persistCheckpoint();
     },
   });
@@ -2446,7 +2557,7 @@ async function runExtraction(queue, candidates, chosen) {
     }
   }
   try {
-    const outcomes = await Promise.allSettled([textWorker(),textWorker()]);
+    const outcomes = await Promise.allSettled(Array.from({length:textWorkers},()=>textWorker()));
     issue = outcomes.find(result => result.status === 'rejected')?.reason;
     await pipeline.finish();
   } catch (error) { issue ??= error; }
@@ -2464,7 +2575,7 @@ async function runExtraction(queue, candidates, chosen) {
     if (step !== 'sheet' && step !== 'review') setStep('review');
     else if (selectedRow && step === 'sheet') pickRow(selectedRow);
     if (processed > skipped) timings.firstShown();
-    finishTimings(timings,{ocrWorkers,processed,extractionSkipped:skipped,packageScansSkipped:packageProblems.size,stopped:Boolean(signal?.aborted),interrupted:Boolean(issue)});
+    finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),cacheMb:getCacheMb(),ocrWorkers,processed,extractionSkipped:skipped,packageScansSkipped:packageProblems.size,stopped:Boolean(signal?.aborted),interrupted:Boolean(issue)});
     if (skipped) ui['skipped-drawings'].open = true;
     message((processed-skipped) + ' sheets extracted · ' + skipped + ' skipped · ' + results.filter(isFlagged).length + ' need review.' +
       (signal?.aborted ? ' Stopped with ' + (queue.length-processed) + ' sheets still to extract.' : '') +
@@ -2664,7 +2775,7 @@ function drawingQaStatus(row) {
   if (row.error || row.ocrError) return {kind:'skipped',label:row.ocrError?'OCR needs retry':'Extraction skipped',finding:open[0]?.group,pending:false};
   if (blocked.length) return {kind:'blocking',label:'Blocking',finding:blocked[0].group,pending};
   if (open.length) return {kind:'warning',label:'Warning',finding:open[0].group,pending};
-  if (pending) return {kind:'pending',label:'Waiting for OCR',pending};
+  if (pending) return {kind:'pending',label:pendingReadingLabel(row),pending};
   if (!rules.drawingChecks.length || !Array.isArray(row.issues) ||
     rules.drawingChecks.some(check=>check.kind!=='revisionSequence' && checkEvaluationBlocker(check,row))) {
     return {kind:'neutral',label:'Not checked',pending:false};
@@ -2747,6 +2858,7 @@ function drawingDetailRow(row, span, detailId) {
       valueOf(row, field.id), field.id);
   add('Printed size', row.sheetSize?.printed?.code, 'sheetSize');
   add('PDF size', pdfSizeLabel(row.sheetSize?.pdf));
+  for(const {id,label} of presenceFields)if(row.template?.boxes[id])add(label,row.pendingOcr?.includes(id)?'Waiting for graphical check':presenceLabel(row.presence?.[id]));
   const checks = cell('section', '', 'drawing-detail-checks');
   const first=blockingIssues(row)[0] ?? openIssues(row)[0];
   if (first && !row.error) {
@@ -2834,7 +2946,7 @@ function drawRegister() {
   const visibleRows = results.filter(sharedScope);
   drawPackageScanIssues(visibleRows);
   const advisory = ui['review-package-lookalikes'];
-  const lookalikes = packageLookalikes(visibleRows);
+  const lookalikes = progressRun ? [] : packageLookalikes(visibleRows);
   advisory.hidden = !lookalikes.length;
   if (lookalikes.length) advisory.textContent = `Review possible package lookalikes (${lookalikes.length})`;
   const disconnectedCount = sharedActive() && !sharedReview.isLead
@@ -2949,7 +3061,7 @@ function drawRegister() {
       tr.append(entry);
     }
     for (const { id } of presenceColumns) tr.append(registerValue(row, id, row.template?.boxes?.[id] ?
-      presenceLabel(row.presence?.[id] ?? { status: 'untested' }) : ''));
+      (row.pendingOcr?.includes(id)?'Waiting for graphical check':presenceLabel(row.presence?.[id] ?? { status: 'untested' })) : ''));
     if (previousPack) tr.append(registerValue(row, 'titleBlock', row.comparison));
     const cells = [...tr.cells];
     tr.replaceChildren(...visibleColumns.map(column => cells[column.index]));
@@ -3013,7 +3125,7 @@ ui['review-drawing-export'].addEventListener('click', async () => {
 
 function fillInspectionChecks(container, row) {
   container.replaceChildren();
-  if (rowAwaitingOcr(row)) container.append(cell('p', row.ocrError || `Waiting for OCR on ${row.pendingOcr.length} field(s). Other checks are available below.`, 'hint'));
+  if (rowAwaitingOcr(row)) container.append(cell('p', row.ocrError || `${pendingReadingLabel(row)} on ${row.pendingOcr.length} field(s). Other checks are available below.`, 'hint'));
   if (row.confirmed) container.append(cell('p', `Reviewed · ${new Date(row.confirmed.at).toLocaleString('en-GB')}`, 'hint'));
   if (!row.issues.length) return;
   const list = document.createElement('ul');
@@ -3157,7 +3269,7 @@ function drawInspector() {
   }
   for (const { id, label } of presenceFields) {
     if (!row.template?.boxes?.[id]) continue;
-    const review = button(`${label} · ${presenceLabel(row.presence?.[id] ?? { status: 'untested' })}`,
+    const review = button(`${label} · ${row.pendingOcr?.includes(id)?'Waiting for graphical check':presenceLabel(row.presence?.[id] ?? { status: 'untested' })}`,
       () => pickRow(row, id), { class: 'value-link' });
     review.disabled = reviewBusy() || !connected;
     elements.push(review);
@@ -3221,7 +3333,7 @@ function refresh(inspect = true, background = false) {
   reviewControls.invalidate();
   missing = checkRegister(results, rules, previousPack?.baseline, previousPack);
   drawSkippedDrawings();
-  drawSetup();
+  drawSetup(background);
   drawRegister();
   if (inspect && step === 'sheet') drawInspector();
   drawCheckReview(background);
@@ -4182,6 +4294,9 @@ async function restoreWorkspace(data) {
   closeComparison();
   clearPreviousPack();
   documents.clear();
+  byteCache.clear();
+  await diskStage.clear();
+  resetPdfParsers();
   bulkSelection.clear();
   currentCheck = undefined;
   quick = false;
@@ -5273,7 +5388,7 @@ function fieldReading(row, id) {
 let manualOcrReviewer = '';
 const verificationFieldLabel=(row,id)=>id==='history'?'Revision history':reviewFields(row.template).find(field=>field.id===id)?.label??id;
 function canVerifyWaitingOcr(row,id) {
-  return !sharedActive() && !reviewBusy() && !!row.template?.boxes?.[id] &&
+  return !isGraphicalField(id) && id!=='sheetSize' && !sharedActive() && !reviewBusy() && !!row.template?.boxes?.[id] &&
     documents.has(row.input.key) && row.pendingOcr?.includes(id);
 }
 function waitingOcrAction(row,id) {
@@ -5396,7 +5511,7 @@ function quickDrawingCard(row, severity, deferWarnings) {
       list.append(li);
     }
     card.append(list);
-  } else card.append(cell('p', rowAwaitingOcr(row) ? 'Available text checks ran. Some fields are still waiting for OCR.' : issues.length ? 'No open checks match this pass. Other checks are unchanged.' :
+  } else card.append(cell('p', rowAwaitingOcr(row) ? 'Available text checks ran. '+pendingReadingLabel(row)+'.' : issues.length ? 'No open checks match this pass. Other checks are unchanged.' :
     row.confirmed ? 'Drawing already marked reviewed.' : 'No open checks.', 'hint'));
   for (const id of row.pendingOcr??[]) {
     const verify=waitingOcrAction(row,id);
@@ -5752,6 +5867,9 @@ async function ensureProjectWritable(root) {
 async function clearDrawingSet() {
   const opened=[...documents.values()];
   documents.clear();
+  byteCache.clear();
+  await diskStage.clear();
+  resetPdfParsers();
   inputs=[]; results=[]; expected=[]; missing=[];
   skippedLoads=new Map(); excludedLoads=new Map();
   selectedRow=selectedResult=currentCheck=undefined;

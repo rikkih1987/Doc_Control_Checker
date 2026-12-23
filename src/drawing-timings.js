@@ -1,6 +1,6 @@
 export function createDrawingTimings(mode, files, discovery = null, now = () => performance.now()) {
   const start = now(), stats = new Map();
-  let first = null, finished, firstVisible = null;
+  let first = null, finished, firstVisible = null, textDone=null;
   function record(label, ms) {
     if (finished !== undefined) return;
     const stat = stats.get(label) ?? { count:0, total:0, max:0 };
@@ -21,6 +21,7 @@ export function createDrawingTimings(mode, files, discovery = null, now = () => 
   }
   return {
     measure, review, record,
+    textPassComplete(){textDone??=now()-start;},
     firstReady() { first ??= now() - start; },
     firstShown() { firstVisible ??= now() - start; },
     finish(counts) {
@@ -29,7 +30,7 @@ export function createDrawingTimings(mode, files, discovery = null, now = () => 
       return {
         version:1, mode, files, discovery,
         processingMs:round(finished-start), endToEndMs:round(finished-start+(discovery?.elapsedMs ?? 0)),
-        firstSheetReadyMs:round(first),
+        firstSheetReadyMs:round(first), nativeTextPassMs:round(textDone),
         firstReviewAvailableMs:round(firstVisible === null ? null : firstVisible+(discovery?.elapsedMs ?? 0)),
         ...counts,
         stages:Object.fromEntries([...stats].map(([label,s]) => [label,{

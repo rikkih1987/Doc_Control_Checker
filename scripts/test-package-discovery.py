@@ -47,6 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
         expect(page.locator('#profile-file')).to_contain_text('Discovery verification')
         page.locator('#step-files').click()
         page.locator('#open-drawing-manager').click()
+        page.locator('#extract-in-batches').uncheck()
         page.locator('#files').set_input_files(paths)
         expect(page.locator('#drawing-manager').get_by_role('row')).to_have_count(5,timeout=45000)
         page.locator('#drawing-manager').get_by_role('button',name='Done',exact=True).click()

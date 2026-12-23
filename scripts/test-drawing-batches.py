@@ -59,7 +59,7 @@ def test(browser,stop=False,hold_first=False):
  manager.get_by_role('button',name='Review loaded drawings',exact=True).click()
  expect(page.locator('#review-in-progress')).to_be_visible()
  expect(page.locator('main > #drawing-run-checklist')).to_contain_text('Provisional')
- page.get_by_role('button',name='View drawing progress',exact=True).click()
+ page.locator('#review-progress-open').click()
  expect(tracker.get_by_text('Passed so far',exact=True).first).to_be_visible()
  tracker.get_by_role('button',name='Still processing',exact=False).click()
  expect(tracker.get_by_text('hold-last.pdf',exact=True)).to_be_visible()
@@ -86,7 +86,8 @@ def test(browser,stop=False,hold_first=False):
    expect(page.locator('#result-rows')).to_contain_text('A-1001')
  expect(page.locator('#review-in-progress')).to_be_hidden()
  if stop:
-   page.get_by_role('button',name='See skipped or failed',exact=True).click()
+   page.locator('#review-progress-history').click()
+   tracker.get_by_role('button',name='Skipped or failed',exact=False).click()
    expect(tracker.get_by_text('Loading skipped',exact=True)).to_be_visible()
    expect(tracker.get_by_text('hold-last.pdf',exact=True)).to_be_visible()
    tracker.get_by_role('button',name='Close',exact=True).click()

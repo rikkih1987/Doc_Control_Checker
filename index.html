@@ -133,6 +133,37 @@
             <p id="single-page-pdf-note" class="hint" hidden>This project requires one drawing per PDF. Multi-page PDFs are skipped and flagged below.</p>
             <details class="section-card" id="extraction-performance">
               <summary class="section-heading">Extraction performance</summary>
+              <p class="hint">PDF text runs first. OCR and graphical checks (key plans and north arrows) start when the text pass finishes.</p>
+              <label class="stack">PDF text workers
+                <select id="text-worker-count">
+                  <option value="2">2 workers (lower memory)</option>
+                  <option value="4">4 workers (balanced)</option>
+                  <option value="6" selected>6 workers (default)</option>
+                </select>
+              </label>
+              <label class="stack">PDF parser workers
+                <select id="pdf-parser-count">
+                  <option value="1">1 parser (compatibility)</option>
+                  <option value="2">2 parsers</option>
+                  <option value="3" selected>3 parsers (default)</option>
+                </select>
+              </label>
+              <p class="hint">Independent PDF readers run in parallel; fewer parsers use less memory.</p>
+              <label class="stack">Local PDF memory cache
+                <select id="pdf-byte-cache">
+                  <option value="0">Off</option>
+                  <option value="256" selected>256 MB (default)</option>
+                  <option value="512">512 MB (trial)</option>
+                </select>
+              </label>
+              <p class="hint">Caches verified PDF bytes in memory for this session only; no PDFs are stored on disk by this setting. Helps avoid repeated network reads. Test worker counts on the same drawings.</p>
+              <details class="section-card" id="local-staging-settings">
+                <summary>Local disk staging (optional)</summary>
+                <p class="hint">Use an approved private local folder, not a network or synced folder. Verified PDFs are copied up to 4 GB; originals and shared review records stay unchanged. Clear staging when finished. If the browser closes unexpectedly, delete the named scratch subfolder yourself.</p>
+                <button type="button" id="local-staging-start">Choose local staging folder</button>
+                <button type="button" id="local-staging-clear" hidden>Clear and stop staging</button>
+                <p class="hint" id="local-staging-status" role="status">Local staging off.</p>
+              </details>
               <label class="stack">OCR workers
                 <select id="ocr-worker-count" aria-describedby="ocr-worker-help">
                   <option value="1" selected>1 worker (recommended)</option>
@@ -157,8 +188,8 @@
               <input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder with the browser file picker" hidden>
             </div>
             <label class="hint folder-scope"><input type="checkbox" id="include-subfolders" checked> Include subfolders</label>
-            <label class="hint folder-scope"><input type="checkbox" id="extract-in-batches"> Start review while PDFs load</label>
-            <p class="hint">With this selected, PDF loading and extraction continue when you open Review. A mapped title block layout is needed first.</p>
+            <label class="hint folder-scope"><input type="checkbox" id="extract-in-batches" checked> Start review while PDFs load</label>
+            <p class="hint">Recommended: start loading and text extraction together, then review while the remaining text, OCR and graphical checks run. Untick to connect PDFs without extracting. A mapped layout is needed for extraction.</p>
             <p class="hint folder-picker-note">For large network sets, use Choose PDFs in the folder containing the single sheets, or Scan folder in app when available. Pick folder uses the browser’s folder picker and won’t start reading until the browser hands over the list.</p>
             </div></div>
             <section class="section-card">

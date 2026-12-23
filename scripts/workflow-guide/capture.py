@@ -283,6 +283,7 @@ def run():
   click('Add 2 valid entries',d);click('Save expected list',d)
   click('Manage drawings')
   manager=page.locator('#drawing-manager')
+  page.locator('#extract-in-batches').uncheck()
   page.locator('#files').set_input_files(file1)
   expect(manager.get_by_text('1 PDF connected',exact=False)).to_be_visible()
   page.locator('#files').set_input_files(file2)

@@ -94,6 +94,7 @@ with sync_playwright() as p:
     page.locator('#step-files').click()
     expect(page.locator('#drawing-intake-summary')).to_contain_text('0 PDFs connected')
     page.locator('#open-drawing-manager').click()
+    page.locator('#extract-in-batches').uncheck()
     page.locator('#files').set_input_files([first,second,third,fourth,raster])
     mgr=page.locator('#drawing-manager')
     expect(mgr.get_by_text('5 PDFs connected',exact=False)).to_be_visible()

@@ -46,6 +46,7 @@ with TemporaryDirectory() as folder, sync_playwright() as p:
     expect(page.locator('#profile-file')).to_contain_text('Revision QA')
     page.locator('#step-files').click()
     page.get_by_role('button',name='Manage drawings',exact=True).click()
+    page.locator('#extract-in-batches').uncheck()
     page.locator('#files').set_input_files([
         pdf('A-001','0.3','Tender','0.1'), pdf('A-002','01','Final IFC','1'),
         pdf('A-003','RL','Redline','2'), pdf('A-004','0.10','Tender','0.9'),

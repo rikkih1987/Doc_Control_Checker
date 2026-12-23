@@ -25,7 +25,7 @@ function fifo() {
   };
 }
 
-export function createDrawingPipeline({ signal, probe, recognise, complete, changed = () => {}, slowLimit = 1 }) {
+export function createDrawingPipeline({ signal, probe, recognise, complete, changed = () => {}, slowLimit = 1, textFirst = false }) {
   const required = [fifo(),fifo()], optional = [fifo(),fifo()];
   const active = new Map(), waiters = new Set();
   const limit = slowLimit === 2 ? 2 : 1;
@@ -38,7 +38,7 @@ export function createDrawingPipeline({ signal, probe, recognise, complete, chan
     waiters.clear();
   };
   function status() {
-    changed({ text:probeCount, ocrActive:active.size, ocrWaiting:size(required) + size(optional) });
+    changed({ text:probeCount, ocrActive:active.size, ocrWaiting:size(required) + size(optional), ...(textFirst?{textPhase:!accepting&&!probeCount?'complete':'active'}:{}) });
     wake();
   }
   function isPriority(job) {
@@ -58,6 +58,9 @@ export function createDrawingPipeline({ signal, probe, recognise, complete, chan
   }
   function pump() {
     if (stopped()) clear();
+    // The application can choose a strict text pass: no slow work until every
+    // submitted PDF has finished its native probe and intake has ended.
+    if(textFirst && (accepting || probeCount)) { status(); return; }
     for (let lane = 0; lane < limit && !stopped(); lane++) {
       if (active.has(lane)) continue;
       // Do not spend an idle lane on grouping while any text probe can still

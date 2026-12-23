@@ -7,6 +7,7 @@ import argparse
 import csv
 from collections import Counter
 import json
+import copy
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,7 +24,7 @@ profile = dict(type='hdr-doc-control-profile', version=1, name='Throughput bench
 ], rules=dict(drawingChecks=[dict(field='number',kind='required'),dict(field='number',kind='unique')]))
 
 
-def pdf(path, number, raster=False, package=None, native_package=None):
+def pdf(path, number, raster=False, package=None, native_package=None, field_count=1, dense_text=0):
     c = Canvas(str(path), pagesize=(500,350))
     if raster:
         img = Image.new('RGB',(1000,250),'white')
@@ -33,6 +34,14 @@ def pdf(path, number, raster=False, package=None, native_package=None):
     else:
         c.setFont('Helvetica',16)
         c.drawString(310,69,number)
+    if field_count>1:
+        c.setFont('Helvetica',9)
+        for i in range(1,field_count):
+            c.drawString(310,100+23*(i-1),f'{number}-F{i}')
+    if dense_text:
+        c.setFont('Helvetica',5)
+        for i in range(dense_text):
+            c.drawString(10+24*(i%11),15+9*((i//11)%35),f'T{i:04}')
     if native_package:
         c.setFont('Helvetica',16)
         c.drawString(65,67,native_package)
@@ -45,7 +54,7 @@ def pdf(path, number, raster=False, package=None, native_package=None):
     c.save()
 
 
-def open_manager(page, html, profile=profile):
+def open_manager(page, html, profile=profile, text_workers=None):
     page.on("dialog", lambda dialog: dialog.accept())
     page.goto(html.resolve().as_uri())
     page.locator('#import-profile').set_input_files(dict(name='benchmark.profile.json',mimeType='application/json',buffer=json.dumps(profile).encode()))
@@ -54,6 +63,9 @@ def open_manager(page, html, profile=profile):
     except AssertionError as error:
         raise AssertionError('Profile import failed: '+page.locator('#status').inner_text()) from error
     page.locator('#step-files').click()
+    if text_workers is not None and page.locator('#text-worker-count').count():
+        page.locator('#extraction-performance > summary').click()
+        page.locator('#text-worker-count').select_option(str(text_workers))
     page.get_by_role('button',name='Manage drawings',exact=True).click()
     manager=page.locator('#drawing-manager')
     manager.locator('#extract-in-batches').check()
@@ -73,7 +85,7 @@ def timings(page, directory):
     return json.loads(path.read_text())
 
 
-def run(browser, html, folder, count, delay_ms):
+def run(browser, html, folder, count, delay_ms, field_count=1, dense_text=0, text_workers=None):
     page = browser.new_page(accept_downloads=True)
     page.set_default_timeout(180000)
     if delay_ms:
@@ -84,7 +96,16 @@ def run(browser, html, folder, count, delay_ms):
             setTimeout(() => original.call(this,file), %d);
           };
         })()""" % delay_ms)
-    manager = open_manager(page,html)
+    sample_profile=copy.deepcopy(profile)
+    layout=sample_profile['templates'][0]
+    if field_count>1:
+        layout['fields']=[dict(id='number',label='Drawing number')]
+        for i in range(1,field_count):
+            id=f'field-00000000-0000-4000-8000-{i:012d}'
+            layout['fields'].append(dict(id=id,label=f'Benchmark {i}',readMode='auto'))
+            layout['boxes'][id]=dict(x=.60,y=(350-(100+23*(i-1)+12))/350,width=.38,height=18/350)
+            sample_profile['rules']['drawingChecks'].append(dict(field=f'custom:BENCHMARK {i}',kind='required'))
+    manager = open_manager(page,html,sample_profile,text_workers)
     start = perf_counter()
     page.locator('#pdf-folder').set_input_files(folder)
     wait_intake(page,manager)
@@ -98,11 +119,14 @@ def run(browser, html, folder, count, delay_ms):
     path=folder.parent/'register.csv'
     download.value.save_as(path)
     with path.open(encoding='utf-8-sig',newline='') as file:
-        values=Counter(row['Drawing number'].strip() for row in csv.DictReader(file))
+        rows=list(csv.DictReader(file))
+        values=Counter(row['Drawing number'].strip() for row in rows)
     expected=Counter(f'A-{i:05}' for i in range(count))
     exact=sum((expected & values).values())
+    exact_fields=sum(row.get(f'Custom · Benchmark {i}','')==f"{row['Drawing number'].strip()}-F{i}" for row in rows for i in range(1,field_count))
     page.close()
-    return {'build':str(html),'pdfs':count,'delay_per_read_ms':delay_ms,
+    return {'build':str(html),'pdfs':count,'delay_per_read_ms':delay_ms,'fields':field_count,'dense_text_items':dense_text,
+            'requested_text_workers':text_workers,'exact_additional_fields':exact_fields,
             'browser_first_review_seconds':round(first,3),'browser_total_seconds':round(elapsed,3),
             'exact_drawing_numbers':exact,'instrumentation':report}
 
@@ -118,6 +142,10 @@ def main():
     args.add_argument('--count',type=int,default=1000)
     args.add_argument('--raster',type=int,default=0,help='Spread this many raster PDFs through the set')
     args.add_argument('--delay-ms',type=int,default=0)
+    args.add_argument('--fields',type=int,choices=(1,10),default=1)
+    args.add_argument('--dense-text',type=int,default=0)
+    args.add_argument('--text-workers',type=int,nargs='+',choices=(2,4,6))
+    args.add_argument('--only-delay',action='store_true',help='Run only the supplied latency simulation')
     opt=args.parse_args()
     if not 0 <= opt.raster <= opt.count or not 1 <= opt.count <= 5000:
         args.error('count must be 1–5000 and raster cannot exceed it')
@@ -126,12 +154,14 @@ def main():
         folder.mkdir()
         raster_indices={int(i*opt.count/opt.raster) for i in range(opt.raster)}
         for i in range(opt.count):
-            pdf(folder/f'sheet-{i:05}.pdf',f'A-{i:05}',i in raster_indices)
+            pdf(folder/f'sheet-{i:05}.pdf',f'A-{i:05}',i in raster_indices,field_count=opt.fields,dense_text=opt.dense_text)
         browser=launch(p)
         for html in (opt.baseline,opt.html):
             if html:
-                for delay in sorted({0,opt.delay_ms}):
-                    print(json.dumps(run(browser,html,folder,opt.count,delay)),flush=True)
+                workers=[None] if html==opt.baseline else opt.text_workers or [None]
+                for worker in workers:
+                    for delay in ([opt.delay_ms] if opt.only_delay else sorted({0,opt.delay_ms})):
+                        print(json.dumps(run(browser,html,folder,opt.count,delay,opt.fields,opt.dense_text,worker)),flush=True)
         browser.close()
 
 

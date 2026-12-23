@@ -365,7 +365,7 @@ export function parseSession(data) {
       ocrAgreement: checkedAgreement(item.history.ocrAgreement),
       ...(parseManualOcrVerification(item.history.manualVerification) ? {manualVerification:parseManualOcrVerification(item.history.manualVerification)} : {}),
     };
-    const mappedIds = new Set([...reviewFields(template).map(field=>field.id),'history'].filter(id=>template?.boxes?.[id]));
+    const mappedIds = new Set([...reviewFields(template).map(field=>field.id),'history','sheetSize',...presenceFields.map(field=>field.id)].filter(id=>template?.boxes?.[id]));
     const pendingOcr = [...new Set((Array.isArray(item.pendingOcr) ? item.pendingOcr : []).slice(0,150).filter(id=>mappedIds.has(id)))];
     const automaticPackages = combinePackageNames((Array.isArray(item.automaticPackages) ? item.automaticPackages :
       Array.isArray(item.packages) ? item.packages : []).slice(0,50));

@@ -3,8 +3,9 @@
 const number = value => Number(value ?? 0).toLocaleString('en-GB');
 export const progressPageKey = (input, page) => JSON.stringify([input.key,page]);
 const activeLanes = lanes => [
+  lanes?.textPhase==='active'?'PDF text pass first':lanes?.textPhase==='complete'?'Text pass complete':'',
   lanes?.text ? `PDF text: ${number(lanes.text)} active` : '',
-  lanes?.ocrActive || lanes?.ocrWaiting ? `OCR: ${number(lanes.ocrActive)} active · ${number(lanes.ocrWaiting)} waiting` : '',
+  lanes?.ocrActive || lanes?.ocrWaiting ? `OCR / graphics: ${number(lanes.ocrActive)} active · ${number(lanes.ocrWaiting)} waiting` : '',
 ].filter(Boolean).join(' · ');
 
 export function drawingProgressOverview({run, lastLoad, files, connected, rows, openChecks, failed, pending, partial=0,
@@ -77,11 +78,11 @@ export function drawingProgressItems({inputs, rows, documents, skippedLoads, exc
       if (active || (run?.extract && connected && (run.queued ? run.queued.has(id) : !row && run.targets.has(input.key)))) {
         const current = active === 'text' || active === 'ocr';
         items.push({...base,row,extraction:current ? 'active' : 'waiting',checked:row?.pendingOcr?.length ? 'waiting' : 'notRun',
-          result:active === 'ocr' ? 'OCR running' : active === 'text' ? 'Reading PDF text' : active === 'waitingOcr' ? 'Waiting for OCR' : 'Queued for extraction',
+          result:active === 'ocr' ? 'OCR / graphical checks running' : active === 'text' ? 'Reading PDF text' : active === 'waitingOcr' ? 'Waiting for OCR / graphics' : 'Queued for extraction',
           kind:'pending',reason:'The drawing checks will run after data extraction.'});
       } else if (row?.pendingOcr?.length) {
         items.push({...base,row,extraction:row.ocrError?'failed':'waiting',checked:'waiting',kind:row.ocrError?'error':'pending',
-          result:row.ocrError?'OCR needs retry':'Partial · waiting for OCR',reason:row.ocrError || 'Text is available to Review. Some fields are still awaiting OCR.'});
+          result:row.ocrError?'OCR needs retry':'Partial · waiting for OCR / graphics',reason:row.ocrError || 'Text is available to Review. Some fields or graphical checks are still awaiting processing.'});
       } else if (!row) {
         items.push({...base,extraction:'notRun',checked:'notRun',kind:'pending',
           result:connected ? 'Awaiting extraction' : 'Reconnect PDF',

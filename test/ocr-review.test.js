@@ -68,3 +68,21 @@ test('a backup keeps unfinished OCR, completed text corrections and previous rev
   assert.equal(restored.history.previousRevision,'0.2');
   assert.equal(restored.ocrError,'Time out');
 });
+
+test('a backup keeps graphical and printed-size pending checks incomplete',()=>{
+ const row=sheet();
+ row.input={...input,hash:'a'.repeat(64)};
+ row.template={...template,version:4,name:'Graphic fixture',boxes:{
+   number:{x:.1,y:.1,width:.2,height:.1},title:{x:.1,y:.2,width:.2,height:.1},
+   northArrow:{x:.1,y:.3,width:.2,height:.1},sheetSize:{x:.1,y:.4,width:.2,height:.1},
+ }};
+ row.pendingOcr=['northArrow','sheetSize'];
+ const r=parseRules({drawingChecks:[{field:'northArrow',kind:'exists'},{field:'sheetSize',kind:'printedSize'}]});
+ checkRegister([row],r);
+ assert.deepEqual(row.issues,[]);
+ assert.match(checkEvaluationBlocker(r.drawingChecks[0],row),/Waiting for graphical/);
+ assert.equal(packCoverage([row.input],[row],new Map()).pending,1);
+ const [restored]=parseSession(saveSession({inputs:[row.input],rows:[row],rules:r,templates:[row.template],baseline:null})).rows;
+ assert.deepEqual(restored.pendingOcr,['northArrow','sheetSize']);
+ assert.equal(restored.confirmed,null);
+});

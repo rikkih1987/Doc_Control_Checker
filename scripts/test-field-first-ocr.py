@@ -47,7 +47,7 @@ with sync_playwright() as p:
     page.locator('#import-profile').set_input_files(dict(name='field.profile.json',mimeType='application/json',buffer=json.dumps(profile).encode()))
     expect(page.locator('#profile-file')).to_contain_text('Field-first QA')
     page.locator('#step-files').click()
-    page.locator('#extraction-performance summary').click()
+    page.locator('#extraction-performance > summary').click()
     expect(page.locator('#ocr-worker-count')).to_have_value('1')
     page.locator('#ocr-worker-count').select_option('2')
     page.get_by_role('button',name='Manage drawings',exact=True).click()

@@ -39,6 +39,14 @@ with sync_playwright() as p:
     page.add_init_script("""(() => {
       const send=Worker.prototype.postMessage, seen=new WeakSet(), held=[];
       let holding=true;
+      // Deliberately make the first two sheets finish native reads first.
+      // Multiple parser lanes otherwise make arrival order nondeterministic.
+      const read=FileReader.prototype.readAsArrayBuffer;
+      FileReader.prototype.readAsArrayBuffer=function(file){
+        const delay=file.name==='A-0003.pdf'?500:file.name==='A-0004.pdf'?750:0;
+        if(delay){setTimeout(()=>read.call(this,file),delay);return;}
+        return read.call(this,file);
+      };
       Worker.prototype.postMessage=function(message,...rest){
         if(holding && message?.action==='recognize' && !seen.has(this)){
           seen.add(this);held.push(()=>send.call(this,message,...rest));
@@ -53,7 +61,7 @@ with sync_playwright() as p:
     page.locator('#import-profile').set_input_files(dict(name='field.profile.json',mimeType='application/json',buffer=json.dumps(profile).encode()))
     expect(page.locator('#profile-file')).to_contain_text('Manual OCR QA')
     page.locator('#step-files').click()
-    page.locator('#extraction-performance summary').click()
+    page.locator('#extraction-performance > summary').click()
     expect(page.locator('#ocr-worker-count')).to_have_value('1')
     page.locator('#ocr-worker-count').select_option('2')
     page.get_by_role('button',name='Manage drawings',exact=True).click()
