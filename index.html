@@ -37,6 +37,7 @@
               <ul id="launch-recent" class="launch-recent-list" aria-label="Recent projects" hidden></ul>
             </div>
           </section>
+          <div class="launch-side-cards">
           <section class="panel launch-card" aria-labelledby="launch-standards-title">
             <span class="launch-icon" aria-hidden="true">☷</span>
             <h3 id="launch-standards-title">Standards profiles</h3>
@@ -48,6 +49,13 @@
               <p><strong>Project</strong> = standards + drawing layouts and project-specific data.</p>
             </div>
           </section>
+          <section class="panel launch-card launch-team-card" aria-labelledby="launch-team-title">
+            <span class="launch-icon" aria-hidden="true">♙</span>
+            <h3 id="launch-team-title">Review team</h3>
+            <p>Manage reusable team members. Assign roles in each project.</p>
+            <div class="actions launch-actions"><button id="launch-team" type="button" disabled>Manage review team</button></div>
+          </section>
+          </div>
         </div>
         <section class="panel launch-recovery" aria-labelledby="launch-review-title">
           <div class="launch-recovery-summary">
@@ -185,9 +193,14 @@
               </section>
               <section class="section-card" aria-labelledby="standards-heading">
                 <h3 id="standards-heading" class="section-heading">Standards profile</h3>
-                <p id="standards-status" class="hint">Project-only rules. Choose a reusable standards profile if needed.</p>
+                <div id="standards-active-card" class="standards-active-card" data-tone="neutral">
+                  <p class="standards-caption">Active on this project</p>
+                  <p id="standards-status" class="standards-active-name">Project-only rules</p>
+                  <p id="standards-detail" class="hint">No reusable standards profile attached.</p>
+                  <p id="standards-newer" class="standards-newer" hidden></p>
+                </div>
                 <div class="actions"><button id="manage-standards" type="button">Manage profiles / apply standards</button></div>
-                <p class="hint">Changes to company standards never silently change an existing project or submission.</p>
+                <p class="hint">Browsing a profile does not apply it. Changes to company standards never silently change an existing project or submission.</p>
               </section>
               <section class="section-card" aria-labelledby="review-team-heading">
                 <h3 class="section-heading" id="review-team-heading">Review team (optional)</h3>

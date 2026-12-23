@@ -1,5 +1,5 @@
 import { openStandardsManager } from './standards-controls.js';
-import { addStandardsVersion, adoptStandards, hasProjectOverrides, latestStandards, mappedFieldPurpose, parseStandardsProfile, standardsFields, standardsRules, projectType } from './standards-profile.js';
+import { addStandardsVersion, adoptStandards, hasProjectOverrides, latestStandards, mappedFieldPurpose, parseStandardsProfile, standardsFields, standardsRules, standardsUsage, projectType } from './standards-profile.js';
 import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings } from './project-register.js';
 import { drawingNumberKey } from './drawing-identity.js';
 import { recogniseLayout } from './layout-recognition.js';
@@ -4903,12 +4903,12 @@ async function loadStandards() {
   drawStandardsStatus();
 }
 function drawStandardsStatus() {
-  const latest=standardsPin && latestStandards(standardsLibrary).find(p=>p.id===standardsPin.id);
-  ui['standards-status'].textContent=standardsPin ?
-    standardsPin.name+' · v'+standardsPin.revision+' (pinned)'+
-    (hasProjectOverrides(rules,standardsPin)?' · project overrides':' · matches standards')+
-    (latest && latest.revision>standardsPin.revision?' · v'+latest.revision+' available':'') :
-    'Project-only rules. No reusable standards profile attached.';
+  const usage=standardsUsage(profileName,rules,standardsPin,standardsLibrary);
+  ui['standards-active-card'].dataset.tone=usage.tone;
+  ui['standards-status'].textContent=usage.title;
+  ui['standards-detail'].textContent=usage.detail;
+  ui['standards-newer'].textContent=usage.newer;
+  ui['standards-newer'].hidden=!usage.newer;
   ui['manage-standards'].disabled=busy || sharedActive();
   ui['launch-standards'].disabled=busy;
 }
@@ -4916,7 +4916,7 @@ async function manageStandards() {
   if(busy || sharedActive()) return;
   try { await loadStandards(); }
   catch(error){message('Could not open standards profiles. '+error.message);return;}
-  openStandardsManager({ui,entries:standardsLibrary,current:standardsPin,
+  openStandardsManager({ui,entries:standardsLibrary,current:standardsPin,projectName:profileName,projectRules:rules,
     async save(profile){
       validateExportHeadings(profile.rules);
       standardsLibrary=await updateStandardsProfiles(entries=>addStandardsVersion(entries,profile));
@@ -4926,7 +4926,7 @@ async function manageStandards() {
     apply:profileName?async profile=>{
       if(busy||sharedActive()||inputs.length||results.length)throw new Error('Start with an empty drawing set before changing standards. Save the review backup if needed.');
       if(!profile) return false;
-      if(!window.confirm('Apply '+profile.name+' v'+profile.revision+'? This replaces the drawing checks and export defaults. Layout mappings, packages, register and team stay unchanged.'))return false;
+      if(!window.confirm('Apply '+profile.name+' v'+profile.revision+' to '+profileName+'? This replaces the drawing checks and export defaults. Layout mappings, packages, register and team stay unchanged.'))return false;
       const next=adoptStandards(rules,profile);
       validateExportHeadings(next);
       standardsPin=parseStandardsProfile(profile);rules=next;
@@ -4936,6 +4936,7 @@ async function manageStandards() {
     }:null});
 }
 ui['launch-standards'].onclick=ui['manage-standards'].onclick=()=>void manageStandards();
+ui['launch-team'].onclick=()=>{if(!busy&&!sharedActive())void openTeamDirectory();};
 
 const isActiveProfileArchived = () => profiles.some(item => item.name === profileName && item.archived);
 function drawProfiles() {
@@ -5727,6 +5728,7 @@ function updateProjectControls() {
   ui['launch-resume'].hidden=!checkpoint;
   ui['launch-recovery-hint'].textContent=checkpoint?'Pick up your last unfinished submission or open another saved review.':'Open an unfinished review from a shared folder or backup.';
   for (const button of ui['project-launch'].querySelectorAll('button')) button.disabled=busy;
+  ui['launch-team'].disabled=busy || !directoryLoaded;
   ui['check-project-version'].hidden=!projectPin;
   ui['start-new-submission'].hidden=!projectPin || sharedActive();
   ui['resume-project-checkpoint'].hidden=!projectPin || checkpoint?.projectPin?.projectId!==projectPin.projectId;
@@ -5761,9 +5763,12 @@ async function clearDrawingSet() {
   await showPage(undefined,1);
   await Promise.allSettled(opened.map(entry=>entry.close()));
 }
-async function loadSharedProject(root, mode='open') {
+async function loadSharedProject(root, mode='open', expectedProject) {
   const connected=await openProject(root),latest=await latestPublication(connected);
   if (!latest) throw new Error('This folder does not contain a published DC Wizard project setup.');
+  if (expectedProject && latest.projectId!==expectedProject.projectId)
+    throw new Error('This folder belongs to “'+latest.profile.name+'”, not “'+expectedProject.name+'”. Choose the correct project folder.');
+
   if (mode==='reconnect' || (projectPin?.projectId===latest.projectId && (inputs.length||results.length||sharedActive()))) {
     if (!projectPin || projectPin.projectId!==latest.projectId) throw new Error('This folder belongs to another project.');
     project=connected; observedPublication=latest;
@@ -5802,7 +5807,7 @@ async function openRecentProject(selected) {
   if (selected.projectPin) return actOnProject(async()=>{
     let root=selected.projectRoot;
     if (!root || await root.requestPermission({mode:'read'})!=='granted') root=await chooseProjectRoot();
-    await loadSharedProject(root);
+    await loadSharedProject(root,'open',selected.projectPin);
   });
   if (await applyProfile(selected)) message('Opened '+selected.name+'.'+setupDrawingNotice);
 }

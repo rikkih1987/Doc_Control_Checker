@@ -685,3 +685,17 @@ button.drawing-run-badge { background:#fceced; color:#922a3a; }
 #standards-manager .section-card { margin-top:1rem; }
 
 .capture-stack{min-width:0; flex:1;display:grid;gap:.15rem;text-align:left}.capture-label{overflow-wrap:anywhere}.capture-tags{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem}.capture-tags .capture-mode{margin:0;text-align:left}.capture-tags .capture-purpose{margin:0;white-space:nowrap;padding:0 .25rem;font-size:.66rem}.field .capture-select{align-items:flex-start;padding:.35rem .4rem}.field .capture-select .swatch{margin-top:.22rem}
+
+/* Use distinct visual states for applied standards and library browsing. */
+.launch-side-cards { display:grid; gap:1rem; align-content:start; min-width:0; }
+.launch-team-card .launch-icon { float:right; margin:0 0 .5rem .75rem; }
+.standards-active-card { padding:.7rem .8rem; margin:.55rem 0 .75rem; border:1px solid #aabbb9; border-left:4px solid #788b90; border-radius:7px; background:#f2f5f5; overflow-wrap:anywhere; }
+.standards-active-card[data-tone=active] { border-color:#79aa99; border-left-color:#006456; background:#eaf6ef; }
+.standards-active-card[data-tone=warning] { border-color:#d3ae62; border-left-color:#a46c16; background:#fff8e8; }
+.standards-caption { color:#41555c; font-weight:700; font-size:.76rem; text-transform:uppercase; letter-spacing:.035em; }
+.standards-active-name { font-weight:750; font-size:1.04rem; margin:.3rem 0; }
+.standards-newer { font-size:.82rem; font-weight:650; color:#805006; margin-top:.45rem; }
+.standards-selection-state { padding:.55rem .7rem; border-radius:.35rem; font-size:.85rem; font-weight:600; background:#f0f3f4; color:#40545e; overflow-wrap:anywhere; margin:.3rem 0; }
+.standards-selection-state[data-tone=active] { background:#e6f4ec; color:#005447; }
+.standards-library-heading { margin:.9rem 0 .35rem; font-size:1rem; }
+#standards-manager .actions button { white-space:normal; overflow-wrap:anywhere; }

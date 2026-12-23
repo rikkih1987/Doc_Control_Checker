@@ -26,8 +26,8 @@ function selectRole(member, change, {unassigned = false} = {}) {
 
 export function editTeamDirectory(directory, onSave, onClose) {
   return openListDialog({
-    id:'team-directory-dialog', title:'Team',
-    description:'Names from your projects appear here automatically. Add new people here and set their roles in each project using Edit team.',
+    id:'team-directory-dialog', title:'Manage review team',
+    description:'Reusable team directory stored in this browser. Add, rename or archive people here; assign Reviewer or Lead reviewer roles in each project using Edit team.',
     item:'Member', inputLabel:'Name', addEntryLabel:'Add member', columns:['Name','Status'], initial:directory,
     display:member => [member.name, member.archived ? 'Archived' : 'Available'],
     textOf:member => member.name, makeEntry:(name,old) => old ? {...old,name} : {id:newMemberId(),name},

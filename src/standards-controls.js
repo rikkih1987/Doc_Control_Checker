@@ -3,7 +3,7 @@ import { makeDrawingCheckBuilder } from './check-builder.js';
 import { makeManageExports } from './manage-exports.js';
 import { parseRules, canonical } from './checks.js';
 import { validateExportHeadings } from './register-files.js';
-import { latestStandards, makeStandardsProfile, parseStandardsProfile, standardsFields, standardsRules } from './standards-profile.js';
+import { latestStandards, makeStandardsProfile, parseStandardsProfile, standardsFields, standardsRules, standardsUsage, browsedStandardsUsage } from './standards-profile.js';
 import { download } from './templates.js';
 
 // Reuse the production rule and export editors without sharing their drafts,
@@ -24,7 +24,7 @@ function cloneControls(source, mainId, prefix, host) {
   return controls;
 }
 
-export function openStandardsManager({ui, entries, save, projectSource, apply, current}) {
+export function openStandardsManager({ui, entries, save, projectSource, apply, current, projectName, projectRules}) {
   const {dialog,body,footer,status,show}=createManagementDialog('Manage standards profiles',
     'Reusable drawing rules and export defaults. No project layouts, PDFs, team, register or review history are stored here.','standards-manager');
   let editing, selected, savedEntries=entries, saving=false;
@@ -78,13 +78,32 @@ export function openStandardsManager({ui, entries, save, projectSource, apply, c
     }));
   }
   function drawCount(){count.textContent=editing.rules.drawingChecks.length+' checks · '+editing.rules.columns.length+' default export columns';}
+  const activeCard=el('section','','standards-active-card');
+  activeCard.id='standards-manager-active';
+  const activeTitle=el('p','','standards-active-name'), activeDetail=el('p','','hint'), activeNewer=el('p','','standards-newer');
+  const activeCaption=el('p',projectName?'Active on '+projectName:'Current project','standards-caption');
+  activeCard.append(activeCaption,activeTitle,activeDetail,activeNewer);
+  function drawActive(){
+    const usage=standardsUsage(projectName,projectRules,current,savedEntries);
+    activeCard.dataset.tone=usage.tone;activeTitle.textContent=usage.title;activeDetail.textContent=usage.detail;
+    activeNewer.textContent=usage.newer;activeNewer.hidden=!usage.newer;
+  }
+  function updateSelection(){
+    const p=selectedLatest();
+    for(const ctrl of [edit,duplicate,exportFile,use])ctrl.disabled=!p || (ctrl===use&&!apply);
+    info.textContent=p? p.rules.drawingChecks.length+' checks · '+p.fields.length+' custom fields · version '+p.revision:'Create a new standards profile or import a profile JSON.';
+    selectionState.textContent=browsedStandardsUsage(projectName,current,p);
+    selectionState.hidden=!p;
+    selectionState.dataset.tone=p && current?.id===p.id && current.revision===p.revision?'active':'neutral';
+    use.textContent=p&&projectName?'Apply '+p.name+' v'+p.revision+' to '+projectName:'Apply to open project';
+    use.title=apply?'Replace the project drawing checks and export defaults. Layouts, packages, register and team stay unchanged.':'Open a project before applying a profile.';
+  }
   function populate(){
+    drawActive();
     const latest=latestStandards(savedEntries);
     picker.replaceChildren(new Option('Select a saved standards profile',''),...latest.map(p=>new Option(p.name+' · v'+p.revision,p.id)));
     if(selected)picker.value=selected.id;
-    const p=latest.find(p=>p.id===picker.value);
-    for(const ctrl of [edit,duplicate,exportFile,use])ctrl.disabled=!p || (ctrl===use&&!apply);
-    info.textContent=p? p.rules.drawingChecks.length+' checks · '+p.fields.length+' custom fields · version '+p.revision:'Create a new standards profile or import a profile JSON.';
+    updateSelection();
   }
   const selectedLatest=()=>latestStandards(savedEntries).find(p=>p.id===picker.value);
   const edit=action('Edit',()=>showEditor(selectedLatest()));
@@ -97,7 +116,8 @@ export function openStandardsManager({ui, entries, save, projectSource, apply, c
     try{if(await apply(selectedLatest()))dialog.close();}catch(e){status.textContent=e.message;}
   });
   const info=el('p','','hint');
-  picker.onchange=()=>{const p=selectedLatest();if(p){for(const ctrl of [edit,duplicate,exportFile,use])ctrl.disabled=ctrl===use&&!apply;info.textContent=p.rules.drawingChecks.length+' checks · '+p.fields.length+' custom fields · version '+p.revision;}else{for(const ctrl of [edit,duplicate,exportFile,use])ctrl.disabled=true;info.textContent='Choose a profile.';}};
+  const selectionState=el('p','','standards-selection-state');selectionState.id='standards-library-selection';
+  picker.onchange=updateSelection;
   const close=()=>{if(!saving&&change())dialog.close();};
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
   importFile.onchange=async()=>{
@@ -122,7 +142,7 @@ export function openStandardsManager({ui, entries, save, projectSource, apply, c
     group(custom,addCustom),standardFields,el('h4','Drawing checks'),group(checkSearch,add),noChecks,list,
     field('Default register comparison',compare),exportButton,group(action('Cancel draft',()=>{if(change()){editing=null;editor.hidden=true;status.textContent='';}}),saveDraft));
   editor.hidden=true;
-  body.append(field('Saved standards profiles',picker), info, group(edit,duplicate,exportFile,use),
+  body.append(activeCard,el('h3','Browse reusable profiles','standards-library-heading'),field('Saved standards profiles',picker), info, selectionState, group(edit,duplicate,exportFile),group(use),
     ...(current&&!savedEntries.some(p=>p.id===current.id&&p.revision===current.revision)?[action('Save this project’s pinned standards to library',async()=>{try{savedEntries=await save(current);selected=current;populate();status.textContent='Pinned version copied to the library.';}catch(e){status.textContent=e.message;}})]:[]),
     group(action('New standards profile',()=>showEditor(null),'primary'),...(projectSource?[action('Copy rules from open project',()=>{
       try{showEditor(projectSource(),true);}catch(e){status.textContent=e.message;}

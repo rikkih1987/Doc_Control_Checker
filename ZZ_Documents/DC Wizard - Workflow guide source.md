@@ -3,9 +3,9 @@ Standards define reusable checks. Projects own the title-block mappings, team an
 
 1. **Manage profiles.** Create a standards profile, declare custom fields and build drawing checks. Set export defaults and Compare policy. **Save profile version** stores it here; **Export JSON** makes a portable standards file.
 2. **Create project.** Choose a standards version or project-only rules. The project embeds the selected version, effective rules, mappings and team in one file.
-3. **Update deliberately.** Profile changes do not change existing projects. Apply a newer version to an empty drawing set using **Manage profiles / apply standards**, then run Project preflight and save or publish.
+3. **Update deliberately.** The active card identifies project-only rules or the pinned profile/version, active check count, overrides and a newer available version. Browsing a library profile never applies it. Use **Apply [profile/version] to [project]** with an empty drawing set, then run Project preflight and save or publish.
 
-{img standards-editor|The standards editor uses the same rule builder and typed sample tests.}
+{img standards-usage|Active project standards and the selected library profile are separate. The action names the profile version and target project.}
 {pair project-create field-purpose|Create a project with pinned standards; mapped fields show QA check or Metadata separately from reading mode.}
 
 > **Old files:** Open earlier project profile files as projects; copy their rules into Manage profiles. Metadata has no drawing-check rule but may be used for comparison or completion.
@@ -166,12 +166,12 @@ Compare checks the submitted drawings against the mapped reference register. It 
 # Optional: Set up the review team
 A solo project can have no team. Set up a team before publishing when more than one person will review the drawings.
 
-1. Open **Project setup → Manage project → Team**. Add people once or use **Paste list**, then **Save team list**. Names from saved or imported profiles appear automatically. This reusable list is local to the browser.
+1. From the welcome page, choose **Review team → Manage review team**, or open **Project setup → Manage project → Team**. Add people once or use **Paste list**, then **Save team list**. Names from saved or imported profiles appear automatically. This reusable list is local to the browser.
 2. In **Projects**, choose **Edit team** on the relevant project. Set each person to **Reviewer**, **Lead reviewer**, or **Not assigned**. The same person can have a different role on another project. Select **Save project team**.
 3. Use **Save project** in Project setup to export a portable JSON with the selected names, roles and layout settings. On another laptop, import it and check **Edit team**; you do not need to enter its people again.
 4. A shared review copies the team when published. Later profile or directory edits do not silently change it. Names are self-declared and not Windows sign-in.
 
-{img directory|Reusable people in Manage project → Team.}
+{img directory|Reusable review team directory. Assign roles separately in each project.}
 {img team|Roles assigned specifically to the Riverside Works project.}
 
 # Optional: Publish and assign
@@ -205,7 +205,7 @@ The master folder is for DC Wizard records. Reference spreadsheets or online wor
 3. **Keep a review pinned.** **Check for newer project setup** checks the shared folder. Updating an in-progress solo review clears results and decisions, but keeps connected PDFs. For a shared review use a new published review to adopt changes. Save a backup before switching. Completed records keep their original project and standards versions.
 4. **Reconnect if needed.** Reopen the project folder or select it when asked. An unavailable folder is not a verified latest version. If the setup example is missing, choose a replacement PDF in Project setup and republish.
 
-{img project-launch|Projects, standards profiles and review recovery have separate areas; the drawing set never loads automatically.}
+{img project-launch|Projects, standards profiles, review team and review recovery have separate areas; the drawing set never loads automatically.}
 
 # Complete a submission
 A draft report can be exported at any point. A completed submission is a separate, checked record of the drawings reviewed.

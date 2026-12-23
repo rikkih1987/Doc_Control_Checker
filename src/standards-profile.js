@@ -62,3 +62,26 @@ export function adoptStandards(projectRules, profile, {newProject=false}={}) {
 export function hasProjectOverrides(rules, pin) {
   return Boolean(pin && JSON.stringify(standardsRules(rules))!==JSON.stringify(pin.rules));
 }
+
+// Report the effective project state, never the currently browsed library row.
+export function standardsUsage(projectName, rules, pin, entries = []) {
+  const newer = pin && latestStandards(entries).find(p => p.id === pin.id && p.revision > pin.revision);
+  const overrides = hasProjectOverrides(rules, pin);
+  const count = rules?.drawingChecks?.length ?? 0;
+  const checks = count + (count === 1 ? ' active drawing check' : ' active drawing checks');
+  return {
+    title: !projectName ? 'No project open' : pin ? pin.name + ' · v' + pin.revision + ' (pinned)' : 'Project-only rules',
+    detail: !projectName ? 'Open or create a project to use a standards profile.' : pin ?
+      checks + (overrides ? ' · project overrides' : ' · matches standards') :
+      checks + ' · No reusable standards profile attached.',
+    tone: !projectName || !pin ? 'neutral' : overrides ? 'warning' : 'active',
+    newer: newer ? 'v' + newer.revision + ' available — current project still uses v' + pin.revision + '.' : '',
+    overrides,
+  };
+}
+export function browsedStandardsUsage(projectName, pin, selected) {
+  if (!selected) return '';
+  if (!projectName) return 'Library profile only — open a project before applying.';
+  if (pin?.id === selected.id && pin.revision === selected.revision) return 'Active profile on ' + projectName + '.';
+  return 'Not applied to ' + projectName + '. Selecting a profile does not change the project.';
+}
