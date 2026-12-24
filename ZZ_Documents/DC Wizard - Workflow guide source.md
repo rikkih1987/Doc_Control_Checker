@@ -285,7 +285,7 @@ Use one approved shared folder so everyone sees the latest review decisions.
 Join the same review, not separate offline copies.
 
 1. **Open shared review** from the welcome page's More review options and choose the same folder and your name. Reconnect exact original PDFs.
-2. Select **My assigned drawings** or **Show all drawings**. The blue scope indicator shows the personal count out of the total, even in Quick review. **Refresh now** if needed.
+2. Select **My assigned drawings** or **Show all drawings**. The blue scope indicator shows the personal count out of the total, even in Quick review. **Save review** checks the shared folder; **Refresh now** also brings in changes.
 3. Open **Team & assignments** to see everyone, regardless of personal scope. Resolve any **Sync conflicts**. All active reviewers have the same rights.
 
 {cards Alex|40 drawings|Priya|30 drawings|Jordan|30 drawings}
@@ -334,14 +334,17 @@ Find the latest checked revision and the history of each completed submission.
 > **The report covers its entire completed submission.** Before sharing outside the team, check the recipient may see the full record.
 
 # Optional: Review recovery
-You do not need to make a backup for normal shared review.
+Normal reviews autosave. Click **Save review** at the top to confirm your progress before closing.
+ 
+{img save-review|Local review: a green timestamp appears after the browser has saved the review. If saving fails, use Recovery options.}
 
-1. For a local recovery copy, select **Recovery options → Save review backup**.
-2. Restore via **Open review backup** in Recovery options or More review options. This opens a local review, not a live shared review.
-3. Use **Reconnect original PDFs**. The backup restores data and decisions, not PDF files.
+1. For solo work, reopen DC Wizard on the same device and select **Resume last review**. Reconnect the original PDFs.
+2. For shared work, **Save review** checks the shared folder. Reopen the same shared review and choose your name.
+3. For an optional portable recovery copy, select **Recovery options → Save review backup**.
+4. Restore via **Open review backup**, then **Reconnect original PDFs**. A backup restores data and decisions, not the PDFs or live shared connection.
 
 {img review-recovery|Optional backup and restore are kept outside the day-to-day submission workflow.}
 
-{flow Local recovery|Save unfinished work|Restore on laptop|Reconnect originals|Continue review|Not a completed record}
+{flow Optional backup|Save recovery copy|Restore on laptop|Reconnect originals|Continue review|Not a completed record}
 
 > **Example:** Move an unfinished solo review to another laptop. If the review is shared, simply open the shared folder rather than restoring a backup.

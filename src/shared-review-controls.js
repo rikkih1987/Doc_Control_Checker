@@ -134,7 +134,7 @@ function chooseWorkspaceSwitch(save) {
 /** Browser-only coordination. Reviewer identities are self-declared, not authenticated. */
 export function createSharedReviewControls({
   mount, teamMount, showTeam = () => {}, teamVisible = () => false, getSnapshot, restoreSnapshot, getRows, getRoster = () => [], getBusy = () => false,
-  onChanged = () => {}, message = () => {}, canPublish = () => true,
+  onChanged = () => {}, onSyncStatus = () => {}, message = () => {}, canPublish = () => true,
   hasLocalWorkspace = () => getRows().length > 0, saveLocalWorkspace = async () => false,
 }) {
   let state = null, actor = '', panel = '', working = false, problem = '', poll = null;
@@ -154,6 +154,7 @@ export function createSharedReviewControls({
     (state.conflicts ?? []).map(item => item.key).sort(),
   ]);
   function setStatus() {
+    onSyncStatus();
     if (!status) return;
     status.textContent = working ? 'Checking the shared folder…' : state ?
       [timeLabel(state.lastSyncedAt), problem && `Sync problem: ${problem}`].filter(Boolean).join(' · ') : problem;

@@ -31,8 +31,10 @@ profile['rules']['referenceMapping']=dict(sourceFile='project-register.csv',shee
 fs={'/':None,'/local-scratch':None}
 errors=[]
 fail=[False]
+fail_read=[False]
 def io_fs(source,method,path,arg=None):
     if method=='children':
+        if fail_read[0]:raise RuntimeError('Folder unavailable')
         prefix=path+'/' if path!='/' else '/'
         return [[k[len(prefix):],v is None] for k,v in list(fs.items()) if k.startswith(prefix) and k!=path and '/' not in k[len(prefix):]]
     if method=='exists':
@@ -151,6 +153,16 @@ with sync_playwright() as p:
     page.locator('#review-show-all-scope').click()
     page.locator('#review-drawings-tab').click()
     expect(page.locator('#result-rows tr.drawing-summary')).to_have_count(4)
+    # Save review verifies the shared folder without rewriting other reviewers' decisions.
+    before=dict(fs)
+    fail_read[0]=True
+    page.locator('#save-review-now').click()
+    expect(page.locator('#review-save-status')).to_have_attribute('data-save-state','error')
+    expect(page.locator('#status')).to_contain_text('could not be verified')
+    fail_read[0]=False
+    page.locator('#save-review-now').click()
+    expect(page.locator('#review-save-status')).to_contain_text('Shared folder checked')
+    assert fs==before
     assert not errors,errors
     ctx.close();browser.close()
 print('Dedicated tab, all-team counts, individual filters, personal scope and two-reviewer assignment sync verified.')

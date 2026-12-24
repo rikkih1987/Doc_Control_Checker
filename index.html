@@ -85,6 +85,10 @@
         <div class="actions">
           <button type="button" id="open-issue-register">Issue Register</button><button type="button" id="open-shared-review">Open shared review</button>
           <button type="button" id="open-review-recovery" aria-haspopup="dialog">Recovery options</button>
+          <div id="review-save-controls" class="review-save-controls" hidden>
+            <button type="button" id="save-review-now" class="save-action" aria-describedby="review-save-status">Save review</button>
+            <span id="review-save-status" role="status" aria-live="polite"></span>
+          </div>
         </div>
       </nav>
       <dialog id="review-recovery-dialog" class="review-recovery-dialog" aria-labelledby="review-recovery-title">

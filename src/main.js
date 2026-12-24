@@ -396,6 +396,8 @@ let checkpointTimer;
 let checkpointAvailable = false;
 let checkpointWarning = false;
 let lastCheckpointAt = 0;
+let checkpointPending = false, checkpointError = '', checkpointGeneration = 0;
+let manualReviewSaving = false;
 let checkpointVersion = 0;
 const bulkSelection = new Set();
 const previousDocuments = new Map();
@@ -580,6 +582,7 @@ function updateControls() {
   if (!mapping && !ui['capture-loupe'].hidden) hideLoupe();
   ui['previous-pdfs'].disabled = busy || sharedActive() || (!previousInputs.length && !templates.length && !Object.keys(template.boxes).length);
   ui['restore-checkpoint'].disabled = ui['clear-checkpoint'].disabled = busy || sharedActive();
+  paintReviewSave();
 }
 
 function drawSetup(background = false) {
@@ -5235,6 +5238,8 @@ ui['save-session'].addEventListener('click', () => {
 });
 
 async function restoreWorkspace(data) {
+  checkpointVersion++; lastCheckpointAt=0; checkpointPending=false; checkpointError='';
+  clearTimeout(checkpointTimer);
   layoutDraftKey=undefined;layoutDraftState='clean';
   localReviewer.reset();
   const saved = parseSession(data);
@@ -5556,26 +5561,118 @@ onFile('import-profile', async file => {
   }
 });
 
+function hasReviewCheckpoint() {
+  return Boolean(submissionDetails || progressiveIntake || inputs.length || results.length || expected.length ||
+    previousInputs.length || skippedLoads.size || excludedLoads.size);
+}
+function paintReviewSave() {
+  const shared = sharedActive(), visible = !projectStartup() && (shared || hasReviewCheckpoint());
+  const controls = ui['review-save-controls'], label = ui['review-save-status'];
+  controls.hidden = !visible;
+  ui['save-review-now'].disabled = manualReviewSaving || switchingWorkspace ||
+    (busy && !progressiveIntake) || (shared && sharedReview.working);
+  if (!visible) return;
+  let kind = 'pending', value = '';
+  const clock = at => new Date(at).toLocaleTimeString('en-GB');
+  if (manualReviewSaving) value = 'Saving / checking…';
+  else if (shared) {
+    const unresolved = (sharedReview.state?.conflicts?.length || 0) + (sharedReview.state?.held?.length || 0);
+    if (sharedReview.lastError) {kind='error';value='Shared save/sync problem';}
+    else if (sharedReview.working) value='Checking shared folder…';
+    else if (unresolved) {kind='error';value='Shared folder checked · sync conflicts remain';}
+    else if (sharedReview.isSynced) {kind='ok';value='Shared folder checked '+clock(sharedReview.state.lastSyncedAt);}
+    else value='Decisions save to the shared folder';
+  } else if (checkpointError) {kind='error';value=checkpointError;}
+  else if (checkpoint) value='Earlier review saved · click to replace';
+  else if (!checkpointAvailable) value='Browser storage not ready';
+  else if (checkpointPending) value='Autosave pending…';
+  else if (lastCheckpointAt) {kind='ok';value='Saved on this device '+clock(lastCheckpointAt);}
+  else value='Waiting for autosave';
+  label.dataset.saveState = kind;
+  if (label.textContent !== value) label.textContent = value;
+}
 function scheduleCheckpoint() {
   clearTimeout(checkpointTimer);
-  if (projectStartup() || !checkpointAvailable || checkpoint || switchingWorkspace || sharedActive()) return;
+  if (projectStartup() || !checkpointAvailable || checkpoint || switchingWorkspace || sharedActive()) {paintReviewSave();return;}
+  checkpointGeneration++;
+  checkpointPending = hasReviewCheckpoint();
+  paintReviewSave();
   checkpointTimer = setTimeout(() => void persistCheckpoint(), 400);
 }
 
 async function persistCheckpoint() {
-  if (projectStartup() || !checkpointAvailable || checkpoint || switchingWorkspace || sharedActive()) return;
-  lastCheckpointAt = Date.now();
-  const version = checkpointVersion;
+  if (projectStartup() || !checkpointAvailable || checkpoint || switchingWorkspace || sharedActive()) return false;
+  const version = checkpointVersion, generation = checkpointGeneration;
+  const hasReview = hasReviewCheckpoint();
   try {
-    if (submissionDetails || progressiveIntake || inputs.length || results.length || expected.length || previousInputs.length || skippedLoads.size || excludedLoads.size) await writeCheckpoint(snapshot());
+    if (hasReview) await writeCheckpoint(snapshot());
     else await clearCheckpoint();
-  } catch {
-    if (!checkpointWarning && version === checkpointVersion) {
-      checkpointWarning = true;
-      message('Automatic checkpoint unavailable. Use Save review backup to keep this review.');
+    if (version === checkpointVersion && generation === checkpointGeneration) {
+      lastCheckpointAt = hasReview ? Date.now() : 0;
+      checkpointPending = false;
+      checkpointError = '';
+      checkpointWarning = false;
+      paintReviewSave();
     }
+    return hasReview && version === checkpointVersion;
+  } catch {
+    if (version === checkpointVersion && generation === checkpointGeneration) {
+      checkpointPending = false;
+      checkpointError = 'Not saved · use Recovery options';
+      paintReviewSave();
+      if (!checkpointWarning) {
+        checkpointWarning = true;
+        message('Automatic checkpoint unavailable. Use Save review backup to keep this review.');
+      }
+    }
+    return false;
   }
 }
+
+ui['save-review-now'].addEventListener('click', async () => {
+  if (manualReviewSaving || switchingWorkspace || (busy && !progressiveIntake)) return;
+  manualReviewSaving = true;
+  paintReviewSave();
+  try {
+    if (sharedActive()) {
+      const priorProblem = sharedReview.lastError;
+      if (!await sharedReview.sync({force:true})) {
+        message('Shared review could not be verified. Wait for sync or reconnect and try again.');
+        return;
+      }
+      const unresolved = (sharedReview.state?.conflicts?.length || 0) + (sharedReview.state?.held?.length || 0);
+      message(unresolved ? 'Shared review checked. Resolve outstanding sync conflicts in Team & assignments.' :
+        priorProblem ? 'Shared folder checked. Confirm the previous failed action before closing.' :
+        'Shared review checked successfully. Recorded decisions are saved in the shared folder.');
+    } else {
+      if (!hasReviewCheckpoint()) return;
+      if (!checkpointAvailable) {
+        message('Browser storage is unavailable. Use Recovery options → Save review backup.');
+        return;
+      }
+      if (checkpoint && !window.confirm('Replace the previously saved local review with this review?')) return;
+      clearTimeout(checkpointTimer);
+      if (checkpoint) {
+        // Preserve the previous checkpoint until the replacement transaction succeeds.
+        await writeCheckpoint(snapshot());
+        checkpoint = undefined;
+        ui.recovery.hidden = true;
+        updateProjectControls();
+        lastCheckpointAt = Date.now(); checkpointPending = false; checkpointError = '';
+        if (progressiveIntake) scheduleCheckpoint();
+        message('Review saved on this device. Resume last review from the welcome page.');
+      } else if (await persistCheckpoint()) {
+        message('Review saved on this device. Resume last review from the welcome page.');
+      } else message('Review could not be saved. Use Recovery options → Save review backup.');
+    }
+  } catch {
+    checkpointError = 'Not saved · use Recovery options';
+    message('Review could not be saved. Use Recovery options → Save review backup.');
+  } finally {
+    manualReviewSaving = false;
+    paintReviewSave();
+  }
+});
 
 ui['restore-checkpoint'].addEventListener('click', async () => {
   if (!checkpoint || ((inputs.length || results.length) && !window.confirm('Replace the open workspace with the saved checkpoint?'))) return;
@@ -6856,7 +6953,7 @@ ui['replacement-history'].onclick=openCorrectionHistory;
 
 sharedReview = createSharedReviewControls({
   mount: ui['shared-review-tools'], teamMount:ui['shared-team-mount'], showTeam:()=>navigateReview('team'), teamVisible:()=>step==='review'&&reviewControls.mode==='team', getSnapshot: snapshot,
-  getRows: () => results, getRoster: reviewRoster, getBusy: () => busy, hasLocalWorkspace, saveLocalWorkspace,
+  getRows: () => results, getRoster: reviewRoster, getBusy: () => busy, hasLocalWorkspace, saveLocalWorkspace, onSyncStatus:paintReviewSave,
   canPublish() {
     if (!results.length) return 'Extract your drawing set before sharing it.';
     if (currentCoverage().incomplete) return 'Finish extraction and resolve or explicitly exclude skipped items before publishing the review.';
@@ -7136,6 +7233,8 @@ async function ensureProjectWritable(root) {
     throw new Error('Write permission is needed on the project folder. Nothing was completed or published.');
 }
 async function clearDrawingSet() {
+  checkpointVersion++; lastCheckpointAt=0; checkpointPending=false; checkpointError='';
+  clearTimeout(checkpointTimer);
   const opened=[...documents.values()];
   documents.clear();
   byteCache.clear();
@@ -7515,7 +7614,8 @@ readCheckpoint().then(saved => {
   checkpoint = saved;
   ui.recovery.hidden = !saved;
   updateProjectControls();
-}).catch(() => message('Automatic checkpoints are unavailable. You can open or save a review backup manually.'));
+  paintReviewSave();
+}).catch(() => {checkpointError='Not saved · use Recovery options';paintReviewSave();message('Automatic checkpoints are unavailable. You can open or save a review backup manually.');});
 
 readProfiles().catch(() => []).then(async saved => {
   profiles = Array.isArray(saved) ? saved : [];

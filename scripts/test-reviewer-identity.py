@@ -115,6 +115,29 @@ with sync_playwright() as p:
     data=json.loads(Path(dl.value.path()).read_text())
     assert 'Alice Reviewer' in json.dumps(data)
     assert 'Bob Reviewer' not in json.dumps(data.get('rows',[]))
+    # Save review commits a real resumable checkpoint, not another download.
+    expect(page.locator('#save-review-now')).to_be_enabled()
+    page.evaluate("""() => {
+      window.originalTransaction = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function(stores,mode,...rest) {
+        if(mode==='readwrite')throw new DOMException('Storage unavailable','QuotaExceededError');
+        return window.originalTransaction.call(this,stores,mode,...rest);
+      };
+    }""")
+    page.locator('#save-review-now').click()
+    expect(page.locator('#review-save-status')).to_have_attribute('data-save-state','error')
+    expect(page.locator('#status')).to_contain_text('could not be saved')
+    page.evaluate("() => {IDBDatabase.prototype.transaction=window.originalTransaction}")
+    page.locator('#save-review-now').click()
+    expect(page.locator('#review-save-status')).to_contain_text('Saved on this device')
+    if os.environ.get('DCW_GUIDE_WORK'):
+        page.locator('#review-save-controls').screenshot(path=shots/'save-review.jpg',type='jpeg',quality=90)
+    page.reload()
+    expect(page.locator('#launch-resume')).to_be_visible()
+    page.locator('#launch-resume').click()
+    expect(page.locator('#results-summary')).to_contain_text('2 sheets')
+    page.locator('#review-drawings-tab').click()
+    expect(page.locator('#result-rows tr.drawing-summary').filter(has_text='A-001')).to_contain_text('Passed')
     assert not errors,errors
     browser.close()
 print('Approved blocking and graphical findings pass; manual metadata verification, sheet navigation and register status verified.')

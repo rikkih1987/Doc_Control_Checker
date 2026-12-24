@@ -906,3 +906,10 @@ body:has(#drawing-run-checklist:not([hidden])) .feedback #progress:not([hidden])
 #issue-register-dialog{width:min(73rem,calc(100% - 1.5rem))}
 .submission-register-table table{min-width:820px}
 .submission-register-table th,.submission-register-table td{overflow-wrap:normal;word-break:normal}
+
+/* Review recovery is separate from the normal local checkpoint/shared sync. */
+.review-save-controls:not([hidden]){display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+#review-save-status{font-size:.74rem;font-weight:600;color:#526b70}
+#review-save-status[data-save-state=ok]{color:#186143}
+#review-save-status[data-save-state=error]{color:#a0293c}
+#review-save-status[data-save-state=pending]{color:#315b86}
