@@ -1,3 +1,4 @@
+import {submissionReference} from './submission-details.js';
 import { comparePreviousSubmission, submissionOutcomes } from './previous-submission-comparison.js';
 import { canonical } from './drawing-identity.js';
 
@@ -55,7 +56,7 @@ export function installPreviousSubmissionCompare({ui,getState,loadRecords,onTabC
       if(!records.some(record=>record.id===selectedId))selectedId='';
       loaded=true;notice=records.length?'':'No completed submissions are available in this project yet.';
       select.replaceChildren(new Option('Choose a completed submission',''),...records.map(record=>new Option(
-        [record.name,record.submissionDetails?.milestone,record.submissionDetails?.package].filter(Boolean).join(' · ')+' · '+new Date(record.completedAt).toLocaleString('en-GB')+' · '+countLabel(record.drawings.length)+' drawings · '+record.id.slice(0,8),record.id)));
+        [submissionReference(record.submissionDetails,record.name),record.submissionDetails?.package].filter(Boolean).join(' · ')+' · '+new Date(record.completedAt).toLocaleString('en-GB')+' · '+countLabel(record.drawings.length)+' drawings · '+record.id.slice(0,8),record.id)));
       select.value=selectedId;
     }catch(error){if(request===epoch){notice=error?.name==='AbortError'?'Project folder not connected.':error.message;records=[];selectedId='';loaded=false;select.replaceChildren(new Option('Choose a completed submission',''));}}
     finally{if(request===epoch){loading=false;draw();}}
@@ -105,7 +106,7 @@ export function installPreviousSubmissionCompare({ui,getState,loadRecords,onTabC
     get('previous-submission-status').hidden=!get('previous-submission-status').textContent;
     get('previous-submission-results').hidden=!record;
     if(!record||!model)return;
-    get('previous-submission-description').textContent=record.name+' · '+(record.purpose||'No issue purpose recorded')+' · QA complete '+new Date(record.completedAt).toLocaleString('en-GB')+' · '+(record.actor||'Reviewer not recorded')+'. Comparison is optional and does not change any review decisions.';
+    get('previous-submission-description').textContent=submissionReference(record.submissionDetails,record.name)+' · '+(record.purpose||'No issue purpose recorded')+' · QA complete '+new Date(record.completedAt).toLocaleString('en-GB')+' · '+(record.actor||'Reviewer not recorded')+'. Comparison is optional and does not change any review decisions.';
     get('previous-submission-coverage').textContent=!model.fullScope?'Only current drawings in your review scope are compared. Previous-only drawings are omitted.':
       model.provisional?'Provisional: finish loading, extraction and unique drawing identification before relying on absent matches.':'Missing means absent from this drawing set, which may be an intentional partial submission.';
     const chips=get('previous-submission-filters');chips.replaceChildren();

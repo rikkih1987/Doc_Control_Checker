@@ -10,15 +10,25 @@ const text=(value,name,optional=false)=>{
 export function parseSubmissionDetails(value){
   if(value==null)return null;
   if(!uuid.test(value.id??'')||!Number.isFinite(Date.parse(value.startedAt)))throw new Error('Invalid submission identity.');
+  const reference=text(value.reference,'a milestone / submission ref');
   return {id:value.id,startedAt:new Date(value.startedAt).toISOString(),
-    reference:text(value.reference,'a submission reference'),
-    milestone:text(value.milestone,'a milestone'),
+    reference,
+    // Old records may contain two distinct labels. Retain their original
+    // value for history; new submissions use one field for both.
+    milestone:text(value.milestone??reference,'a milestone',true)||reference,
     package:text(value.package??'','a package',true),
-    purpose:text(value.purpose,'an issue purpose')};
+    purpose:text(value.purpose??'','an issue purpose',true)};
 }
 export function buildSubmissionDetails(values,previous=null){
-  return parseSubmissionDetails({...values,id:previous?.id??crypto.randomUUID(),startedAt:previous?.startedAt??new Date().toISOString()});
+  const reference=text(values.reference,'a milestone / submission ref');
+  const milestone=previous?.reference===reference?previous.milestone??reference:reference;
+  return parseSubmissionDetails({...values,reference,milestone,id:previous?.id??crypto.randomUUID(),startedAt:previous?.startedAt??new Date().toISOString()});
+}
+export function submissionReference(details,fallback=''){
+  const reference=details?.reference||fallback;
+  const milestone=details?.milestone;
+  return [reference,milestone!==reference?milestone:''].filter(Boolean).join(' · ');
 }
 export function submissionLabel(details){
-  return details?[details.reference,details.milestone,details.package,details.purpose].filter(Boolean).join(' · '):'';
+  return details?[submissionReference(details),details.package,details.purpose].filter(Boolean).join(' · '):'';
 }

@@ -84,6 +84,9 @@ test('explicitly approved exceptions count, but ignored blocking, rejected, unve
   const opts={rows:[row],rules:{drawingChecks:[{kind:'exists',field:'filename'}]},expected:['S01.pdf'],
     readiness:{missingPdfs:[],coverage:{failed:0}},excludedCount:0};
   assert.deepEqual(submissionBlockers(opts),[]);
+  assert.deepEqual(submissionBlockers({...opts,expected:[]}),[]);
+  assert.ok(submissionBlockers({...opts,expected:['S02.pdf'],readiness:{...opts.readiness,missingPdfs:['S02.pdf']}}).some(s=>s.includes('expected PDF(s) missing')));
+  assert.ok(submissionBlockers({...opts,expected:[],readiness:{...opts.readiness,unreviewed:1}}).some(s=>s.includes('not been reviewed')));
   const finding={field:'filename',text:'Filename did not meet the pattern',group:'Filename',blocking:true,qaCheck:0};
   row.issues=[finding];
   assert.ok(submissionBlockers(opts).some(s=>s.includes('blocking finding')));

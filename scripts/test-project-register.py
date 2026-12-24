@@ -129,7 +129,7 @@ with sync_playwright() as p:
         page.locator('#review-submission-tab').click()
         page.locator('#complete-submission').click()
         expect(dlg).to_be_visible()
-        dlg.get_by_label('Submission name / package').fill('Structures 01')
+        dlg.get_by_label('Milestone / Submission ref').fill('Structures 01')
         dlg.get_by_label('Issue purpose').fill('Coordination')
         expect(dlg.get_by_label('Completed by')).to_have_value('Alex Morgan')
         return dlg.get_by_role('button',name='Save QA completion')
@@ -183,7 +183,7 @@ with sync_playwright() as p:
     # Attach named details to an existing legacy review before publishing its snapshot.
     page.locator('#edit-submission-details').click()
     sub=page.locator('#submission-details-dialog')
-    for key,value in [('reference','Structures 02'),('milestone','Stage 4'),('package','Structures'),('purpose','Coordination')]:
+    for key,value in [('reference','Structures 02 · Stage 4'),('package','Structures'),('purpose','Coordination')]:
         sub.locator('#submission-detail-'+key).fill(value)
     sub.get_by_role('button',name='Start submission',exact=True).click()
     page.locator('.shared-review-menu summary').click()
@@ -214,7 +214,7 @@ with sync_playwright() as p:
     expect(page.locator('#export-final-register')).to_be_enabled()
     page.locator('#review-submission-tab').click()
     page.locator('#complete-submission').click()
-    expect(dlg.get_by_label('Submission name / package')).to_have_value('Structures 02')
+    expect(dlg.get_by_label('Milestone / Submission ref')).to_have_value('Structures 02 · Stage 4')
     expect(dlg.get_by_label('Issue purpose')).to_have_value('Coordination')
     expect(dlg.get_by_label('Completed by')).to_be_disabled()
     expect(dlg.get_by_label('Completed by')).to_have_value('Jordan Blake')
@@ -275,20 +275,14 @@ with sync_playwright() as p:
     submission=fresh.locator('#submission-details-dialog')
     expect(submission).to_be_visible()
     submission.get_by_role('button',name='Start new submission',exact=True).click()
-    expect(submission).to_contain_text('submission reference')
-    for key,value in [('reference','Structures 03'),('milestone','Stage 4'),('package','Structures'),('purpose','For Construction')]:
+    expect(submission).to_contain_text('submission ref')
+    for key,value in [('reference','Structures 03 · Stage 4')]:
         submission.locator('#submission-detail-'+key).fill(value)
     if os.environ.get('DCW_GUIDE_WORK'):
         submission.screenshot(path=shots/'start-submission.jpg',type='jpeg',quality=90)
     submission.get_by_role('button',name='Start new submission',exact=True).click()
     expect(fresh.locator('#submission-details-banner')).to_contain_text('Structures 03')
     expect(fresh.locator('#submission-details-banner')).to_contain_text('Stage 4')
-    fresh.locator('#open-expected-pdfs').click()
-    expected_dialog=fresh.locator('#expected-drawings-dialog')
-    expected_dialog.get_by_role('button',name='Paste list').click()
-    expected_dialog.locator('textarea').fill('A-003.pdf')
-    expected_dialog.get_by_role('button',name='Add 1 valid entry').click()
-    expected_dialog.get_by_role('button',name='Save expected list').click()
     fresh.locator('#open-drawing-manager').click()
     fresh.locator('#extract-in-batches').uncheck()
     fresh.locator('#files').set_input_files(pdf('A-003.pdf','A-003','P03'))
@@ -309,12 +303,12 @@ with sync_playwright() as p:
     fresh.locator('#compare-reference-tab').click()
     expect(fresh.locator('#compare-policy-status')).to_contain_text('Required')
     assert sum(bool(v) for k,v in fs.items() if k.startswith('/Issue Register/'))==2
-    expect(fresh.locator('#submission-details-banner')).to_contain_text('For Construction')
+    expect(fresh.locator('#submission-details-banner')).not_to_contain_text('For Construction')
     # Backup/reopen preserves the same submission identity and values.
     fresh.locator('#open-review-recovery').click()
     with fresh.expect_download() as backup:fresh.locator('#save-session').click()
     backup_data=json.loads(Path(backup.value.path()).read_text())
-    assert backup_data['submissionDetails']['milestone']=='Stage 4'
+    assert backup_data['submissionDetails']['milestone']=='Structures 03 · Stage 4'
     restored=app()
     restored.locator('#launch-review-options > summary').click()
     restored.locator('#open-session').set_input_files(dict(name='review.backup.json',mimeType='application/json',buffer=json.dumps(backup_data).encode()))
@@ -330,17 +324,18 @@ with sync_playwright() as p:
     fresh.locator('#review-submission-tab').click()
     fresh.locator('#complete-submission').click()
     named=fresh.locator('#complete-submission-dialog')
-    expect(named.get_by_label('Submission name / package')).to_have_value('Structures 03')
-    expect(named.get_by_label('Issue purpose')).to_have_value('For Construction')
-    expect(named).to_contain_text('Stage 4')
+    expect(named.get_by_label('Milestone / Submission ref')).to_have_value('Structures 03 · Stage 4')
+    expect(named.get_by_label('Issue purpose')).to_have_value('')
     assert named.get_by_role('button',name='Save QA completion').is_visible(), named.inner_text()
     named.locator('input[type=file]').set_input_files(csv('Drawing number,Revision\nA-003,P03\n'))
     named.get_by_role('button',name='Save QA completion').click()
     expect(fresh.locator('#status')).to_contain_text('QA complete')
     records=[json.loads(v) for k,v in fs.items() if k.startswith('/Issue Register/') and v]
-    declared=next(record for record in records if record['name']=='Structures 03')
+    declared=next(record for record in records if record['name']=='Structures 03 · Stage 4')
     assert declared['submissionDetails']==backup_data['submissionDetails']
-    assert declared['purpose']=='For Construction'
+    assert declared['purpose']==''
+    assert declared['expected']==[]
+    assert 'Expected PDF list not supplied (optional)' in fs['/HTML Reports/'+declared['reportName']]
     assert 'Stage 4' in fs['/HTML Reports/'+declared['reportName']]
     assert len(records)==3
     fresh.locator('#open-issue-register').click()

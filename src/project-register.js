@@ -77,7 +77,6 @@ export async function publishProfile(project,profile,previous) {
 export function submissionBlockers({rows,rules,readiness,expected,excludedCount,referencePending,hasReference,referenceRequired}) {
   const reasons=[];
   if (!rows.length) reasons.push('Add and check the submission PDFs.');
-  if (!expected.length) reasons.push('Set the expected PDF filenames to verify completeness.');
   const expectedNames=new Set(expected.map(canonical));
   if (expected.length && rows.some(row=>!expectedNames.has(canonical(row.input.name)))) reasons.push('Some PDFs are not on the expected list. Confirm the submission scope before completing.');
   if (readiness.missingPdfs.length) reasons.push(readiness.missingPdfs.length+' expected PDF(s) missing.');

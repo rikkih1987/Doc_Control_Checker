@@ -122,7 +122,7 @@ Group drawings for filtering or assigning work, without creating extra QA failur
 # Add PDFs
 Use one PDF per drawing. Use the PDF page count → Is a single-sheet PDF check to block multi-page PDFs.
 
-1. Choose **Start submission** and enter reference, milestone, optional package and issue purpose. Then **Manage drawings → Choose folder & remember** to retain access on this device. Choose PDFs is also available.
+1. Choose **Start submission** and enter **Milestone / Submission ref** (required). Package / discipline and issue purpose are optional. Then **Manage drawings → Choose folder & remember** to retain access on this device. Choose PDFs is also available.
 2. Search or filter, tick rows or **Select all filtered**, then assign a manual package or remove selected PDFs from the drawing set.
 3. Optional: add **Expected drawings** using a pasted list or CSV. Start extraction with **Extract drawing data** if it has not already started.
 
@@ -271,7 +271,7 @@ Skip this section for a solo review. Everyone on the active review team has equa
 # Optional: Publish and assign
 Use one approved shared folder so everyone sees the latest review decisions.
 
-1. Prepare the drawing set, rules and expected list. Put the original PDFs where everyone can access them.
+1. Prepare the drawing set and rules; an expected list is optional. Put the original PDFs where everyone can access them.
 2. In Review choose **Share this review**, confirm the team and publishing name, then **Choose folder & publish**.
 3. Open **Team & assignments**. See the whole workload; select a reviewer or filter by package, assignee and open issues. Select drawings and choose **Assign selected**.
 
@@ -310,9 +310,9 @@ Keep project setup and completed records in a central master folder.
 # Complete a submission
 For a published project, create a permanent QA record after all mandatory checks are resolved.
 
-1. Check readiness: expected PDFs connected, all required checks run, no unresolved blocking or rejected drawings, and review confirmations complete.
+1. Check readiness: all loaded PDFs connected, checks run, blocking findings resolved and review confirmations complete. An expected list is optional; without it, QA covers the loaded drawings only.
 2. If register Compare is required, verify the current reference file or live link and resolve differences. Optional Compare is recorded but does not block.
-3. In Review → **Submission & exports**, select **Complete submission**. Your declared reference, milestone, package and purpose are carried forward. Confirm the reviewer, then **Save QA completion**. Retry if interrupted.
+3. In Review → **Submission & exports**, select **Complete submission**. Your milestone / submission ref and any optional package or purpose are carried forward. Confirm the reviewer, then **Save QA completion**. Retry if interrupted.
 
 {img complete-submission-exceptions|The dialogue lists accepted exceptions and names the person completing the submission. Unnamed local decisions are attested by that person.}
 

@@ -31,7 +31,7 @@
   }
   $('report-meta').textContent=[report.profile,report.standards?('Standards: '+report.standards.name+' v'+report.standards.revision+(report.standards.overrides?' (project overrides)':'')):'',date(report.exportedAt)].filter(Boolean).join(' · ');
   $('report-submission-meta').hidden=!report.submission;
-  if(report.submission)$('report-submission-meta').textContent=[['Submission',report.submission.reference],['Milestone',report.submission.milestone],['Package',report.submission.package],['Purpose',report.submission.purpose]].filter(([,v])=>v).map(([k,v])=>k+': '+v).join(' · ');
+  if(report.submission)$('report-submission-meta').textContent=[['Milestone / Submission ref',[report.submission.reference,report.submission.milestone!==report.submission.reference?report.submission.milestone:''].filter(Boolean).join(' · ')],['Package',report.submission.package],['Purpose',report.submission.purpose]].filter(([,v])=>v).map(([k,v])=>k+': '+v).join(' · ');
   $('report-state').textContent=report.shared?.status || (report.coverage.incomplete || report.coverage.pending ? 'DRAFT · drawing processing incomplete' : 'QA snapshot');
   if (report.comparison && $('report-comparison')) {
     const item=report.comparison;
@@ -80,9 +80,11 @@
   $('package-filter').hidden=!packages.length;
   nodeOptions('package-filter',packages.map(name=>[name,name]));
   const coverage=report.coverage;
+  if(coverage.expectedCount===0)$('report-meta').textContent+=' · Loaded PDFs only; no expected list';
   $('coverage-warning').hidden=!coverage.incomplete && !coverage.expectedMissing.length;
   $('coverage-warning').textContent='Coverage is incomplete. Missing, skipped and unprocessed drawings are not passes. See coverage and exclusions below.';
   const coverageDetails=[coverage.label,countLabel(coverage.pending,'sheet awaiting extraction','sheets awaiting extraction')].filter(Boolean).map(s=>'<p>'+e(s)+'</p>');
+  if(coverage.expectedCount===0)coverageDetails.push('<p><strong>Expected PDF list not supplied (optional).</strong> QA covers the loaded drawing set only; completeness against an independent list was not checked.</p>');
   if(coverage.expectedMissing.length)coverageDetails.push('<p><strong>Expected PDFs not received</strong></p><ul class="check-list">'+coverage.expectedMissing.map(x=>'<li>'+e(x)+'</li>').join('')+'</ul>');
   if(coverage.priorMissing.length)coverageDetails.push('<p><strong>Previous register entries not found in this set</strong></p><ul class="check-list">'+coverage.priorMissing.map(x=>'<li>'+e(x.number)+' · '+e(x.title)+'</li>').join('')+'</ul>');
   if(coverage.items.length)coverageDetails.push('<ul class="check-list">'+coverage.items.map(x=>'<li>'+[x.excluded?'Excluded':x.stage,x.file,x.page?'Page '+x.page:'',x.reason,x.note].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul>');
