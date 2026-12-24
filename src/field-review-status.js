@@ -1,4 +1,4 @@
-import {reviewFields,ruleFieldKey,drawingCheckReadState} from './checks.js';
+import {advancedCheckState,reviewFields,ruleFieldKey,drawingCheckReadState} from './checks.js';
 import {checkEvaluationBlocker} from './check-builder-model.js';
 import {blockingIssues,decisionFor,openIssues} from './review-decisions.js';
 import {currentManualOcrVerification,uncertainReading,rowAwaitingOcr,pendingReadingLabel} from './ocr-review.js';
@@ -19,6 +19,11 @@ export function fieldReviewIssues(row,id,checks=[]) {
 export function reviewCheckBlocker(check,row,index,{approvedOnly=false}={}) {
   const reason=checkEvaluationBlocker(check,row);
   if (!reason) return '';
+  const advanced=advancedCheckState(row,check);
+  // An explicitly advisory prior comparison remains an unverified warning.
+  // A reviewer can accept that warning but cannot waive an unfinished check.
+  if(check.kind==='revisionProgression'&&check.setRule?.missingPrior==='warn'&&advanced?.blocking===false&&!advanced.pending&&
+     (row.issues??[]).some(issue=>issue.qaCheck===index&&issue.blocking===false&&accepted(issue,row)))return '';
   if(check.kind==='exists' && row.presence?.[check.field]?.status==='uncertain' &&
      !row.pendingOcr?.includes(check.field) && row.template?.boxes?.[check.field] &&
      (row.issues??[]).some(issue=>issue.qaCheck===index&&issue.field===check.field&&
@@ -39,7 +44,7 @@ export function fieldReviewStatus(row,id,checks=[]) {
   if(open.some(issue=>decisionFor(row,issue)?.outcome==='reject'))return {kind:'blocking',label:'Rejected'};
   if(open.some(issue=>issue.blocking!==false))return {kind:'blocking',label:'Blocking'};
   if(open.length)return {kind:'warning',label:'Warning'};
-  if(row.pendingOcr?.includes(id)||applicable.some(({check})=>drawingCheckReadState(check,row)?.pending))return {kind:'pending',label:'Waiting'};
+  if(row.pendingOcr?.includes(id)||applicable.some(({check})=>drawingCheckReadState(check,row)?.pending||advancedCheckState(row,check)?.pending))return {kind:'pending',label:'Waiting'};
   if(uncertainReading(row,id)){
     if(issues.length&&issues.every(issue=>issue.blocking===false&&accepted(issue,row)))return {kind:'warning',label:'Accepted warning · unverified'};
     return {kind:'warning',label:'Verify reading'};
@@ -47,6 +52,7 @@ export function fieldReviewStatus(row,id,checks=[]) {
   if(row.error||!Array.isArray(row.issues)||applicable.some(({check,index})=>reviewCheckBlocker(check,row,index)))
     return {kind:'neutral',label:'Not checked'};
   if(issues.length)return exceptionStatus(issues,row);
+  if(applicable.length&&applicable.every(({check})=>advancedCheckState(row,check)?.notApplicable))return {kind:'neutral',label:'Not applicable'};
   if(!applicable.length)return {kind:'neutral',label:currentManualOcrVerification(row,id)?'Metadata · verified':'Metadata · not checked'};
   return {kind:'pass',label:'Passed'};
 }

@@ -348,3 +348,17 @@ Normal reviews autosave. Click **Save review** at the top to confirm your progre
 {flow Optional backup|Save recovery copy|Restore on laptop|Reconnect originals|Continue review|Not a completed record}
 
 > **Example:** Move an unfinished solo review to another laptop. If the review is shared, simply open the shared folder rather than restoring a backup.
+
+
+# Advanced drawing rules
+Build reusable rules that apply only to the appropriate drawing types.
+
+1. **Drawing number → Matches a segmented format.** Choose multiple ranges and exclusions, joined parts (no separator) for an optional floor, or alternative formats. Add AND/OR conditions on earlier segments.
+2. **Add check → Applies a conditional field rule.** Choose matching conditions, then the requirement. Example: Status S3 AND number VAA01-E-* requires revision P##. If the combined conditions are false, the check is not applicable.
+3. Add whole-submission rules only where needed: unique PDF filenames, page-count range, numbered groups with reserved codes, associated drawings, or previous revision progression.
+
+{flow Normal sheet|01|Optional floor|1 + 01 = 101|Excluded values|11–54 except 20, 30, 40, 50}
+
+{img advanced-conditional|The conditional check editor specifies the relevant drawings and required format separately. Use Test on extracted drawings before applying.}
+
+> **Remember:** A partial drawing issue is not an uninterrupted numbering group. Only enable sequence checks when all relevant drawings are included. An unread field or unavailable prior drawing set is not a pass. Optional prior comparisons can be warnings. ACC document-link verification and non-PDF model QA are separate capabilities.

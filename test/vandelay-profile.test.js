@@ -18,7 +18,7 @@ test('Vandelay profile keeps an unmapped title block with portable custom fields
   validateExportHeadings(rules);
   assert.equal(rules.drawingChecks.length,9);
   assert.equal(requiresSinglePage(rules),true);
-  assert.deepEqual(checkOptions('pdfPages').map(([kind]) => kind),['singlePage']);
+  assert.deepEqual(checkOptions('pdfPages').map(([kind]) => kind),['singlePage','pageCountRange']);
   assert.equal(requiresSinglePage(parseRules({})),false);
 });
 

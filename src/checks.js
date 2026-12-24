@@ -8,6 +8,19 @@ import { parseReferenceMapping } from './reference-mapping.js';
 import { pdfPaperSize, pdfSizeLabel, sizeCheck } from './sheet-size.js';
 import { parseRevisionFormat, revisionFormatResult, revisionSequenceResult } from './revision-rules.js';
 import { fieldColour, isCustomField } from './layout-fields.js';
+import { advancedFieldKinds, isAdvancedFieldKind, parseAdvancedFieldCheck, buildAdvancedFieldContext, evaluateAdvancedFieldCheck } from './advanced-field-checks.js';
+import { advancedSetKinds, advancedSetOptions, parseAdvancedSetCheck, evaluateAdvancedSetCheck } from './advanced-set-checks.js';
+export const isAdvancedSetKind = kind => Object.hasOwn(advancedSetKinds,kind);
+export const isAdvancedCheck = check => isAdvancedFieldKind(check?.kind)||isAdvancedSetKind(check?.kind);
+const activeAdvancedStates=new WeakMap();
+const advancedKey=check=>JSON.stringify(check);
+export const advancedCheckState=(row,check,states=activeAdvancedStates)=>states.get(row)?.get(advancedKey(check));
+function rememberAdvanced(states,row,check,result){
+  if(!states)return;
+  if(!states.has(row))states.set(row,new Map());
+  states.get(row).set(advancedKey(check),result??{});
+}
+
 
 export const fields = [
   { id: 'number', label: 'Drawing number' },
@@ -34,11 +47,13 @@ export const metadataFields = [
   { id: 'filename', label: 'PDF filename' },
   { id: 'pdfSize', label: 'Measured PDF size' },
   { id: 'pdfPages', label: 'PDF page count' },
+  { id: 'pdfFolder', label: 'PDF source folder (relative)' },
   { id: 'sheetSize', label: 'Printed sheet size' },
   { id: 'history', label: 'Revision history' },
   ...presenceFields,
 ];
 export const checkKinds = {
+  ...advancedFieldKinds, ...advancedSetKinds,
   revisionFormat: 'Revision format', revisionSequence: 'Warn if a revision was skipped',
   exists: 'Exists', required: 'Has a value', allowed: 'Equals an allowed value', mask: 'Matches a format mask',
   segments: 'Matches a segmented format', titlePattern: 'Matches a title pattern', unique: 'Is unique in the drawing set',
@@ -48,26 +63,32 @@ export const checkKinds = {
   singlePage: 'Is a single-sheet PDF', printedSize: 'Matches the measured PDF size', historyRevision: 'Matches the title-block revision',
 };
 const maskPattern = /^[A-Z0-9#@?_. /-]{1,100}\*?$/;
+export const relativePdfFolder=input=>{const path=String(input?.path??'').replace(/\\/g,'/');return /^(?:\/|[A-Za-z]:)/.test(path)?'':path.split('/').slice(0,-1).join('/');};
 export const valueOf = (row, id) => row.values[id]?.override ?? row.values[id]?.value ?? '';
 export const defaultRules = { drawingChecks: [], drawingPackages: [], columns: fields.map(field => ({ id: field.id, label: field.label })) };
 const list = value => [...new Set((Array.isArray(value) ? value : []).map(canonical).filter(Boolean))].slice(0, 200);
 const fileStem = value => canonical(value).replace(/\.PDF$/, '');
 
 export function checkOptions(field) {
-  if (field === 'pdfPages') return [['singlePage', checkKinds.singlePage]];
-  return Object.entries(checkKinds).filter(([kind]) =>
+  if(field==='pdfFolder')return ['required','allowed','mask'].map(kind=>[kind,checkKinds[kind]]);
+  if (field === 'pdfPages') return [['singlePage', checkKinds.singlePage],...advancedSetOptions(field)];
+  return [...Object.entries(checkKinds).filter(([kind]) =>
+    !isAdvancedFieldKind(kind) && !isAdvancedSetKind(kind) && (
     !['revisionFormat','revisionSequence','singlePage','exists', 'unique', 'titlePattern', 'filenameNumber', 'filenameRevision', 'filenameComposition', 'printedSize', 'historyRevision'].includes(kind) ||
     ['revisionFormat','revisionSequence'].includes(kind) && field === 'revision' ||
     kind === 'exists' && presenceFields.some(item => item.id === field) ||
     kind === 'unique' && field === 'number' || kind === 'titlePattern' && field === 'title' ||
     ['filenameNumber', 'filenameRevision', 'filenameComposition'].includes(kind) && field === 'filename' ||
-    kind === 'printedSize' && field === 'sheetSize' || kind === 'historyRevision' && field === 'history');
+    kind === 'printedSize' && field === 'sheetSize' || kind === 'historyRevision' && field === 'history')),
+    ...(isRuleField(field) ? Object.entries(advancedFieldKinds) : []), ...advancedSetOptions(field)];
 }
 
 export function parseDrawingCheck(check) {
   const { field, kind } = check ?? {};
   if ((!isRuleField(field) && !metadataFields.some(item => item.id === field)) ||
       !checkOptions(field).some(([option]) => option === kind)) throw new Error('Choose a field and rule for each drawing check.');
+  if(isAdvancedSetKind(kind))return parseAdvancedSetCheck(check,isRuleField);
+  if(isAdvancedFieldKind(kind))return {field,kind,values:[],segments:[],...parseAdvancedFieldCheck(check,isRuleField)};
   let values = ['allowed', 'mask'].includes(kind) ? list(check.values).map(value => field === 'filename' ? fileStem(value) : value) : [];
   if (['allowed', 'mask'].includes(kind) && !values.length) throw new Error('Enter at least one allowed value or format mask.');
   if (kind === 'mask' && values.some(value => !maskPattern.test(value))) {
@@ -160,6 +181,7 @@ export function singlePageIssue(pageCount) {
 }
 
 export function testDrawingCheck(check, value) {
+  if (isAdvancedCheck(check))return 'Test this rule on extracted drawings.';
   if (check.kind === 'singlePage') return singlePageIssue(Number(value));
   if (check.kind === 'revisionFormat' || check.kind === 'revisionSequence') return 'Use the revision-specific sample controls or test extracted drawings.';
   const text = check.field === 'filename' ? fileStem(value) : canonical(value);
@@ -269,13 +291,14 @@ export function drawingRevisionSequence(row, previous = row.previous, check) {
 
 const drawingCheckSources = ['filenameNumber', 'filenameRevision', 'filenameComposition'];
 export function drawingCheckReadState(check, row, sources) {
+  if(isAdvancedCheck(check))return null; // advanced checks evaluate conditions before reading their target
   if (!row.pendingOcr?.length && !row.template) return null;
   const fields = sources ? null : reviewFields(row.template);
   const ids = checkDependencies(check).map(key => sources?.get(key)?.id ?? fields?.find(field=>ruleFieldKey(field) === key)?.id ?? key);
   return ocrDependencyState(row,ids);
 }
 
-export function checkConfiguredDrawings(rows, rules, { only, annotate = false, previousByNumber } = {}) {
+export function checkConfiguredDrawings(rows, rules, { only, annotate = false, previousByNumber, hasPreviousBaseline=false, inputs, fullScope=true, states } = {}) {
   const checks = only ? [only] : rules.drawingChecks ?? [];
   const counts = new Map();
   if (checks.some(check => check.kind === 'unique')) {
@@ -285,12 +308,32 @@ export function checkConfiguredDrawings(rows, rules, { only, annotate = false, p
       if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
     }
   }
-  return rows.map(row => {
+  // Resolve mapped keys independently of layout-specific IDs and never use an
+  // unresolved reading to manufacture a successful cross-field comparison.
+  const sourceCache=new WeakMap();
+  function resolveKey(row,key){
+    let map=sourceCache.get(row);
+    if(!map){map=new Map(reviewFields(row.template).map(field=>[ruleFieldKey(field),field.id]));sourceCache.set(row,map);}
+    return map.get(key);
+  }
+  function read(row,key){
+    if(row.error||row.templateWarning)return {value:'',reason:row.error||row.templateWarning};
+    const id=resolveKey(row,key);
+    if(!id)return {value:'',reason:'Field is not mapped on this layout.'};
+    const state=ocrDependencyState(row,[id]);
+    if(state)return {id,value:'',pending:state.pending,uncertain:!state.pending,reason:state.reason};
+    if(!row.template?.boxes?.[id]&&row.values?.[id]==null)return {value:'',reason:'Field is not mapped on this layout.'};
+    return {value:valueOf(row,id),id};
+  }
+  const advancedScope=fullScope&&!rows.some(row=>row.error||row.ocrError||row.pendingOcr?.length);
+  const contexts=new Map(checks.filter(check=>isAdvancedFieldKind(check.kind)).map(check=>[check,buildAdvancedFieldContext(check,rows,read,{fullScope:advancedScope})]));
+  const setResults=new Map(checks.filter(check=>isAdvancedSetKind(check.kind)).map(check=>[check,evaluateAdvancedSetCheck(check,rows,{inputs,previousByNumber,hasPreviousBaseline,fullScope:advancedScope,resolveField:(row,key)=>{const result=read(row,key);const reading=row.values?.[result.id];return {...result,uncertain:Boolean(result.reason||reading?.review&&!reading?.manualVerification&&reading?.override===undefined)};}})]));
+  return rows.map((row,rowIndex) => {
     const history = row.history;
     const sources = new Map(reviewFields(row.template).map(field =>
       [ruleFieldKey(field), { ...field, value: valueOf(row, field.id) }]));
     const values = {
-      pdfPages: String(row.input.pages ?? ''), filename: row.input.name, pdfSize: pdfPaperSize(row.sheetSize?.pdf) || pdfSizeLabel(row.sheetSize?.pdf),
+      pdfPages: String(row.input.pages ?? ''), filename: row.input.name, pdfFolder:relativePdfFolder(row.input), pdfSize: pdfPaperSize(row.sheetSize?.pdf) || pdfSizeLabel(row.sheetSize?.pdf),
       sheetSize: row.sheetSize?.printed?.code, history: [history?.revision, history?.date, history?.description].filter(Boolean).join(' '),
     };
     for (const field of metadataFields) {
@@ -302,6 +345,14 @@ export function checkConfiguredDrawings(rows, rules, { only, annotate = false, p
       const { id, label, value } = sources.get(check.field) ??
         { id: check.field, label: check.field.slice(7), value: '' };
       const group = `${label} · ${checkKinds[check.kind]}`;
+      if(check.field==='pdfFolder'&&!value)return [stamp({field:id,group,text:'Not checked. Choose the PDF from a folder to capture its relative source path.',blocking:true})];
+      if(isAdvancedCheck(check)){
+        const result=isAdvancedFieldKind(check.kind)?evaluateAdvancedFieldCheck(check,row,read,contexts.get(check)):setResults.get(check)?.[rowIndex];
+        rememberAdvanced(states,row,check,result);
+        if(!result||result.notApplicable||result.pending)return [];
+        if(!result.issue&&!result.reason)return [];
+        return [stamp({field:result.field??id,group,text:result.issue??('Not checked. '+result.reason),blocking:result.blocking!==false,observed:result.observed,expected:result.expected})];
+      }
       const readState = drawingCheckReadState(check,row,sources);
       if (readState) return readState.pending ? [] : [stamp({field:readState.id,group,text:'Not checked. '+readState.reason,blocking:Boolean(readState.blocking)})];
       if (check.kind === 'filenameComposition') {
@@ -346,9 +397,10 @@ export function checkConfiguredDrawings(rows, rules, { only, annotate = false, p
   });
 }
 
-export function checkRegister(rows, rules, baseline, previousPack) {
+export function checkRegister(rows, rules, baseline, previousPack, {fullScope=true,inputs}={}) {
   const prior = new Map((baseline ?? []).map(row => [canonical(row.number), row]));
-  const configured = checkConfiguredDrawings(rows, rules, {annotate:true, previousByNumber:prior});
+  for(const row of rows)activeAdvancedStates.delete(row);
+  const configured = checkConfiguredDrawings(rows, rules, {annotate:true, previousByNumber:prior,hasPreviousBaseline:Boolean(previousPack&&!previousPack.unread&&!previousPack.ambiguous?.size),inputs,fullScope,states:activeAdvancedStates});
   const seen = new Set();
   const requiredReads=new Set(['number','revision',...(rules.drawingChecks??[]).flatMap(checkDependencies)]);
   for (const [index, row] of rows.entries()) {

@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { advancedCheckState, checkRegister, checkOptions, parseRules } from '../src/checks.js';
+import { checkEvaluationBlocker, evaluateDraftCheck } from '../src/check-builder-model.js';
+import { checkDependencies } from '../src/ocr-review.js';
+import { fieldReviewStatus, drawingReviewStatus, reviewCheckBlocker } from '../src/field-review-status.js';
+import { saveDecision } from '../src/review-decisions.js';
+import { makeQaReport } from '../src/qa-report-model.js';
+const box={x:.1,y:.1,width:.1,height:.1};
+const layout={name:'Default',boxes:{number:box,title:box,revision:box,status:box}};
+const row=(number,revision='P03',status='S3',input={})=>({number:1,template:layout,input:{name:number+'.pdf',key:number,pages:1,path:'Submission/Structural/'+number+'.pdf',...input},values:{number:{value:number},title:{value:'General arrangement'},status:{value:status},revision:{value:revision}}});
+const parse=(...drawingChecks)=>parseRules({drawingChecks});
+const cond={field:'revision',kind:'conditionalField',advanced:{when:{mode:'all',conditions:[{field:'status',operator:'in',values:['S3']},{field:'number',operator:'mask',values:['VAA01-E-*']}]},then:{operator:'mask',values:['P##']}}};
+const dup={field:'filename',kind:'duplicateFilename',setRule:{severity:'block'}};
+const page={field:'pdfPages',kind:'pageCountRange',setRule:{min:1,max:3,severity:'block'}};
+const link={field:'number',kind:'linkedDrawing',advanced:{when:{mode:'all',conditions:[{field:'number',operator:'mask',values:['VAA01-P-*']}]},targetField:'number',targetWhen:{mode:'all',conditions:[{field:'number',operator:'mask',values:['VAA01-E-*']}]},match:{mode:'segments',delimiter:'-',source:[1,4,5],target:[1,4,5]}}};
+function report(rows,rules){return makeQaReport({rows,rules,coverage:{pending:0,incomplete:false,label:'Complete',items:[]},getEvidence:(r,i)=>({value:i.observed,expected:i.expected}),exportedAt:'2026-12-24T12:00:00Z'}).report;}
+test('advanced conditions persist through profile serialization, dependencies, QA status and report N/A',()=>{
+ const rules=parse(cond);assert.deepEqual(parse(...JSON.parse(JSON.stringify(rules)).drawingChecks),rules);
+ assert.ok(checkOptions('revision').some(([key])=>key==='conditionalField'));
+ const [check]=rules.drawingChecks;assert.deepEqual(checkDependencies(check),['revision','status','number']);
+ const a=row('VAA01-E-D-101-0','P03'), b=row('VAA01-E-D-102-0','C03'), c=row('VAA01-M-D-103-0','C03');
+ checkRegister([a,b,c],rules);
+ assert.equal(drawingReviewStatus(a,rules.drawingChecks).kind,'pass');
+ assert.equal(b.issues.length,1);assert.equal(b.issues[0].qaCheck,0);
+ assert.equal(advancedCheckState(c,check).notApplicable,true);assert.equal(fieldReviewStatus(c,'revision',rules.drawingChecks).label,'Not applicable');
+ const qa=report([a,b,c],rules);assert.equal(qa.rows.find(r=>r.number===c.values.number.value).cells[0],'na');
+ const draft=evaluateDraftCheck(check,[a,b,c]);assert.deepEqual([draft.passed,draft.failed.length,draft.notEvaluated.length],[1,1,1]);
+ assert.equal(advancedCheckState(c,check).notApplicable,true);
+});
+test('complete association reevaluates on additions, incomplete scope cannot pass',()=>{
+ const rules=parse(link),[check]=rules.drawingChecks;
+ const a=row('VAA01-P-D-101-0'),b=row('VAA01-E-S-101-0');
+ checkRegister([a],rules,undefined,undefined,{fullScope:false});
+ assert.match(checkEvaluationBlocker(check,a),/complete drawing set/i);
+ assert.equal(a.issues.length,0);
+ checkRegister([a],rules);assert.match(a.issues[0].text,/No associated/);
+ checkRegister([a,b],rules);assert.equal(a.issues.length,0);
+ assert.equal(advancedCheckState(b,check).notApplicable,true);
+ assert.equal(drawingReviewStatus(a,rules.drawingChecks).kind,'pass');
+});
+test('complete set detects duplicate distinct names, page ranges and relative folder check',()=>{
+ const rules=parse(dup,page,{field:'pdfFolder',kind:'mask',values:['SUBMISSION/STRUCTURAL*']});
+ const a=row('A-1','P03','S3',{name:'Sheet.pdf'}),b=row('A-2','P03','S3',{name:'sheet.PDF',pages:4,path:'Submission/Other/sheet.PDF'});
+ checkRegister([a,b],rules,undefined,undefined,{inputs:[a.input,b.input]});
+ assert.equal(a.issues.length,1);assert.equal(b.issues.length,3);assert.ok(b.issues.some(i=>i.qaCheck===2));
+ assert.equal(report([a,b],rules).stats.fail,2);
+ checkRegister([a],rules,undefined,undefined,{fullScope:false,inputs:[a.input,b.input]});
+ assert.equal(a.issues.length,0);assert.ok(checkEvaluationBlocker(rules.drawingChecks[0],a));
+});
+test('advisory revision readiness remains explicit, approval resolves advisory without requiring a fabricated baseline',()=>{
+ const raw={field:'revision',kind:'revisionProgression',setRule:{source:'previous',missingPrior:'warn',equal:'warn',lower:'block'},revisionFormat:{mode:'fixed',format:'custom-1',customFormats:{'custom-1':{name:'Preliminary',mask:'P##'}}}};
+ const rules=parse(raw),[check]=rules.drawingChecks,a=row('A-1');
+ checkRegister([a],rules);
+ assert.ok(checkEvaluationBlocker(check,a));assert.equal(a.issues[0].blocking,false);
+ assert.ok(reviewCheckBlocker(check,a,0));saveDecision(a,a.issues[0],'approve','Previous set unavailable','Rikki');
+ assert.equal(reviewCheckBlocker(check,a,0),'');
+ const prior=[{number:'A-1',revision:'P04'}];
+ checkRegister([a],rules,prior,{unread:0,ambiguous:new Set()});
+ assert.match(a.issues[0].text,/lower/);assert.equal(a.issues[0].blocking,true);
+});

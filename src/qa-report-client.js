@@ -5,7 +5,7 @@
   const report=JSON.parse($('qa-data').textContent);
   $('qa-data').remove();
   const e=value=>String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const states={fail:['✕','Failed'],pass:['✓','Passed'],warning:['!','Warning'],exception:['↳','Exception'],unchecked:['–','Not checked']};
+  const states={fail:['✕','Failed'],pass:['✓','Passed'],warning:['!','Warning'],exception:['↳','Exception'],unchecked:['–','Not checked'],na:['–','Not applicable']};
   const labels={approve:'Exception approved',reject:'QA rejected',return:'Returned for review',ignore:'Warning skipped'};
   const num=value=>Number(value).toLocaleString('en-GB');
   const countLabel=(value,singular,plural=singular+'s')=>num(value)+' '+(value===1?singular:plural);
@@ -54,7 +54,7 @@
     $('metric-other').parentElement.querySelector('small').textContent='Warnings, other exceptions or not checked';
   }
   $('metric-issues').textContent=countLabel(report.failingChecks,'failing check');
-  const supplementary=['warning','exception','unchecked'];
+  const supplementary=['warning','exception','unchecked','na'];
   const hasResult=(row,key,check='')=>{
     if (key==='register-differences') return Boolean(row.registerComparison && row.registerComparison.kind!=='complete');
     if (key==='all') return !check || Object.hasOwn(row.cells,check);
@@ -68,7 +68,7 @@
   const filterCounts={...stats,pass:stats.pass+approvedCount};
   for(const key of supplementary)filterCounts[key]=report.rows.filter(row=>hasResult(row,key)).length;
   filterCounts['register-differences']=report.comparison?.unresolved??0;
-  const filterOptions=[['fail','✕ Failed'],['pass','✓ Passed'],['all','All drawings'],['warning','Warnings'],['exception','Exceptions'],['unchecked','Not checked'],['register-differences','Register differences']];
+  const filterOptions=[['fail','✕ Failed'],['pass','✓ Passed'],['all','All drawings'],['warning','Warnings'],['exception','Exceptions'],['unchecked','Not checked'],['na','Not applicable'],['register-differences','Register differences']];
   $('filters').innerHTML=filterOptions.filter(([key])=>['fail','pass','all'].includes(key)||filterCounts[key]).map(([key,label])=>
     '<button type="button" class="filter" data-filter="'+key+'" aria-pressed="false">'+label+' <span class="count">'+num(key==='all'?report.rows.length:filterCounts[key])+'</span></button>').join('');
   const shortType=check=>check.type||'Drawing check';
@@ -95,7 +95,7 @@
     report.shared.synced?'Snapshot: '+date(report.shared.synced):report.shared.submission?'':'Sync not confirmed',report.shared.actor?'Exported by '+report.shared.actor:'','This report is not formal issue authorisation.'].filter(Boolean).join(' · ');
 
   const tokens=report.rows.map(row=>norm([row.number,row.title,row.filename,...row.packageNames,...row.issues.flatMap(issue=>[issue.title,issue.reason,issue.expected,issue.observed])].join(' ')));
-  const sortOrder=['fail','unchecked','warning','exception','pass'];
+  const sortOrder=['fail','unchecked','warning','exception','pass','na'];
   function primary(row){return [...row.issues].sort((a,b)=>sortOrder.indexOf(a.state)-sortOrder.indexOf(b.state))[0];}
   function selectedFinding(row,check){
     return row.issues.find(item=>item.state===filter&&(!check||item.key===check)) ??

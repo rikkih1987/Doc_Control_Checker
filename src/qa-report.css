@@ -38,3 +38,5 @@
 @media print{.grid-wrap{max-height:none;overflow:visible}.matrix th,.matrix td{position:static!important}.toolbar-button,.grid-options{display:none}}
 /* Keep the working grid high on the page, including on laptop screens. */
 .mast{padding:12px 0 34px}.mast h1{font-size:clamp(24px,3vw,34px);margin:9px 0 3px}.mast p{font-size:13px}.summary{margin-top:-21px;gap:8px}.metric{padding:9px 12px;border-radius:8px;gap:10px}.metric strong{font-size:27px}.metric span{font-size:13px}.metric small{font-size:11px}.coverage-note{margin:8px 0;padding:6px 10px;font-size:13px}#report-comparison{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:6px 0;padding:5px 10px;font-size:13px}#report-comparison p{margin:2px 0}.main-bar{margin:12px 0 6px}.main-bar h2{font-size:21px}.controls{padding:7px 10px;gap:8px;margin-bottom:8px}.panel-title{padding:9px 12px}.grid-options{padding-top:6px}.matrix td{padding:5px 8px}.matrix .title{line-height:1.2}
+
+.pill.na{background:#f3f4f5;color:#62717a}.checkmark.na{color:#62717a}

@@ -1,4 +1,7 @@
-import { checkConfiguredDrawings, checkKinds, drawingCheckReadState, drawingRevisionSequence, fields, filenameComposition, parseDrawingCheck, reviewFields, ruleFieldKey, valueOf } from './checks.js';
+import { advancedFieldSummary, isAdvancedFieldKind } from './advanced-field-checks.js';
+import { advancedSetSummary } from './advanced-set-checks.js';
+import { numberRulePreview } from './number-format.js';
+import { advancedCheckState, isAdvancedCheck, isAdvancedSetKind, relativePdfFolder, checkConfiguredDrawings, checkKinds, drawingCheckReadState, drawingRevisionSequence, fields, filenameComposition, parseDrawingCheck, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { configuredRevisionFormats } from './revision-rules.js';
 import { presenceFields } from './presence-fields.js';
 
@@ -8,7 +11,7 @@ export const drawingCheckKey = check => JSON.stringify(parseDrawingCheck(check))
 
 export function checkFormatPreview(segments = []) {
   return segments.map(({ name, separator, rule, suffixes }, index) => {
-    const token = rule?.kind === 'range' && Number(rule.digits) > 0 ?
+    const token = ['ranges','composite','alternatives'].includes(rule?.kind) ? numberRulePreview(rule) : rule?.kind === 'range' && Number(rule.digits) > 0 ?
       '0'.repeat(Math.min(15, Number(rule.digits))) : rule?.kind === 'mask' && rule.value ?
         rule.value.trim().toUpperCase() : String(name || `segment ${index + 1}`).trim().toUpperCase();
     const suffix = String(suffixes ?? '').split(',').map(code => code.trim().toUpperCase()).filter(Boolean);
@@ -17,6 +20,8 @@ export function checkFormatPreview(segments = []) {
   }).join('');
 }
 export function checkRuleSummary(check) {
+  if(isAdvancedFieldKind(check.kind))return advancedFieldSummary(check);
+  if(isAdvancedSetKind(check.kind))return advancedSetSummary(check);
   if (check.kind === 'revisionFormat') return check.revisionFormat.mode === 'fixed' ? configuredRevisionFormats(check.revisionFormat)[check.revisionFormat.format].label + ' revision format' : 'Revision format by milestone or status';
   if (check.kind === 'revisionSequence') return 'No skipped revisions (warning only)';
   if (check.kind === 'allowed') return `One of ${check.values.join(', ')}`;
@@ -37,7 +42,13 @@ export function drawingCheckSetup(check, layouts) {
   return [...unique.values()].every(layout => layout.boxes[check.field] && layout.presenceReferences?.[check.field]) ? '' : 'Some layouts unmapped';
 }
 
-export function checkEvaluationBlocker(check, row) {
+export function checkEvaluationBlocker(check, row, states) {
+  if(isAdvancedCheck(check)){
+    const state=advancedCheckState(row,check,states);
+    if(!state)return 'Run this check on the current drawing set.';
+    return state.notApplicable?'':state.notEvaluated||state.pending||state.reason&&!state.issue?state.reason??'Check not evaluated.':'';
+  }
+  if(check.field==='pdfFolder')return relativePdfFolder(row.input)?'':'Choose the PDF from a folder to capture its relative path.';
   if (check.field === 'pdfPages') return Number.isSafeInteger(row.input?.pages) && row.input.pages > 0 ? '' : 'The PDF page count is unavailable.';
   const filenameProperty = check.field === 'filename' && !check.kind.startsWith('filename');
   if (row.error && !filenameProperty) return 'Extraction failed. Retry this sheet in Review.';
@@ -71,8 +82,20 @@ export function checkEvaluationBlocker(check, row) {
   return field && (row.template?.boxes?.[field.id] || row.values?.[field.id] != null) ? '' : 'This field is not mapped for this sheet.';
 }
 
-export function evaluateDraftCheck(check, rows, otherChecks = []) {
+export function evaluateDraftCheck(check, rows, otherChecks = [], {fullScope=true,inputs,previousByNumber,hasPreviousBaseline=false}={}) {
   const rule = parseDrawingCheck(check);
+  if(isAdvancedCheck(rule)){
+    const states=new WeakMap(), findings=checkConfiguredDrawings(rows,{drawingChecks:[rule]},{only:rule,fullScope,inputs,previousByNumber,hasPreviousBaseline,states});
+    const failed=[],notEvaluatedRows=[];let passed=0;
+    rows.forEach((row,index)=>{
+      const state=advancedCheckState(row,rule,states);
+      const reason=checkEvaluationBlocker(rule,row,states);
+      if(reason||state?.notApplicable)notEvaluatedRows.push({row,reason:reason||state.reason||'Not applicable.'});
+      else if(findings[index]?.length)failed.push({row,reason:findings[index].map(issue=>issue.text).join(' ')});
+      else passed++;
+    });
+    return {passed,failed,notEvaluated:notEvaluatedRows};
+  }
   const reasons = rows.map(row => checkEvaluationBlocker(rule, row));
   const applicable = rows.filter((_, index) => !reasons[index]);
   // Filename revision recognition also uses the draft's allowed revision codes.

@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { advancedSetOptions,parseAdvancedSetCheck,evaluateAdvancedSetCheck,advancedSetDependencies,advancedSetSummary } from '../src/advanced-set-checks.js';
+const isField = id=>['number','revision','status','title','custom:DISCIPLINE','custom:CATEGORY'].includes(id);
+const rule=(field,kind,setRule,extra={})=>parseAdvancedSetCheck({field,kind,setRule,...extra},isField);
+const row=(number, options={})=>({number:1,input:{name:number+'.pdf',path:'set/'+number+'.pdf',key:number,pages:1},values:{number:{value:number},revision:{value:'P03'}},...options});
+const evaluate=(check,rows,context)=>evaluateAdvancedSetCheck(check,rows,context);
+
+test('options and page ranges validate inclusive bounds and unavailable metadata does not pass',()=>{
+  assert.equal(advancedSetOptions('pdfPages')[0][0],'pageCountRange');
+  const check=rule('pdfPages','pageCountRange',{min:1,max:3,severity:'warn'});
+  const rows=[1,3,4,undefined].map(pages=>row('A-01',{input:{name:'1.pdf',pages}}));
+  const result=evaluate(check,rows);
+  assert.deepEqual(result.slice(0,2),[{},{}]);
+  assert.match(result[2].issue,/4 pages/);
+  assert.equal(result[2].blocking,false);
+  assert.match(result[3].reason,/unavailable/);
+  assert.throws(()=>rule('pdfPages','pageCountRange',{min:3,max:1}),/Maximum pages/);
+  assert.equal(advancedSetSummary(check),'PDF pages 1–3');
+  assert.deepEqual(advancedSetDependencies(check),['pdfPages']);
+});
+test('duplicate filenames distinguish separate PDFs even when bytes identical; multiple pages not duplicate',()=>{
+  const check=rule('filename','duplicateFilename',{});
+  const a={key:'A',name:'Sheet.pdf',path:'folder 1/Sheet.pdf',hash:'aaa',pages:3};
+  const b={key:'B',name:'sheet.PDF',path:'folder 2/sheet.PDF',hash:'bbb',pages:1};
+  const c={key:'C',name:'different.pdf',path:'folder 3/different.pdf',hash:'aaa',pages:1};
+  const rows=[row('1',{input:a}),row('2',{input:a,number:2}),row('3',{input:b}),row('4',{input:c})];
+  const result=evaluate(check,rows);
+  assert.equal(result.slice(0,3).every(item=>item.issue?.includes('2 distinct PDFs')),true);
+  assert.deepEqual(result[3],{});
+  assert.deepEqual(evaluate(check,rows.slice(0,2)),[{},{}]);
+  assert.equal(evaluate(check,rows,{fullScope:false}).every(item=>item.pending&&!item.issue),true);
+  assert.equal(evaluate(check,rows.slice(0,1),{inputs:[a,b]})[0].blocking,true);
+});
+const setRule={completeGroups:true,delimiter:'-',segment:4,prefixChars:1,suffixChars:0,lastDigits:0,groupBy:'numberParts',groupFields:[],start:1,end:3,gap:'warn',severity:'block'};
+const sequence=rule('number','numberSequence',setRule);
+test('sequence groups remaining code parts and fixed floor prefix, checks start/end and internal gaps',()=>{
+  const rows=['VAA01-A-D-101-0','VAA01-A-D-103-0','VAA01-A-D-201-0','VAA01-A-D-202-0','VAA01-A-D-203-0','VAA02-A-D-102-0'].map(x=>row(x));
+  const results=evaluate(sequence,rows);
+  assert.equal(results[1].blocking,false);
+  assert.match(results[1].issue,/Missing sequence 2/);
+  assert.equal(results[5].blocking,false);
+  assert.match(results[5].issue,/Missing sequence 1.*Missing ending sequence 3/);
+  for(const index of [0,2,3,4])assert.deepEqual(results[index],{});
+  assert.throws(()=>rule('number','numberSequence',{...setRule,completeGroups:false}),/complete numbering/);
+});
+test('group sequence only uses selected numeric tail; bad or pending identity cannot cause false pass',()=>{
+  const check=rule('number','numberSequence',{...setRule,prefixChars:0,lastDigits:2});
+  const rows=['VAA01-A-D-B101-0','VAA01-A-D-B102-0','VAA01-A-D-B103-0'].map(x=>row(x));
+  assert.deepEqual(evaluate(check,rows),[{}, {}, {}]);
+  assert.equal(evaluate(check,rows,{fullScope:false}).every(r=>r.pending&&!r.issue),true);
+  const bad=[...rows,row('VAA01-A-D-XXX-0')];
+  assert.equal(evaluate(check,bad).every(r=>r.reason&&!r.issue),true);
+  const pending=[...rows,row('VAA01-A-D-104-0',{pendingOcr:['number']})];
+  assert.equal(evaluate(check,pending).every(r=>r.reason),true);
+});
+test('mapped group sequence and duplicates; unverified grouping field does not pass',()=>{
+  const check=rule('number','numberSequence',{...setRule,groupBy:'fields',groupFields:['custom:DISCIPLINE'],end:'',gap:'allow'});
+  const make=(number,discipline,review=false)=>row(number,{template:{fields:[{id:'field-1',label:'Discipline'}]},values:{number:{value:number},'field-1':{value:discipline,review}}});
+  const rows=[make('VAA01-A-D-101-0','A'),make('VAA02-A-D-101-0','A'),make('VAA01-E-D-101-0','E')];
+  const result=evaluate(check,rows);
+  assert.match(result[0].issue,/Duplicate sequence/);
+  assert.equal(result[0].blocking,true);
+  assert.deepEqual(result[2],{});
+  assert.equal(evaluate(check,[...rows,make('VAA01-A-D-102-0','A',true)]).every(r=>r.reason),true);
+});
+const rev=(source='previous',equal='warn',lower='block',extra={})=>rule('revision','revisionProgression',{source,equal,lower},extra);
+test('revision comparison uses explicitly selected ordered series and warns equal, blocks lower, passes later',()=>{
+  const config={mode:'fixed',format:'custom-1',customFormats:{'custom-1':{name:'Preliminary',mask:'P##'}}};
+  const check=rev('previous','warn','block',{revisionFormat:config});
+  const rows=[row('1',{previous:{revision:'P02'}}),row('2',{previous:{revision:'P03'}}),row('3',{previous:{revision:'P04'}})];
+  const result=evaluate(check,rows);
+  assert.deepEqual(result[0],{});
+  assert.match(result[1].issue,/Repeated/);
+  assert.equal(result[1].blocking,false);
+  assert.match(result[2].issue,/lower/);
+  assert.equal(result[2].blocking,true);
+  assert.deepEqual(evaluate(rev('previous','allow','block',{revisionFormat:config}),rows.slice(1,2)),[{}]);
+  assert.equal(evaluate(check,[row('new')],{hasPreviousBaseline:true,previousByNumber:new Map()})[0].notApplicable,true);
+  assert.equal(evaluate(check,[row('new')])[0].blocking,true);
+  assert.equal(evaluate(rule('revision','revisionProgression',{source:'previous',missingPrior:'warn'}),[row('new')])[0].blocking,false);
+  assert.match(evaluate(check,[row('new')])[0].reason,/No previous/);
+});
+test('revision history and pending; history is not silently inferred under previous-only rule',()=>{
+  const current=row('1',{values:{number:{value:'1'},revision:{value:'3'}},history:{revision:'3',previousRevision:'4'}});
+  assert.match(evaluate(rev('history'),[current])[0].issue,/lower/);
+  assert.match(evaluate(rev('previous'),[current])[0].reason,/No previous/);
+  assert.equal(evaluate(rev('history'),[{...current,history:{revision:'3'}}])[0].notApplicable,true);
+  assert.equal(evaluate(rev('history'),[{...current,pendingOcr:['history']}])[0].pending,true);
+  assert.equal(evaluate(rev('history'),[{...current,history:{revision:'3',previousRevision:'4',readingConflict:{}}}])[0].blocking,true);
+  assert.match(evaluate(rev('history'),[{...current,history:{revision:'5',previousRevision:'4'}}])[0].reason,/does not agree/);
+  assert.match(evaluate(rev('history'),[{...current,history:{revision:'3',previousRevision:'P04'}}])[0].reason,/not uniquely comparable/);
+});
+
+test('scope applies exact codes using AND or OR and unrelated drawings never fail or pass',()=>{
+  const scope={mode:'all',conditions:[{segment:2,values:['e']},{segment:3,values:'D, F'}]};
+  const check=rule('number','numberSequence',{...setRule,scope,start:1,end:2});
+  const rows=['VAA01-E-D-101-0','VAA01-E-D-102-0','VAA01-C-D-101-0','VAA01-E-Z-XXX-0'].map(x=>row(x));
+  assert.deepEqual(evaluate(check,rows).slice(0,2),[{},{}]);
+  assert.equal(evaluate(check,rows).slice(2).every(item=>item.notApplicable&&!item.issue),true);
+  assert.equal(evaluate(check,rows,{fullScope:false})[2].notApplicable,true);
+  const any=rule('number','numberSequence',{...setRule,scope:{...scope,mode:'any'},start:1,end:2});
+  assert.equal(evaluate(any,rows)[2].notApplicable,undefined);
+  assert.equal(evaluate(any,rows)[3].reason.includes('numeric sequence'),true);
+  const unknown=[...rows,row('VAA01-E')];
+  const results=evaluate(check,unknown);
+  assert.equal(results[2].notApplicable,true);
+  assert.equal(results[0].reason.includes('cannot be confirmed'),true);
+  assert.equal(results[4].reason.includes('eligibility'),true);
+  assert.throws(()=>rule('number','numberSequence',{...setRule,scope:{mode:'all',conditions:[{segment:4,values:['101']}]}}),/different segment/);
+});
+test('reserved numbers and ranges are excluded from expected gaps but flagged when present',()=>{
+  const check=rule('number','numberSequence',{...setRule,start:1,end:9,excluded:'1, 3-5, 5-6, 09'});
+  assert.equal(check.setRule.excluded,'1, 3-6, 9');
+  const rows=['VAA01-A-D-102-0','VAA01-A-D-107-0','VAA01-A-D-108-0'].map(x=>row(x));
+  assert.deepEqual(evaluate(check,rows),[{}, {}, {}]);
+  assert.equal(evaluate(check,[rows[0],rows[2]])[1].issue,'Missing sequence 7.');
+  const reserved=evaluate(check,[...rows,row('VAA01-A-D-104-0')])[3];
+  assert.match(reserved.issue,/reserved or excluded/);assert.equal(reserved.blocking,true);
+  const wide=rule('number','numberSequence',{...setRule,start:1,end:999999999999999,excluded:'3-999999999999999'});
+  assert.deepEqual(evaluate(wide,[row('VAA01-A-D-101-0'),row('VAA01-A-D-102-0')]),[{},{}]);
+  assert.throws(()=>rule('number','numberSequence',{...setRule,excluded:'9-1'}),/Excluded range end/);
+});

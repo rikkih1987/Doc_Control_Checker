@@ -1,3 +1,5 @@
+import { advancedFieldDependencies } from './advanced-field-checks.js';
+import { advancedSetDependencies } from './advanced-set-checks.js';
 import {parseManualOcrVerification} from './manual-verification-record.js';
 export {parseManualOcrVerification} from './manual-verification-record.js';
 import { presenceFields } from './presence-fields.js';
@@ -19,7 +21,7 @@ export function checkDependencies(check) {
   if (check.kind === 'filenameNumber' || check.kind === 'filenameRevision') ids.push('number');
   if (check.kind === 'filenameRevision' || check.kind === 'historyRevision') ids.push('revision');
   if (check.revisionFormat?.mode === 'field') ids.push(check.revisionFormat.source);
-  return ids;
+  return [...new Set([...ids,...advancedFieldDependencies(check),...advancedSetDependencies(check)])];
 }
 
 export function ocrDependencyState(row, dependencies) {

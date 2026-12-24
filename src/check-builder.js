@@ -1,10 +1,15 @@
+import { isAdvancedFieldKind, advancedFieldAllFields } from './advanced-field-checks.js';
+import { editAdvancedFieldCheck } from './advanced-field-editor.js';
+import { advancedSetKinds } from './advanced-set-checks.js';
+import { renderAdvancedSetEditor } from './advanced-set-editor.js';
+import { checkDependencies } from './ocr-review.js';
 import { canonical, checkOptions, isRuleField, metadataFields, parseDrawingCheck, testDrawingCheck, valueOf } from './checks.js';
 import { checkFormatPreview, checkRuleSummary, drawingCheckKey, drawingCheckSetup, evaluateDraftCheck, newDrawingCheck, sampleCheckKinds } from './check-builder-model.js';
 import { draftFromExamples, exampleFields, exampleLines, maxExampleCount } from './check-examples.js';
 import { revisionFormats, revisionFormatResult, revisionSequenceResult } from './revision-rules.js';
 import { editNumberSegments } from './number-format-editor.js';
 
-export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields, getRows, getLayouts, isBusy, changed, openMapping, canTestSetup, readSetup, standardsMode = false }) {
+export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields, getRows, getLayouts, getCheckContext=()=>({fullScope:true}), isBusy, changed, openMapping, canTestSetup, readSetup, standardsMode = false }) {
   const byId = id => ui[`drawing-check-${id}`];
   const dialog = byId('dialog');
   const list = ui['extra-checks'];
@@ -398,6 +403,10 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     byId('subtitle').textContent = (draft.field && `${fieldName(draft)} · ${options.find(([id]) => id === draft.kind)?.[1] || 'Choose a rule'}`) || 'Choose a field and a rule.';
     const parts = [maskHelp];
     if (exampleFields.has(draft.field)) parts.push(renderExampleControls());
+    if(isAdvancedFieldKind(draft.kind)){
+      const advanced=cell('div','','stack');editAdvancedFieldCheck(advanced,draft,[...labels()].filter(([id])=>isRuleField(id)),stale);parts.push(advanced);
+    }
+    if(Object.hasOwn(advancedSetKinds,draft.kind))parts.push(renderAdvancedSetEditor({draft,fields:[...labels()].filter(([id])=>isRuleField(id)),changed:stale,redraw:drawEditor,cell,button,getChecks}));
     if (draft.kind === 'filenameComposition') parts.push(renderFilenameComposition());
     if (draft.kind === 'titlePattern') parts.push(renderTitlePattern());
     if (draft.kind === 'revisionFormat') parts.push(renderRevisionFormat());
@@ -421,6 +430,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
         button('Open Step 1 mapping', () => { if (close()) openMapping(draft.field); }));
       parts.push(hint);
     }
+    if(draft.field==='pdfFolder')parts.push(cell('p','Folder paths are relative to the folder selected in Add PDFs. Example: Submission/Structural. Individually chosen files do not expose their folder path. Absolute network locations cannot be checked by this standalone tool.', 'hint'));
     if (['mask', 'allowed'].includes(draft.kind)) {
       const label = cell('label', draft.kind === 'mask' ? 'Format masks, separated by commas' : 'Allowed values, separated by commas', 'stack');
       const input = document.createElement('input');
@@ -439,7 +449,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
       editNumberSegments(editor, add, draft.segments, () => { updateFormat(); stale(); }, observed);
       updateFormat();
       parts.push(cell('p', 'Format preview', 'hint'), preview,
-        cell('p', 'Set the separator for each boundary (for example “-” then “.”). A conditional rule uses an earlier segment’s base code; otherwise the default rule applies.', 'hint'),
+        cell('p', 'Set the separator for each boundary (for example “-” then “.”). Conditions can use one or more earlier segment codes. Use alternative formats, numeric ranges with exclusions, or joined parts when a floor prefix is optional.', 'hint'),
         editor, add);
     }
     byId('inputs').replaceChildren(...parts);
@@ -486,7 +496,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     }
     const runPack = button('Test on extracted drawings', () => {
       try {
-        pack = evaluateDraftCheck(draft, getRows(), getChecks().filter((_, i) => i !== index));
+        pack = evaluateDraftCheck(draft, getRows(), getChecks().filter((_, i) => i !== index),getCheckContext());
         packPage = 0;
         packType = pack.failed.length ? 'failed' : 'notEvaluated';
         sessionTest = pack.passed || pack.failed.length ? 'Drawing set tested' : 'No sheets evaluated';
@@ -529,6 +539,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
   }
   byId('field').addEventListener('change', event => {
     if (draft.kind === 'titlePattern') { draft.values = []; delete draft.titleEndingRequired; }
+    if(draft.field!==event.target.value){delete draft.advanced;delete draft.setRule;}
     draft.field = event.target.value;
     exampleText = '';
     observed = new WeakMap();
@@ -540,7 +551,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     if (draft.kind === 'titlePattern' || event.target.value === 'titlePattern') {
       draft.values = []; delete draft.titleEndingRequired;
     }
-    if (draft.kind !== event.target.value) delete draft.revisionFormat;
+    if (draft.kind !== event.target.value){delete draft.revisionFormat;delete draft.advanced;delete draft.setRule;}
     draft.kind = event.target.value; stale(); drawEditor();
   });
   byId('form').addEventListener('submit', event => {
@@ -554,6 +565,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
       if (rule.revisionFormat?.mode === 'field' && !labels().has(rule.revisionFormat.source)) {
         throw new Error('Choose a mapped milestone or issue-status field that is available in this profile.');
       }
+      if([...checkDependencies(rule),...advancedFieldAllFields(rule)].some(id=>!labels().has(id)))throw new Error('Choose fields available in this profile.');
       if (!labels().has(rule.field)) throw new Error('Choose a field that is available in this profile.');
       const signature = drawingCheckKey(rule);
       const checks = getChecks();

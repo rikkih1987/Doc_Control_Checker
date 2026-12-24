@@ -9,7 +9,7 @@ export function captureSharedBaseline(rows) {
   })]));
 }
 
-export function applySharedReviewState(rows, baseline, state, rules, previousPack) {
+export function applySharedReviewState(rows, baseline, state, rules, previousPack, context) {
   const rowMap = new Map(rows.map(row => [sharedSheetKey(row), row]));
   const aliases = new Map();
   let stale = 0;
@@ -38,7 +38,7 @@ export function applySharedReviewState(rows, baseline, state, rules, previousPac
     reading.override = value === reading.value ? undefined : value;
     row.confirmed = null;
   }
-  checkRegister(rows, rules, previousPack?.baseline, previousPack);
+  checkRegister(rows, rules, previousPack?.baseline, previousPack, context);
   for (const [key, row] of rowMap) aliases.set(key, new Map(row.issues.map(issue => [issueKey(row, issue), issue])));
   for (const event of Object.values(state.decisions ?? {})) {
     const row = rowMap.get(event.sheetKey);

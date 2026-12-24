@@ -5,7 +5,7 @@ import { pdfPaperSize } from './sheet-size.js';
 import { layoutRecognitionBox, layoutSizesOverlap } from './layout-recognition.js';
 import { describeReadSource } from './ocr-evidence.js';
 
-const intrinsic = new Set(['filename', 'pdfPages', 'pdfSize']);
+const intrinsic = new Set(['filename', 'pdfPages', 'pdfSize', 'pdfFolder']);
 const presence = new Set(presenceFields.map(field => field.id));
 const labels = new Map([...captureFields, ...metadataFields].map(field => [field.id, field.label]));
 
@@ -28,7 +28,7 @@ export function setupFieldReadiness(layout, rules, row) {
   const fields=new Map(extractionFields(layout).map(field=>[ruleFieldKey(field),field.id]));
   const fieldLabels=new Map(labels);
   for(const field of extractionFields(layout))fieldLabels.set(ruleFieldKey(field),field.label);
-  const required=new Set((rules.drawingChecks??[]).filter(check=>check.kind!=='revisionSequence').flatMap(checkDependencies));
+  const required=new Set((rules.drawingChecks??[]).filter(check=>check.kind!=='revisionSequence'&&check.field!=='pdfFolder').flatMap(checkDependencies));
   return [...required].map(key=>{
     const label=fieldLabels.get(key)??key.replace(/^custom:/,'');
     const id=fields.get(key)??key;

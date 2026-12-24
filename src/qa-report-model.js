@@ -1,7 +1,7 @@
 // Reporting projects the verified review state. Do not rerun uniqueness on a
 // reviewer's assigned subset or derive a new result from the displayed text.
 import { manualOcrVerifications } from './ocr-review.js';
-import { checkKinds, fields, metadataFields, reviewFields, ruleFieldKey, valueOf } from './checks.js';
+import { advancedCheckState, checkKinds, fields, metadataFields, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { checkRuleSummary } from './check-builder-model.js';
 import { reviewCheckBlocker } from './field-review-status.js';
 import { decisionFor } from './review-decisions.js';
@@ -12,7 +12,7 @@ export const qaStates = {
 };
 const priority = ['fail','unchecked','warning','exception','pass'];
 const best = statuses => priority.find(status => statuses.includes(status)) ?? 'unchecked';
-const cropMetadata = new Set(['pdfPages','pdfSize']);
+const cropMetadata = new Set(['pdfPages','pdfSize','pdfFolder']);
 const basename = value => String(value ?? '').split(/[\\/]/).at(-1);
 const string = value => value == null ? '' : String(value);
 const safeTime = value => Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : '';
@@ -44,7 +44,7 @@ function expectedLabels(check, row, issue, evidence, requirement) {
     expected:string(row.previous?.[issue.field]), observed:string(evidence.value), expectedLabel:'Previous register', observedLabel:'Drawing value',
   };
   const expected = evidence.expected || issue.expected || requirement || '';
-  return { expected:string(expected), observed:string(evidence.value),
+  return { expected:string(expected), observed:string(evidence.value??issue.observed),
     expectedLabel:'Expected by project check', observedLabel:evidence.source?.startsWith('Manual edit') ? 'Manually entered value' : 'Recorded drawing value' };
 }
 function actionFor(issue, state, check) {
@@ -136,7 +136,9 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], expe
     for (const [i,check] of configured.entries()) {
       const reason=reviewCheckBlocker(check,row,i,{approvedOnly:Boolean(coverage.sharedExport?.submission)});
       const found=(byIndex.get(i) ?? []).map(issue => include(i,issue,checks[i],reason));
-      model.cells[i]=found.length ? best(found) : reason ? 'unchecked' : 'pass';
+      const advanced=advancedCheckState(row,check);
+      model.cells[i]=found.length ? best(found) : advanced?.notApplicable?'na':reason ? 'unchecked' : 'pass';
+      if(advanced?.notApplicable&&!reason&&!found.length)model.issues.push({key:String(i),state:'na',title:checks[i].title+' · '+checks[i].requirement,reason:advanced.reason||'This rule does not apply to this drawing.',evidenceNote:'No check required.'});
       if (!found.length && reason && !row.error) model.issues.push({
         key:String(i),state:'unchecked',title:checks[i].title+' · '+checks[i].requirement,reason,
         evidenceNote:'The check was not completed; no drawing crop is included.',
@@ -144,8 +146,8 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], expe
     }
     if (byIndex.has('other')) model.cells.other=best(byIndex.get('other').map(issue => include('other',issue)));
     const requiredView = Object.entries(model.cells).flatMap(([key,state]) =>
-      state === 'unchecked' && configured[key]?.kind === 'revisionSequence' ? [] : [state]);
-    model.status=row.error ? 'unchecked' : best(requiredView);
+      state==='na'||state === 'unchecked' && configured[key]?.kind === 'revisionSequence' ? [] : [state]);
+    model.status=row.error ? 'unchecked' : requiredView.length ? best(requiredView) : Object.values(model.cells).includes('na')?'pass':'unchecked';
     stats[model.status]++;
     return model;
   });

@@ -58,7 +58,7 @@ import {drawReferenceStatusMetrics} from './reference-status.js';
 import { compareAgainstReference, comparisonFieldDisplay, drawingOutcomes, explainDrawingDifference, fieldOutcomes, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence, readingConflictText } from './ocr-evidence.js';
 import { createOcr, createSheetRenderScope, extractPage, openPdf, setPdfParserCount, resetPdfParsers, previewViewport, readLayoutLabelText, readLayoutLabelOcr, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
-import { canonical, captureFields, checkConfiguredDrawings, checkRegister, defaultRules, extractionFields, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
+import { isAdvancedSetKind, canonical, captureFields, checkConfiguredDrawings, checkRegister, defaultRules, extractionFields, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, toCsv, workspaceKey } from './templates.js';
 import { createReferenceComparisonWorkbook, createPreviousComparisonWorkbook, downloadComparisonWorkbook } from './comparison-workbook.js';
 import { addCoverageColumns, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
@@ -140,6 +140,14 @@ let inputs = [];
 let skippedLoads = new Map();
 let excludedLoads = new Map();
 const currentCoverage = () => loadingCoverage(packCoverage(inputs, results.filter(reviewAvailable), skippedLoads, excludedLoads), progressiveIntake);
+// Set-level checks may run only once the entire declared drawing set is present.
+const fullRuleScope = () => {
+  if(progressiveIntake||currentCoverage().incomplete||excludedLoads.size)return false;
+  const present=new Set(inputs.map(input=>canonical(input.name)));
+  return !expected.some(name=>!present.has(canonical(name)));
+};
+const drawingRuleContext=()=>({fullScope:fullRuleScope(),inputs,previousByNumber:new Map((previousPack?.baseline??[]).map(row=>[canonical(row.number),row])),
+  hasPreviousBaseline:Boolean(previousPack&&!previousPack.unread&&!previousPack.ambiguous?.size)});
 const supportsFolderScan = typeof window.showDirectoryPicker === 'function';
 let activeFolderScan, activePdfIntake, pendingFolderPicker;
 let pdfFolderSources=[], pdfFolderSaveProblem=false;
@@ -2476,7 +2484,7 @@ makeManageExports({
 
 const drawingCheckBuilder = makeDrawingCheckBuilder({
   ui, cell: (...args) => cell(...args), button,
-  getChecks: () => checkDraft, getFields: checkableFields, getRows: () => results,
+  getChecks: () => checkDraft, getFields: checkableFields, getRows: () => results,getCheckContext:drawingRuleContext,
   getLayouts: () => [...templates, template], isBusy: () => busy,
   canTestSetup: () => Boolean(setupDocument),
   async readSetup(field) {
@@ -2554,7 +2562,7 @@ function startProfilePreflight() {
       },
       async withSamples(list,signal,progress,onResult=()=>{}) {
         const batch=createBatchOcr(createOcr), out=[];
-        const selected=applied.drawingChecks.filter(check=>!['revisionSequence','unique'].includes(check.kind));
+        const selected=applied.drawingChecks.filter(check=>!['revisionSequence','unique','linkedDrawing'].includes(check.kind)&&!isAdvancedSetKind(check.kind)&&check.field!=='pdfFolder');
         const sampleRules={...applied,drawingChecks:selected};
         try {
           for(const [index,sample] of list.entries()){
@@ -2601,8 +2609,9 @@ function startProfilePreflight() {
                 item.readiness=item.fields.some(field=>field.state==='missing')?'attention':
                   item.fields.some(field=>field.state==='verify')?'verify':item.fields.length?'ready':'no-checks';
               }
-              const problems=selected.map(check=>checkEvaluationBlocker(check,row)).filter(Boolean);
-              const findings=checkConfiguredDrawings([row], sampleRules)[0] ?? [];
+              const states=new WeakMap();
+              const findings=checkConfiguredDrawings([row],sampleRules,{states,fullScope:false})[0]??[];
+              const problems=selected.map(check=>checkEvaluationBlocker(check,row,states)).filter(Boolean);
               if(qa!=='layout'){
                 item.qa=!selected.length || problems.length?'Not fully checked':findings.some(issue=>issue.blocking!==false)?'Blocking check failed':
                   findings.length?'Passed with warnings':'Passed';
@@ -4269,7 +4278,7 @@ ui['project-form'].addEventListener('click', () => queueMicrotask(drawStageStatu
 function refresh(inspect = true, background = false) {
   comparisonCache=undefined;
   reviewControls.invalidate();
-  missing = checkRegister(results.filter(reviewAvailable), rules, previousPack?.baseline, previousPack);
+  missing = checkRegister(results.filter(reviewAvailable), rules, previousPack?.baseline, previousPack,{fullScope:fullRuleScope(),inputs});
   drawSkippedDrawings();
   drawSetup(background);
   drawRegister();
@@ -5399,7 +5408,7 @@ async function restoreWorkspace(data) {
     packageControls.render();
     drawChecks();
   }
-  missing = checkRegister(results, rules, previousPack?.baseline, previousPack);
+  missing = checkRegister(results, rules, previousPack?.baseline, previousPack,{fullScope:fullRuleScope(),inputs});
   setStep(results.length ? 'review' : draftTemplate && !inputs.length ? 'template' : 'files');
   message('Review restored. Reconnect the original PDFs to see the drawing evidence.');
   await Promise.allSettled(loaded.map(entry => entry.close()));
@@ -7143,7 +7152,7 @@ sharedReview = createSharedReviewControls({
         sharedBaseline = captureSharedBaseline(results);
         sharedPackId = state.pack.id;
       }
-      sharedStale = applySharedReviewState(results, sharedBaseline, state, rules, previousPack);
+      sharedStale = applySharedReviewState(results, sharedBaseline, state, rules, previousPack,{fullScope:fullRuleScope(),inputs});
     }
     if (scopeChanged || (selectedRow && !sharedViewScope(selectedRow))) {
       bulkSelection.clear();
