@@ -14,7 +14,8 @@ export default defineConfig(({ command }) => ({
   base: './',
   define: {
     __BUILD_INFO__: JSON.stringify({
-      version: '0.0.1',
+      version: process.env.DCW_BUILD_VERSION || '0.0.1',
+      channel: process.env.DCW_BUILD_CHANNEL === 'release' ? 'release' : 'development',
       commit: commitId(),
       date: command === 'build' ? new Date().toISOString().slice(0, 10) : '',
     }),

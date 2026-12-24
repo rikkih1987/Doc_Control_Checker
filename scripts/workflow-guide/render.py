@@ -56,9 +56,9 @@ def step(y,number,txt):
 # Keep these coordinates aligned with capture.py and test screenshots.
 annotations={
  'add-layout':[(1,.02,.32,.98,.42),(2,.015,.50,.38,.62),(3,.83,.86,.985,.97)],
- 'review-filter-empty':[(1,.005,.005,.995,.23),(2,.30,.71,.70,.90)],
+ 
  'compare':[(1,.011,.47,.455,.625),(2,.617,.50,.778,.68),(3,.797,.50,.98,.68)],
- 'progress-details':[(1,.448,.49,.765,.78),(2,.80,.49,.962,.78)],
+
  'sheet-approval-review':[(1,.035,.115,.732,.158),(2,.75,.477,.967,.582),(3,.035,.477,.298,.525)]
 }
 def annotate(key,x,y,w,h):
@@ -95,7 +95,7 @@ def status(y,text):
 crops={
  'field-purpose':(0,0,1,.49),
  'layout-selector':(0,0,1,.55),
- 'review-coloured-grid':(.025,.67,.58,.875),
+ 'review-coloured-grid':(.025,.535,.58,.718),
  'layout-recognition':(0,.18,1,.89),
 }
 def crop_geometry(key):
@@ -152,7 +152,7 @@ c.setFillColor(color(dark));c.rect(0,H-218,W,218,fill=1,stroke=0)
 word(L,H-53,'HDR  /  DIGITAL DELIVERY',11,'Bold','#A2DCCB')
 word(L,H-112,'DC Wizard',48,'Bold','#FFFFFF')
 word(L,H-152,'Step-by-step visual guide',22,'Body','#E0F1EB')
-para(L,H-172,'Open DC Wizard. Create a new project or open an existing one from the welcome screen.',usable,12,17,'#E0F1EB')
+para(L,H-172,'Open DC Wizard using your desktop shortcut. Create a new project or open an existing one from the welcome screen.',usable,12,17,'#E0F1EB')
 word(L,H-247,'THE WORKFLOW AT A GLANCE',10,'Bold',accent)
 quick=[
  ('1','Open project','Choose your project and test the title block.',2),
@@ -197,7 +197,7 @@ for label,first,last in groups:
  y-=11
 chrome(2,total);c.showPage()
 workflow_tags=['0','1','1a','1b','1c','2','2a','2b','2c','3','3a','3b','3c','4','4a','4b','5','5a','5b','A','B','C','D','E','F','G']
-caps={'project-create':115,'field-purpose':145,'standards-editor':196,'standards-usage':175,'layout-recognition':170,'layout-preflight':150,'qa-report':310,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'ocr-workers':204,'ocr-live':61,'manual-ocr':290,'intake-dashboard':210,'progress-checklist':190,'progress-details':170,'intake':310,'timing-download':23,'review':140,'review-recovery':285,'review-filter-empty':107,'review-status':50,'review-signoff':82,'drawing-grid':120,'quick-review':120,'exports':90,'compare':300,'saved-reference':125,'directory':180,'team':185,'assign':195,'publish':95,'queue':165,'project-launch':305,'complete-submission':185,'complete-submission-exceptions':295,'issue-register':235,'corrected-drawings':270,'review-coloured-grid':104,'sheet-review-compact':215,'sheet-approval-review':221,'add-layout':235,'layout-selector':190,'setup-readiness':160,'manual-layout':180,'reading-conflict':330,'previous-submission':285}
+caps={'project-create':115,'field-purpose':145,'standards-editor':196,'standards-usage':175,'layout-recognition':170,'layout-preflight':150,'qa-report':310,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'ocr-workers':204,'ocr-live':61,'manual-ocr':290,'intake-dashboard':210,'progress-checklist':190,'progress-details':170,'intake':310,'timing-download':23,'review':140,'review-recovery':285,'review-filter-empty':80,'reviewer-identity':42,'review-grouped':190,'named-verification':260,'review-status':50,'review-signoff':82,'drawing-grid':120,'quick-review':120,'exports':90,'compare':300,'saved-reference':125,'directory':180,'team':185,'assign':195,'publish':95,'queue':165,'project-launch':305,'complete-submission':185,'complete-submission-exceptions':295,'issue-register':235,'corrected-drawings':270,'review-coloured-grid':104,'sheet-review-compact':215,'sheet-approval-review':221,'add-layout':235,'layout-selector':190,'setup-readiness':160,'manual-layout':180,'reading-conflict':330,'previous-submission':285}
 for i,(heading,body) in enumerate(pages,1):
  c.bookmarkPage(f'p{i}');c.addOutlineEntry(heading,f'p{i}')
  word(L,H-44,('CORE WORKFLOW  /  STEP ' if workflow_tags[i-1][0].isdigit() else 'OPTIONAL RECOVERY  /  ' if workflow_tags[i-1]=='G' else 'SUBMISSION RECORD  /  ' if workflow_tags[i-1] in ('E','F') else 'SHARED REVIEW  /  ')+workflow_tags[i-1],9,'Bold',accent)

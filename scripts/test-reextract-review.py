@@ -19,7 +19,7 @@ profile=dict(type='hdr-doc-control-profile',version=1,name='Re-extraction test',
 with sync_playwright() as p:
     b=p.chromium.launch(executable_path=os.environ.get('DCW_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
     page=b.new_page(viewport={'width':1440,'height':1000},accept_downloads=True)
-    errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept())
+    errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.on('dialog',lambda d:d.accept('Fixture reviewer') if d.type=='prompt' else d.accept())
     page.add_init_script("""(() => {
       const send=Worker.prototype.postMessage;let holding=false,held=[];
       Worker.prototype.postMessage=function(message,...rest){
@@ -62,6 +62,22 @@ with sync_playwright() as p:
     expect(rows).to_have_count(1,timeout=30000)
     expect(rows.first).to_contain_text('A-0001')
     expect(page.locator('#review-processing-detail')).to_contain_text('1 previous row awaiting re-extraction')
+    # The busy flag must not lock the view-only navigation. No new intake
+    # or re-extraction can start while a held OCR worker is still active.
+    expect(page.locator('#step-files')).to_be_enabled()
+    page.locator('#step-files').click()
+    expect(page.locator('#intake-dashboard')).to_be_visible()
+    expect(page.locator('#drawing-run-stages [data-process=text] progress')).to_have_attribute('max','2')
+    expect(page.locator('#drawing-run-stages [data-process=ocr]')).to_contain_text('1 / 2 sheets')
+    expect(page.locator('#open-drawing-manager')).to_be_disabled()
+    expect(page.locator('#scan')).to_be_disabled()
+    expect(page.locator('#step-review')).to_be_enabled()
+    page.locator('#step-review').click()
+    expect(page.locator('#review-in-progress')).to_be_visible()
+    expect(page.locator('#drawing-run-checklist')).not_to_have_attribute('open','')
+    expect(page.locator('#review-in-progress .drawing-run-strip')).to_contain_text('OCR / graphics')
+    expect(rows).to_have_count(1)
+
     expect(page.locator('#filter-reviewed')).to_contain_text('Reviewed 0')
     rows.first.get_by_role('checkbox').check();page.locator('#bulk-confirm').click()
     expect(page.locator('#filter-reviewed')).to_contain_text('Reviewed 1')

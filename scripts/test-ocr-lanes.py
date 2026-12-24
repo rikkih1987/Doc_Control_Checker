@@ -47,7 +47,7 @@ def run(page, folder, package=False):
         page.locator('#retry-skipped-extraction').click()
         expect(page.locator('#retry-skipped-extraction')).to_be_hidden(timeout=25000)
         expect(page.locator('#results-summary')).to_contain_text('106 sheets')
-        page.get_by_role('button',name='Drawings',exact=True).click()
+        page.get_by_role('button',name='All drawings',exact=True).click()
         page.locator('#review-search').fill('A-00000')
         expect(page.locator('#result-rows')).to_contain_text('A-00000')
     else:

@@ -63,10 +63,11 @@ with sync_playwright() as p:
         dlg.screenshot(path=folder/'progress-details.jpg',type='jpeg',quality=83)
         dlg.get_by_role('button',name='Close',exact=True).click()
     manager.get_by_role('button',name='Review loaded drawings',exact=True).click(timeout=15000)
-    page.get_by_role('button',name='Drawings',exact=True).click()
+    page.get_by_role('button',name='All drawings',exact=True).click()
     expect(page.locator('#result-rows')).to_contain_text('A-002')
     expect(page.locator('#result-rows')).to_contain_text('Waiting for graphical checks')
-    expect(page.locator('#review-processing-detail')).to_contain_text('PDF text pass first')
+    expect(page.locator('#drawing-run-stages [data-process=text]')).to_have_attribute('data-stage','active')
+    expect(page.locator('#drawing-run-stages [data-process=ocr]')).to_have_attribute('data-stage','waiting')
     assert page.evaluate('[window.ocr,window.graphical]')==[0,0],page.evaluate('[window.ocr,window.graphical]')
     # Draft contains incomplete coverage and does not claim graphical checks passed.
     with page.expect_download() as d:page.locator('#export-qa-report').click()

@@ -85,12 +85,14 @@ with sync_playwright() as p:
     manager=page.locator('#drawing-manager');expect(manager).to_contain_text('1 PDF connected',timeout=30000)
     manager.get_by_role('button',name='Done',exact=True).click()
     page.locator('#scan').click();expect(page.locator('#results-summary')).to_contain_text('1 sheet',timeout=30000)
+    page.locator("#reviewer-identity-select").select_option(label="Jordan Blake" if solo else "Alex Morgan")
     # Completion before approval must be blocked.
     page.locator('#complete-submission').click();dlg=page.locator('#complete-submission-dialog')
     expect(dlg).to_contain_text('blocking finding')
     dlg.get_by_role('button',name='Back to review').click()
     # Publish the outstanding check to the central team and approve as Jordan.
     if not solo:
+        page.locator('.shared-review-menu summary').click()
         page.get_by_role('button',name='Share this review',exact=True).click()
         controls=page.locator('#shared-review-tools')
         controls.get_by_role('combobox',name='Publishing as',exact=True).select_option(label='Alex Morgan')
@@ -120,7 +122,6 @@ with sync_playwright() as p:
     expect(dlg.get_by_role('button',name='Save QA completion')).to_be_enabled()
     dlg.get_by_label('Submission name / package').fill('Accepted revision example')
     dlg.get_by_label('Issue purpose').fill('Coordination')
-    if solo: dlg.get_by_label('Completed by').fill('Jordan Blake')
     expect(dlg.get_by_label('Completed by')).to_have_value('Jordan Blake')
     dlg.get_by_text('1 recorded exception(s) · included in QA completion',exact=True).click()
     if not solo: dlg.screenshot(path=shots/'complete-submission-exceptions.jpg',type='jpeg',quality=85)
@@ -130,7 +131,7 @@ with sync_playwright() as p:
     assert len(records)==1,records
     record=records[0];e=record['drawings'][0]['exceptions'][0]
     assert record['actor']=='Jordan Blake'
-    assert (e['reviewer']=='' and e['attestedByCompletionReviewer']) if solo else e['reviewer']=='Jordan Blake',e
+    assert e['reviewer']=='Jordan Blake' and not e.get('attestedByCompletionReviewer',False),e
     assert e['severity']=='blocking' and e['outcome']=='approve' and 'P02' in e['finding'],e
     assert e['reason']=='Design team confirmed intentional revision exception.' and e['decidedAt'],e
     report=fs['/HTML Reports/'+record['reportName']]
@@ -143,7 +144,6 @@ with sync_playwright() as p:
     expect(report_page.locator('#metric-other')).to_have_text('0')
     expect(report_page.locator('#details')).to_contain_text('Design team confirmed intentional revision exception.')
     expect(report_page.locator('#details')).to_contain_text('Jordan Blake')
-    if solo: expect(report_page.locator('#details')).to_contain_text('Unnamed local decision; attested at completion by Jordan Blake')
     report_page.locator('[data-filter=pass]').click()
     expect(report_page.locator('#listing')).to_contain_text('Passed · exceptions')
     report_page.locator('[data-filter=exception]').click()
@@ -153,4 +153,4 @@ with sync_playwright() as p:
     expect(page.locator('#issue-register-dialog')).to_contain_text('1 recorded exception')
     assert not errors,errors
     browser.close()
-print(('Solo attestation' if solo else 'Shared approval')+', accepted completion, named reviewer, immutable record, passed/exception report filters and issue register verified.')
+print(('Named solo approval' if solo else 'Shared approval')+', accepted completion, named reviewer, immutable record, passed/exception report filters and issue register verified.')

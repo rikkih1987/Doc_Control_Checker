@@ -579,6 +579,22 @@ export function createSharedReviewControls({
       if (panel === 'assignments' && canManage()) body.append(drawAssignments());
       if (panel === 'conflicts' && actor) body.append(drawConflicts());
     }
+    // Secondary shared-review actions belong together rather than forming a long button row.
+    const sharedMenu = document.createElement('details');
+    sharedMenu.className = 'review-action-menu shared-review-menu';
+    sharedMenu.open = Boolean(mount.querySelector('.shared-review-menu')?.open);
+    const menuHeading = node('summary', state ? 'Shared review actions' : 'Shared review');
+    const menuBody = node('div', '', 'review-menu-body');
+    const candidates = [...tools.querySelectorAll('button')].filter(b =>
+      !state || /^(Leave shared review|Team members|Sync conflicts|Assignments)/.test(b.textContent));
+    if (candidates.length) {
+      candidates[0].before(sharedMenu);
+      sharedMenu.append(menuHeading, menuBody);
+      menuBody.append(...candidates);
+      menuBody.addEventListener('click', event => {
+        if (event.target.closest('button') && !event.target.closest('button').disabled) sharedMenu.open = false;
+      }, {capture:true});
+    }
     mount.replaceChildren(tools, status, body);
     setStatus();
   }

@@ -12,12 +12,12 @@ export const openIssues = row => (row.issues ?? []).filter(issue => !['approve',
 export const blockingIssues = row => openIssues(row).filter(issue =>
   issue.blocking !== false || decisionFor(row, issue)?.outcome === 'reject');
 
-export function saveDecision(row, issue, outcome, reason) {
+export function saveDecision(row, issue, outcome, reason, actor='') {
   const key = issueKey(row, issue);
   if (!outcome) {
     delete row.decisions?.[key];
   } else {
-    (row.decisions ??= {})[key] = { outcome, reason, at: new Date().toISOString() };
+    (row.decisions ??= {})[key] = { outcome, reason, at: new Date().toISOString(), ...(actor?{actor,identity:'self-declared'}:{}) };
   }
   row.confirmed = null;
 }

@@ -8,8 +8,20 @@ class Element extends EventTarget {
     this.tag = tag; this.doc = doc; this.children = []; this.dataset = {}; this.style = {};
   }
   setAttribute() {}
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = children; }
+  append(...children) {
+    for (const child of children) {
+      if (child instanceof Element && child.parent) child.parent.children = child.parent.children.filter(x=>x!==child);
+      if (child instanceof Element) child.parent=this;
+      this.children.push(child);
+    }
+  }
+  replaceChildren(...children) { this.children = []; this.append(...children); }
+  querySelectorAll(selector) {
+    const matches = child => selector.startsWith('.') ? (child.className??'').split(' ').includes(selector.slice(1)) : child.tag===selector;
+    return this.children.flatMap(child => child instanceof Element ? [...(matches(child)?[child]:[]), ...child.querySelectorAll(selector)] : []);
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0]??null; }
+  before(node) { if(!this.parent)return; node.parent=this.parent; this.parent.children.splice(this.parent.children.indexOf(this),0,node); }
   remove() { this.doc.body.children = this.doc.body.children.filter(node => node !== this); }
   focus() {}
   showModal() { this.open = true; }

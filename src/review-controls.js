@@ -1,5 +1,6 @@
 import { drawingColumnLayout, moveDrawingColumn } from './drawing-grid-columns.js';
 import './review-filters.css';
+import { groupIssuesByDrawing } from './review-drawing-groups.js';
 import { batchReviewSnapshot, bulkReviewProblem, compareReviewText, equivalentReviewIssues, quickReviewScope, parseReviewKinds, toggleReviewKind, filterReviewIssues, isQuickReviewCandidate, qaFailureType, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
 import { valueOf } from './checks.js';
 import { addCoverageColumns } from './register-files.js';
@@ -23,6 +24,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   let hiddenColumns = new Set(), hiddenColumnKeys = new Set(), columnOrder = [];
   let lastEntries = [], shown = [], pageEntries = [], lastMeta = new Map(), dirty = true, groupPage = 0;
   const selection = new Set();
+  const expandedDrawings = new Set();
+  const collapsedDrawings = new Set();
   let applyingBatch = false, deferredWarningCount = 0;
   let quickOrigin = 'issues', quickScopeText = '', drawingQueue = [], drawingIndex = -1;
   let drawingQueueReady = false, quickFilters = [];
@@ -67,6 +70,50 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   filterBar.hidden = true;
   filterBar.append(filterTitle, filterChips, filterSummary, clearFilterBar);
   const filterTools = byId('search').closest('.review-tools');
+  // Keep one search/action row, with the optional category filter beside the drawing register.
+  const groupAside = byId('groups');
+  const categories = document.createElement('details');
+  categories.className = 'review-category-sidebar';
+  const categoriesSummary = cell('summary', 'Issue categories');
+  const categoriesBody = cell('div', '', 'review-category-body');
+  groupAside.before(categories);
+  categories.append(categoriesSummary, categoriesBody);
+  categoriesBody.append(byId('group-label'), groupAside);
+  categories.addEventListener('toggle', () => { categories.closest('.review-inbox').classList.toggle('categories-open', categories.open); });
+  const moreFilters = document.createElement('details');
+  moreFilters.className = 'review-more-filters';
+  const moreSummary = cell('summary', 'More filters');
+  const moreBody = cell('div', '', 'review-more-filter-body');
+  byId('clear').before(moreFilters);
+  moreFilters.append(moreSummary, moreBody);
+  moreBody.append(byId('revision').closest('label'), byId('discipline-label'));
+  const menu = (label, controls, extraClass = '') => {
+    const items = controls.filter(Boolean);
+    if (!items.length) return;
+    const node = document.createElement('details');
+    node.className = 'review-action-menu ' + extraClass;
+    const sum = cell('summary', label);
+    const body = cell('div', '', 'review-menu-body');
+    items[0].before(node);
+    node.append(sum, body); body.append(...items);
+    body.addEventListener('click', event => { if (event.target.closest('button') && !event.target.closest('button').disabled) node.open = false; }, {capture:true});
+    document.addEventListener('pointerdown', event => { if (node.open && !node.contains(event.target)) node.open = false; });
+    return node;
+  };
+  menu('Export options', [ui['manage-exports'], ui['export-csv']]);
+  menu('Export issues', [byId('export'), byId('export-failures')]);
+  const bulk = byId('select-page').closest('.review-bulk');
+  byId('coverage').after(bulk);
+  menu('Selection actions', [byId('select-page'), byId('clear-selection'), byId('preview-bulk')], 'review-bulk-menu');
+  byId('issues-tab').textContent = 'Issues by drawing';
+  byId('drawings-tab').textContent = 'All drawings';
+  byId('select-all').textContent = 'Select all matching issues';
+  quickButton.classList.add('review-quick-primary');
+  const issueTable = byId('issue-rows').closest('table');
+  issueTable.setAttribute('aria-label', 'Issues grouped by drawing');
+  issueTable.tHead.rows[0].cells[1].textContent = 'Drawing / findings';
+  issueTable.tHead.rows[0].cells[2].textContent = 'QA status / decision';
+
   filterTools.after(filterBar);
   const quickBanner = cell('div', '', 'review-quick-banner');
   quickBanner.hidden = true;
@@ -191,7 +238,18 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     byId('clear-selection').disabled = getBusy() || !selection.size;
     byId('preview-bulk').disabled = getBusy() || Boolean(candidate);
     const scope = issueChoices();
-    setQuickButton(scope.items.length, scope.selected ? 'selected issue' : 'filtered issue');
+    const groups = groupIssuesByDrawing(scope.items);
+    quickButton.textContent = `Quick review · ${countLabel(groups.length, 'drawing')} / ${countLabel(scope.items.length, 'issue')}`;
+    quickButton.title = scope.selected ? 'Review selected issues only' : 'Review the current filtered issues';
+    quickButton.disabled = getBusy() || !scope.items.length;
+    // Update aggregate selection and child checkboxes without rebuilding the list.
+    for (const input of byId('issue-rows').querySelectorAll('input[data-issue-key]')) input.checked = selection.has(input.dataset.issueKey);
+    for (const input of byId('issue-rows').querySelectorAll('input[data-drawing-key]')) {
+      const keys = JSON.parse(input.dataset.childKeys);
+      const count = keys.filter(key => selection.has(key)).length;
+      input.checked = keys.length > 0 && count === keys.length;
+      input.indeterminate = count > 0 && count < keys.length;
+    }
     return batch;
   }
   function normalPage(value, total, prefix) {
@@ -267,6 +325,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     shown = activeGroup?.[1] ?? filtered;
     const openSort = { blocking: 0, skipped: 1, warning: 2 };
     shown = [...shown].sort((a, b) => openSort[a.severity] - openSort[b.severity] || compareReviewText(drawingName(a), drawingName(b)));
+    // Keep each drawing’s filtered findings consecutive in Quick review as well as the register.
+    shown = groupIssuesByDrawing(shown).flatMap(item => item.entries);
     const groupButton = (name, count, key) => button(`${name} · ${count}`, () => {
       if (group === key) return;
       group = key; issuePage = 0; selection.clear(); renderInbox();
@@ -281,26 +341,29 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     byId('groups').replaceChildren(groupButton('All matching', filtered.length, null),
       ...options.map(([name, values, key]) => groupButton(name, values.length, key)), nav);
     updateFilterBar(shown.length, lastEntries.length, lastEntries.length === 1 ? 'issue' : 'issues', activeGroup?.[0]);
-    issuePage = normalPage(issuePage, shown.length, 'issue');
-    pageEntries = shown.slice(issuePage * reviewPageSize, (issuePage + 1) * reviewPageSize);
+    const drawingGroups = groupIssuesByDrawing(shown);
+    issuePage = normalPage(issuePage, drawingGroups.length, 'issue');
+    const pageGroups = drawingGroups.slice(issuePage * reviewPageSize, (issuePage + 1) * reviewPageSize);
+    pageEntries = pageGroups.flatMap(item => item.entries);
     const drawingCount = new Set(shown.filter(entry => entry.row).map(({ row }) => JSON.stringify([row.input.key, row.number]))).size;
     const scope = shown.filter(entry => !entry.row).length;
     byId('coverage').hidden = false;
-    byId('coverage').textContent = `${shown.length} issues · ${drawingCount} affected sheets${scope ? ` · ${scope} file or folder skips` : ''}`;
+    byId('coverage').textContent = `${drawingCount} affected sheets · ${shown.length} issues${scope ? ` · ${scope} file or folder skips` : ''}`;
     byId('issues-empty').hidden = shown.length > 0 || !filterEmpty.hidden;
     byId('export').textContent = getExportInfo() ? 'Export filtered draft CSV' : 'Export filtered CSV';
     byId('export').disabled = getExportBusy() || !shown.length;
     const failureCount = lastEntries.filter(qaFailureType).length;
     byId('export-failures').disabled = getExportBusy() || !failureCount;
     byId('export-failures').textContent = `${getExportInfo() ? 'Export draft' : 'Export'} failed or rejected CSV${failureCount ? ` (${failureCount})` : ''}`;
-    byId('issue-rows').replaceChildren(...pageEntries.map(entry => {
+    const renderIssue = (entry, nested = false) => {
       const key = entryKey(entry);
-      const tr = cell('tr');
+      const tr = cell('tr', '', nested ? 'review-nested-finding' : 'review-single-finding');
       if (getCurrentKey() === key) tr.classList.add('result-selected');
       if(entry.state==='reject')tr.classList.add('qa-rejected');
       const select = cell('td', '', 'select-cell');
       const toggle = document.createElement('input');
       toggle.type = 'checkbox';
+      toggle.dataset.issueKey = key;
       toggle.checked = selection.has(key);
       toggle.disabled = getBusy() || !entry.actionable || !unresolved(entry);
       toggle.setAttribute('aria-label', `Select issue for ${drawingName(entry)}: ${entry.issue.text}`);
@@ -310,19 +373,72 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       });
       select.append(toggle);
       const main = cell('td');
-      const action = button(drawingName(entry), () => entry.row ? open(entry.row, entry.issue) : retry(entry),
-        { class: 'review-issue-title' });
+      const action = button(nested ? entry.group : drawingName(entry), () => entry.row ? open(entry.row, entry.issue) : retry(entry),
+        { class: 'review-issue-title', title: entry.issue.text });
       action.disabled = getBusy();
       const detail = cell('span', entry.issue.text, 'review-issue-detail');
       const badge = cell('span', labels[entry.severity], 'review-badge');
       badge.dataset.kind = entry.severity;
       main.append(action, detail, badge);
-      if (entry.meta.packages?.length) main.append(cell('p', entry.meta.packages.join(' · '), 'hint'));
+      if (!nested && entry.meta.packages?.length) main.append(cell('p', entry.meta.packages.join(' · '), 'hint'));
       const decisionCell=cell('td');
-      if(entry.state==='reject'){const badge=cell('span','× Rejected','review-badge');badge.dataset.kind='blocking';decisionCell.append(badge);}
-      else decisionCell.textContent=labels[entry.state];
+      const decisionBadge=cell('span',labels[entry.state] || entry.state,'review-badge');
+      decisionBadge.dataset.kind = entry.state === 'reject' ? 'blocking' : entry.state === 'approve' ? 'pass' : entry.state === 'return' ? 'warning' : 'neutral';
+      decisionCell.append(decisionBadge);
       tr.append(select, main, decisionCell);
       return tr;
+    };
+    byId('issue-rows').replaceChildren(...pageGroups.flatMap(item => {
+      const entries = item.entries;
+      if (entries.length === 1) return [renderIssue(entries[0])];
+      const entry = entries[0], name = drawingName(entry);
+      const selectedIssue = entries.find(e => getCurrentKey() === entryKey(e));
+      const expanded = expandedDrawings.has(item.key) || (!collapsedDrawings.has(item.key) && Boolean(selectedIssue));
+      const tr = cell('tr', '', 'review-drawing-finding-group');
+      tr.dataset.drawingGroup = item.key;
+      if (selectedIssue) tr.classList.add('result-selected');
+      if (entries.some(e => e.state === 'reject')) tr.classList.add('qa-rejected');
+      const select = cell('td', '', 'select-cell');
+      const keys = entries.filter(e => e.actionable && unresolved(e)).map(entryKey);
+      const toggle = document.createElement('input');
+      toggle.type = 'checkbox'; toggle.dataset.drawingKey = item.key; toggle.dataset.childKeys = JSON.stringify(keys);
+      toggle.disabled = getBusy() || !keys.length;
+      toggle.setAttribute('aria-label', `Select matching issues on ${name}`);
+      toggle.addEventListener('change', () => {
+        for (const key of keys) if (toggle.checked) selection.add(key); else selection.delete(key);
+        updateSelection();
+      });
+      select.append(toggle);
+      const main = cell('td');
+      const header = cell('div', '', 'review-drawing-group-heading');
+      const expand = button(expanded ? '▾' : '▸', () => {
+        if (expanded) { expandedDrawings.delete(item.key); collapsedDrawings.add(item.key); }
+        else { collapsedDrawings.delete(item.key); expandedDrawings.add(item.key); }
+        renderInbox();
+        [...byId('issue-rows').querySelectorAll('[data-drawing-group]')].find(e => e.dataset.drawingGroup === item.key)?.querySelector('.review-drawing-expand')?.focus();
+      }, { class: 'review-drawing-expand', 'aria-expanded': String(expanded), 'aria-label': `${expanded?'Collapse':'Expand'} ${name}: ${entries.length} issues` });
+      const openDrawing = button(name, () => {
+        expandedDrawings.add(item.key); collapsedDrawings.delete(item.key);
+        const next = selectedIssue ?? entries.find(e => unresolved(e) && e.group === 'Title block layout') ?? entries.find(unresolved) ?? entry;
+        next.row ? open(next.row, next.issue) : retry(next);
+      }, { class: 'review-issue-title' });
+      openDrawing.disabled = getBusy();
+      header.append(expand, openDrawing); main.append(header);
+      if (entry.meta.packages?.length) main.append(cell('p', entry.meta.packages.join(' · '), 'hint'));
+      const counts = cell('div', '', 'review-drawing-group-counts');
+      for (const kind of ['blocking','warning','skipped']) if(item.counts[kind]) {
+        const badge = cell('span', `${item.counts[kind]} ${labels[kind].toLowerCase()}`, 'review-badge');
+        badge.dataset.kind = kind; counts.append(badge);
+      }
+      main.append(counts);
+      if (entries.some(e => e.group === 'Title block layout')) main.append(cell('p','Resolve the title block layout first; re-extraction may clear dependent findings.','review-layout-hint'));
+      const decisionCell = cell('td');
+      const openCount = entries.filter(unresolved).length;
+      const decision = cell('span', entries.some(e=>e.state==='reject') ? '× Rejected' : openCount ? `${openCount} open` : 'Resolved','review-badge');
+      decision.dataset.kind = entries.some(e=>e.state==='reject'||(unresolved(e)&&e.severity==='blocking'))?'blocking':openCount?'warning':'pass';
+      decisionCell.append(decision);
+      tr.append(select, main, decisionCell);
+      return expanded ? [tr, ...entries.map(e => renderIssue(e, true))] : [tr];
     }));
     updateSelection();
   }
@@ -338,6 +454,9 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     } else {
       for (const entry of attention) severityCounts[entry.severity]++;
     }
+    const affectedGroups = view === 'issues' ? groupIssuesByDrawing(attention) : [];
+    const affectedCounts = Object.create(null);
+    for (const item of affectedGroups) for (const kind of Object.keys(item.counts)) affectedCounts[kind] = (affectedCounts[kind] || 0) + 1;
     const active = activeKinds(view);
     const kinds = ['', 'blocking', 'warning', 'skipped', ...(view === 'drawings' ? ['pending','pass'] : [])];
     const summaryButtons = kinds.map(kind => {
@@ -352,6 +471,12 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
         byId('counts').querySelector(`[data-kind="${kind || 'all'}"]`)?.focus();
       }, { 'aria-pressed': String(selected) });
       control.disabled = mode === 'quick';
+      if (view === 'issues') {
+        const grouped = kind ? affectedCounts[kind] || 0 : affectedGroups.length;
+        control.textContent = `${selected?'✓ ':''}${text} · ${grouped.toLocaleString('en-GB')}`;
+        control.append(cell('small', `${count.toLocaleString('en-GB')} ${count===1?'finding':'findings'} · ${grouped===1?'1 affected item':grouped.toLocaleString('en-GB')+' affected items'}`, 'review-count-caption'));
+        control.setAttribute('aria-label', `${text}, ${grouped} affected drawings or skipped files, ${count} findings`);
+      }
       control.dataset.kind = kind || 'all';
       return control;
     });
@@ -505,7 +630,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       const scope = issueChoices();
       if (!scope.items.length) return;
       deferredWarningCount = issueChoices(false).items.length - scope.items.length;
-      quickScopeText = countLabel(scope.items.length, scope.selected ? 'selected issue' : 'filtered issue');
+      quickScopeText = `${countLabel(groupIssuesByDrawing(scope.items).length, 'drawing')} · ${countLabel(scope.items.length, scope.selected ? 'selected issue' : 'filtered issue')}`;
       mode = 'quick';
       startQueue(scope.items.map(entryKey));
     }
@@ -620,5 +745,6 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   function showsIssue(key) {
     return mode === 'issues' && shown.some(entry => entry.row && entryKey(entry) === key);
   }
-  return { render, updateDrawingQuick, previewSimilar, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnLayout, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { mode = 'issues'; drawingQueue = []; drawingIndex = -1; drawingQueueReady = false; resetPages(); } };
+  return { render, updateDrawingQuick, previewSimilar, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnLayout, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { expandedDrawings.clear(); collapsedDrawings.clear(); mode = 'issues'; drawingQueue = []; drawingIndex = -1; drawingQueueReady = false; resetPages(); } };
 }
+

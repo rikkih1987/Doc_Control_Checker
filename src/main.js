@@ -1,3 +1,4 @@
+import {installReleaseStatus} from './release-status.js';
 import {fieldReviewStatus,rowRejected,drawingReviewStatus,fieldReviewIssues,reviewCheckBlocker} from './field-review-status.js';
 import {replacementMatches,replacementRecord,deriveReplacementSnapshot,rawDrawingNumber,oldDrawingNumber} from './drawing-replacements.js';
 import {writeSharedReplacements} from './shared-review.js';
@@ -13,7 +14,8 @@ import { openLayoutRecognition, openProfilePreflight } from './layout-recognitio
 import { captureQaEvidence, exportQaReport } from './qa-report-export.js';
 import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
-import { drawingProgressItems, drawingProgressOverview, progressPageKey } from './drawing-progress.js';
+import { drawingProgressItems, progressPageKey } from './drawing-progress.js';
+import { processingStages, processingGlyphs, processingLabels, processingPercent } from './processing-stages.js';
 import { renderDrawingProgressDialog } from './drawing-progress-dialog.js';
 import { createIntakeDashboard } from './intake-dashboard.js';
 import { createPdfDiskStage } from './pdf-disk-stage.js';
@@ -62,6 +64,7 @@ import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writePr
 import { colours, fieldColour, isCustomField, readModes, titleBlockField } from './layout-fields.js';
 
 import { blockingIssues, decisionFor, issueKey, openIssues, saveDecision } from './review-decisions.js';
+import {createReviewerIdentity} from './reviewer-identity.js';
 import { recognisePresence } from './key-recognition.js';
 import { presenceFields, presenceLabel } from './presence-fields.js';
 import { installHelp, updateStepHelp } from './help.js';
@@ -238,11 +241,42 @@ let replacementHistory=[];
 const pendingReplacementEntries=new Map();
 let switchingWorkspace = false, verifyingFinal = false;
 let rosterDraft = {members:[]};
+const localReviewer=createReviewerIdentity();
+const selectedReviewer=()=>sharedActive()?sharedReview.actorName:localReviewer.name(rosterDraft);
+function requireReviewer(){
+  if(sharedActive())return !!sharedReview.actor;
+  if(selectedReviewer())return true;
+  if(!rosterDraft.members.length){
+    const name=window.prompt('Choose your name for this review (self-declared).','');
+    if(localReviewer.declare(name,rosterDraft)){paintReviewerIdentity();return true;}
+  }
+  message('Choose your name in the Review tab before recording decisions.');
+  document.querySelector('#reviewer-identity-select')?.focus();return false;
+}
+function paintReviewerIdentity(){
+  let mount=document.getElementById('reviewer-identity');
+  if(!mount){mount=document.createElement('div');mount.id='reviewer-identity';mount.className='actions register-note';ui['shared-review-tools'].before(mount);}
+  mount.hidden=sharedActive();if(mount.hidden)return;
+  const members=rosterDraft.members,actor=localReviewer.name(rosterDraft);
+  const signature=JSON.stringify([members.map(m=>[m.id,m.name]),actor]);
+  if(mount.dataset.signature===signature)return;mount.dataset.signature=signature;
+  mount.replaceChildren();
+  const label=document.createElement('label');label.textContent='Reviewing as (self-declared) ';
+  if(members.length){
+    const select=document.createElement('select');select.id='reviewer-identity-select';select.setAttribute('aria-label','Reviewing as');
+    select.append(new Option('Choose your name',''),...members.map(m=>new Option(m.name,m.id)));select.value=localReviewer.selected(rosterDraft);
+    select.onchange=()=>{localReviewer.select(select.value,rosterDraft);paintReviewerIdentity();drawCheckReview();};label.append(select);
+  }else{
+    const input=document.createElement('input');input.id='reviewer-identity-name';input.maxLength=80;input.placeholder='Your name';input.value=actor;input.setAttribute('aria-label','Reviewing as');
+    input.onchange=()=>{if(!input.value.trim()){localReviewer.reset();paintReviewerIdentity();return;}if(!localReviewer.declare(input.value,rosterDraft)){input.value=selectedReviewer();message('Enter a valid reviewer name.');return;}paintReviewerIdentity();};label.append(input);
+  }
+  mount.append(label);const note=document.createElement('span');note.className='hint';note.textContent=actor?'Verification and decisions use this name.':'Choose your reviewer once for this review.';mount.append(note);
+}
 let teamDirectory = [], directoryLoaded = false;
 function setReviewRoster(value) {
   rosterDraft = {members:resolveProfileTeam(value,teamDirectory)};
   const count = rosterDraft.members.length;
-  ui['review-team-summary'].textContent = count ? `${count} ${count === 1 ? 'reviewer' : 'reviewers'} assigned` : 'Only needed for a shared review.';
+  ui['review-team-summary'].textContent = count ? `${count} ${count === 1 ? 'reviewer' : 'reviewers'} assigned` : 'Optional for solo review; needed for shared assignments.';
 }
 function reviewRoster() { return rosterDraft; }
 async function adoptProfilePeople(...rosters) {
@@ -339,12 +373,11 @@ const minZoom = .15;
 const maxZoom = 8;
 
 const { version, date: buildDate, commit: buildCommit } = __BUILD_INFO__;
-ui['build-info'].textContent = `Build ${version}`;
-ui['build-info'].title = [buildDate || 'Development preview', buildCommit && `Commit ${buildCommit}`]
-  .filter(Boolean).join(' · ');
+installReleaseStatus(ui['build-info'], __BUILD_INFO__);
 
 function message(text) {
   ui.status.textContent = text;
+  ui.status.dataset.processingSummary=String(/^(Loading PDFs|PDF loading finished|Text pass complete|Extracting PDF text first)/.test(text));
 }
 
 function button(label, onClick, attributes = {}) {
@@ -425,11 +458,13 @@ function updateControls() {
   ui['set-title-block'].disabled = busy || !setupReady;
   ui['set-title-block'].textContent = template.boxes.titleBlock ? 'Redraw title block area' : 'Set title block area';
   ui['set-title-block'].setAttribute('aria-pressed', String(activeField === titleBlockField.id));
+  // Viewing the live dashboard does not mutate the running drawing set.
+  ui['step-files'].disabled = busy && !progressiveIntake;
   if (progressiveIntake) {
     ui['step-review'].disabled = !progressiveIntake.reextracting && !results.some(reviewAvailable);
     ui['step-compare'].disabled = true;
   }
-  ui['review-in-progress'].hidden = !progressRun;
+  ui['review-in-progress'].hidden = step!=='review'||!progressRun;
   ui['next-compare'].disabled = busy;
   ui['review-prioritise-ocr'].hidden = !progressRun?.extract || !progressRun.prioritize;
   ui['extract-in-batches'].disabled = busy || sharedActive() || reconnectFromDashboard;
@@ -747,18 +782,27 @@ function drawDrawingProgress(force = false) {
   if (!board.closest('dialog')) {
     if (step==='files') {
       if (board.parentElement!==ui['intake-progress-mount']) ui['intake-progress-mount'].append(board);
-    } else if (board.parentElement===ui['intake-progress-mount']) ui['drawing-run-home'].after(board);
+    } else if(step==='review'&&progressRun) {
+      if(board.parentElement!==ui['review-in-progress'])ui['review-in-progress'].prepend(board);
+    } else if (board.parentElement===ui['intake-progress-mount']||board.parentElement===ui['review-in-progress']) ui['drawing-run-home'].after(board);
   }
   const visible = ['files','review','sheet'].includes(step) &&
     Boolean(inputs.length || skippedLoads.size || excludedLoads.size || progressRun);
-  board.hidden = !visible || (step === 'review' && !board.closest('dialog'));
+  board.hidden = !visible || (step === 'sheet' && !progressRun && !board.closest('dialog'));
+  if (!board.closest('dialog')) {
+    const compact=step==='review'||step==='sheet';
+    const mode=compact?'compact':'rows';
+    if(board.dataset.mode!==mode){board.dataset.mode=mode;board.open=!compact;}
+  }
   ui['review-progress-history'].hidden = step !== 'review' || !visible || Boolean(progressRun);
   if (!visible) {
     clearTimeout(progressPaintTimer);progressPaintTimer=undefined;
     if (step==='files') intakeDashboard.update({items:[],files:0,connected:0,extracted:0,partial:0,ready:0,skipped:0,run:null,shared:sharedActive(),canPreview:!reviewBusy(),scopeLimited:false});
     return;
   }
-  ui['prioritise-ocr'].hidden = step==='review' || !progressRun?.extract || !progressRun.prioritize;
+  ui['prioritise-ocr'].hidden = !progressRun?.extract || !progressRun.prioritize;
+  // Keep the queue action available even when the Review checklist is collapsed.
+  ui['review-prioritise-ocr'].hidden=!progressRun?.extract||!progressRun.prioritize;
   const now = performance.now();
   if (!force && progressRun && now - lastProgressPaint < 230) {
     // Paint the last scheduler state even if held OCR jobs emit no more
@@ -772,28 +816,29 @@ function drawDrawingProgress(force = false) {
   const rows = shared ? results.filter(sharedScope) : results.filter(reviewAvailable);
   const allowed = shared && !sharedReview.canManage ? new Set(rows.map(row => row.input.key)) : null;
   const scopedInputs = allowed ? inputs.filter(input => allowed.has(input.key)) : inputs;
-  let connected = 0, pages = 0, failed = 0, partial = 0, openChecks = 0, needsReview = 0, blockedSheets = 0;
+  let connected = 0, pages = 0, failed = 0, partial = 0, ocrFailed=0, evaluated=0, openChecks = 0, needsReview = 0, blockedSheets = 0;
+  const visibleKeys=new Set();
   for (const input of scopedInputs) { if (documents.has(input.key)) connected++; pages += input.pages; }
   for (const row of rows) {
+    visibleKeys.add(progressPageKey(row.input,row.number));
     if (row.error) failed++;
     if (rowAwaitingOcr(row)) partial++;
+    if (row.ocrError) ocrFailed++;
+    if (!row.error&&!rowAwaitingOcr(row)&&Array.isArray(row.issues)) evaluated++;
     if (isFlagged(row)) openChecks++;
     if (!row.confirmed) needsReview++;
     if (blockingIssues(row).length) blockedSheets++;
   }
   const pending = Math.max(0,pages-rows.length+partial);
-  const detail=ui['review-processing-detail'];
-  if (step==='review' && progressRun) {
-    const waiting=progressRun.lanes?.ocrWaiting ?? 0;
-    const active=progressRun.lanes?.ocrActive ?? 0;
-    const finished=rows.length-partial-failed;
-    const n=value=>value.toLocaleString('en-GB');
-    const parts=[`${n(connected)} PDFs connected`,`${n(finished)} sheets extracted`,...(progressiveIntake?.reextracting?[`${n(progressiveIntake.reextracting.size)} previous row${progressiveIntake.reextracting.size===1?'':'s'} awaiting re-extraction (hidden until refreshed)`]:[]),progressRun.lanes?.textPhase==='complete'?'Text pass complete':'PDF text pass first',
-      ...(rules.drawingChecks.length ? ['Drawing-check results are provisional'] : []),
-      ...(waiting || active ? [`OCR / graphics: ${n(active)} active · ${n(waiting)} waiting`] : partial ? [`${n(partial)} sheets need OCR`] : [])];
-    const text=parts.join(' · ');
-    if (detail.textContent!==text) detail.textContent=text;
+  // A layout/field can need OCR before a provisional row can be displayed.
+  // Count that finished text pass exactly once using its scheduler identity.
+  if(step==='review'&&progressRun){
+    const stale=progressiveIntake?.reextracting?.size??0;
+    ui['review-processing-detail'].textContent=stale?stale+' previous row'+(stale===1?'':'s')+' awaiting re-extraction (hidden until refreshed).':'Review available drawings now. Results are provisional while processing continues.';
   }
+  let textAttempted=rows.length;
+  if(!allowed)for(const [key,state] of progressRun?.pageStates??[])
+    if(!visibleKeys.has(key)&&['waitingOcr','ocr'].includes(state))textAttempted++;
   const ruleCount = rules.drawingChecks.length;
   const incompleteCheck = row => rules.drawingChecks.find((check,index) =>
     check.kind !== 'revisionSequence' && reviewCheckBlocker(check,row,index));
@@ -801,33 +846,46 @@ function drawDrawingProgress(force = false) {
   const canComplete = Boolean(projectPin && !shared && !busy && rows.length && !pending && !failed &&
     !skippedLoads.size && !needsReview && !blockedSheets && !requiredIncomplete && readyToCompleteDrawingSet());
   const reconnectSkips = recentReconnectSkips?.inputs === inputs ? recentReconnectSkips.files : null;
-  const specs = drawingProgressOverview({
-    run:progressRun, lastLoad:recentIntake?.inputs === inputs ? recentIntake.counts : null, files:scopedInputs.length, connected, rows:rows.length, openChecks, failed, pending, partial,
-    loadSkips:(allowed ? 0 : skippedLoads.size) + (reconnectSkips?.size ?? 0), rulesCount:ruleCount,
-    requiredIncomplete, shared, canComplete, needsReview,
+  const specs = processingStages({
+    run:allowed?null:progressRun, lastLoad:!allowed&&recentIntake?.inputs === inputs ? recentIntake.counts : null,
+    files:scopedInputs.length, connected, pages, rows:rows.length, failed, partial, ocrFailed,
+    textAttempted, evaluated, openChecks, loadSkips:allowed?0:skippedLoads.size+(reconnectSkips?.size??0),
+    rulesCount:ruleCount, shared, scopeLimited:Boolean(allowed),
   });
-  const glyphs = {done:'✓',active:'↻',failed:'×',waiting:'–'};
-  const labels = {done:'Done',active:'In progress',failed:'Needs attention',waiting:'Waiting'};
-  const list = ui['drawing-run-stages'];
-  const signature = JSON.stringify(specs);
-  if (list.dataset.state !== signature) {
-    list.dataset.state = signature;
-    list.replaceChildren(...specs.map(([state,title,body,tag],i) => {
-      const item = cell('li', '', 'drawing-run-stage');
-      item.dataset.stage = state;
-      const symbol = cell('span', glyphs[state], 'drawing-run-symbol');
-      symbol.setAttribute('aria-hidden','true');
-      const content = cell('div');
-      content.append(cell('strong',title),cell('p',body,'hint'));
-      item.append(symbol,content,cell('span',tag || labels[state],'drawing-run-badge'));
-      if (i === 0 && tag && (progressRun?.loadFailures || skippedLoads.size || reconnectSkips?.size)) {
-        const skipped = button(tag, () => openDrawingProgress('failed'));
-        skipped.classList.add('drawing-run-badge'); item.lastElementChild.replaceWith(skipped);
-      }
+  const list=ui['drawing-run-stages'];
+  const signature=JSON.stringify([specs,canComplete,requiredIncomplete,pending,blockedSheets]);
+  if(list.dataset.state!==signature){
+    list.dataset.state=signature;
+    list.replaceChildren(...specs.map(spec=>{
+      const item=cell('li','','drawing-run-stage');
+      item.dataset.stage=spec.state;item.dataset.process=spec.id;
+      const symbol=cell('span',processingGlyphs[spec.state],'drawing-run-symbol');symbol.setAttribute('aria-hidden','true');
+      const content=cell('div','','drawing-run-copy');content.append(cell('strong',spec.title),cell('p',spec.detail,'hint'));
+      const meter=cell('div','','drawing-run-meter');
+      const bar=document.createElement('progress');bar.max=Math.max(1,spec.total);bar.value=spec.done;
+      bar.setAttribute('aria-label',spec.title+' progress');
+      const percent=processingPercent(spec);
+      meter.append(bar,cell('span',percent===null?'No '+spec.unit+' yet':
+        spec.done.toLocaleString('en-GB')+' / '+spec.total.toLocaleString('en-GB')+' '+spec.unit+' · '+percent+'%','hint'));
+      const badge=cell('span',processingLabels[spec.state],'drawing-run-badge');
+      if(spec.id==='load'&&(progressRun?.loadFailures||skippedLoads.size||reconnectSkips?.size)){
+        const skipped=button(processingLabels[spec.state]+' · View skips',()=>openDrawingProgress('failed'));
+        skipped.classList.add('drawing-run-badge');item.append(symbol,content,meter,skipped);
+      }else item.append(symbol,content,meter,badge);
       return item;
     }));
-    ui['drawing-run-caption'].textContent = progressRun ? '· In progress' :
-      failed || pending || openChecks || skippedLoads.size ? '· Needs attention' : '';
+    const summary=board.querySelector('summary');
+    let strip=summary.querySelector('.drawing-run-strip');
+    if(!strip){strip=cell('span','','drawing-run-strip');summary.append(strip);}
+    strip.replaceChildren(...specs.map(spec=>{
+      const status=cell('span',processingGlyphs[spec.state]+' '+spec.title+' · '+(processingPercent(spec)===null?'–':processingPercent(spec)+'%'),'drawing-run-chip');
+      status.dataset.stage=spec.state;status.title=spec.detail;return status;
+    }));
+    let note=board.querySelector('.drawing-run-note');
+    if(!note){note=cell('p','','drawing-run-note hint');list.after(note);}
+    note.textContent=progressRun?'Review available drawings while processing continues. Processed does not mean passed.':
+      canComplete?'Ready to complete submission. Exporting a draft does not complete it.':'Check evaluation is not QA approval or submission sign-off. Resolve skips and outstanding findings before completing the submission.';
+    ui['drawing-run-caption'].textContent=progressRun?'· In progress':failed||pending||openChecks||skippedLoads.size?'· Needs attention':'';
   }
   ui['open-drawing-progress-failed'].hidden = !Boolean((allowed ? 0 : skippedLoads.size || excludedLoads.size) ||
     failed || blockedSheets || progressRun?.loadFailures || reconnectSkips?.size);
@@ -2921,7 +2979,7 @@ async function runExtraction(queue, candidates, chosen) {
     busy = false;
     ui.progress.hidden = true;
     timings.review(() => refresh());
-    if (step !== 'sheet' && step !== 'review') setStep('review');
+    if (step !== 'sheet' && step !== 'review' && !(step==='files'&&run.keepFiles)) setStep('review');
     else if (selectedRow && step === 'sheet') pickRow(selectedRow);
     if (processed > skipped) timings.firstShown();
     finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),renderReuse:Boolean(getRenderReuse()),cacheMb:getCacheMb(),ocrWorkers,processed,extractionSkipped:skipped,packageScansSkipped:packageProblems.size,stopped:Boolean(signal?.aborted),interrupted:Boolean(issue)});
@@ -3097,6 +3155,11 @@ function pickRow(row, field) {
 }
 
 function goToFiles() {
+  if(progressiveIntake){
+    if(step!=='files')progressRun.keepFiles=true;
+    setStep('files');return;
+  }
+  if(busy)return;
   try {
     if (step === 'template') {
       const next = readRuleForm();
@@ -3343,6 +3406,7 @@ ui['show-unassigned-layouts'].addEventListener('click',()=>{
 });
 function drawRegister() {
   if (step !== 'review') return;
+  paintReviewerIdentity();
   reviewControls.render();
   ui['review-package-label'].hidden = !rules.drawingPackages?.length && !results.some(row => row.packages?.length);
   ui['package-grouping-status'].hidden = !packageRunNeeded;
@@ -3580,7 +3644,7 @@ function drawInspector() {
     if (sharedActive()) {
       if (!documents.has(row.input.key) || (!row.confirmed && openIssues(row).length)) return;
       await sharedReview.write(sharedConfirmation(row, !row.confirmed));
-    } else row.confirmed = row.confirmed ? null : { at: new Date().toISOString(), issueKey: row.issueKey };
+    } else {if(!requireReviewer())return;row.confirmed = row.confirmed ? null : { at: new Date().toISOString(), issueKey: row.issueKey, actor:selectedReviewer() };}
     refresh();
   }, { class: 'primary', 'data-help': 'Mark this drawing reviewed or reopen it. This does not approve individual issues.' });
   const next = button('Next flagged', () => {
@@ -4740,6 +4804,7 @@ ui['save-session'].addEventListener('click', () => {
 });
 
 async function restoreWorkspace(data) {
+  localReviewer.reset();
   const saved = parseSession(data);
   const restoredStandards=data.standardsProfile ? parseStandardsProfile(data.standardsProfile) : null;
   const local = switchingWorkspace ? null : data.localDraft;
@@ -5018,15 +5083,16 @@ ui['bulk-confirm'].addEventListener('click', async () => {
       message(`${clean.length} drawings marked reviewed in shared review.`);
     return;
   }
+  if(!requireReviewer())return;
   const at = new Date().toISOString();
-  for (const row of clean) row.confirmed = { at, issueKey: row.issueKey };
+  for (const row of clean) row.confirmed = { at, issueKey: row.issueKey, actor:selectedReviewer() };
   refresh();
   message(`${clean.length} drawings marked reviewed. ${bulkSelection.size - clean.length} selected sheets left as they were.`);
 });
 
 function setProfileName(value) {
   const name = typeof value === 'string' ? value.trim().slice(0, 80) : '';
-  if (profileName !== name) profileHandle = undefined;
+  if (profileName !== name) {profileHandle = undefined;localReviewer.reset();}
   profileName = name;
 }
 
@@ -5562,6 +5628,7 @@ async function applyProfile(profile, confirmed = false, connection) {
     return false;
   }
   if (!confirmed && (inputs.length||results.length)) await clearDrawingSet();
+  localReviewer.reset();
   if (!connection) resetProjectConnection();
   else {
     ({project,publication}=connection);
@@ -5858,7 +5925,6 @@ function fieldReading(row, id) {
   return reading?.override !== undefined ? { ...reading,value: reading.override, source: currentManualOcrVerification(row,id) ? 'Manually verified' : 'Manual edit' } : reading;
 }
 
-let manualOcrReviewer = '';
 const verificationFieldLabel=(row,id)=>id==='history'?'Revision history':id==='sheetSize'?'Printed sheet size':reviewFields(row.template).find(field=>field.id===id)?.label??id;
 function canVerifyWaitingOcr(row,id,allowAlreadyRead=false) {
   const conflict=uncertainReading(row,id);
@@ -5877,7 +5943,12 @@ function openManualOcrVerification(row,id,allowAlreadyRead=false) {
   const {dialog,body,footer,status,show}=createManagementDialog('Verify manually: '+label,
     'Read the highlighted PDF area and enter what is printed. This verifies this field only; project checks still run.','manual-ocr-dialog');
   const value=el('input'); value.maxLength=4000; value.value=id==='history'?row.history?.revision??'':id==='sheetSize'?row.sheetSize?.printed?.code??'':valueOf(row,id);
-  const reviewer=el('input'); reviewer.maxLength=90; reviewer.value=manualOcrReviewer;
+  const chosen=selectedReviewer();
+  const reviewer=rosterDraft.members.length?el('select'):el('input');
+  if(rosterDraft.members.length)reviewer.append(new Option('Choose your name',''),...rosterDraft.members.map(member=>new Option(member.name,member.id)));
+  else {reviewer.maxLength=80;reviewer.value=chosen;}
+  if(rosterDraft.members.length)reviewer.value=localReviewer.selected(rosterDraft);
+  reviewer.disabled=Boolean(chosen);
   const blank=el('input');blank.type='checkbox';
   const blankLabel=el('label','', 'hint');
   blankLabel.append(blank,' Confirm the field is blank on the drawing');
@@ -5904,9 +5975,15 @@ function openManualOcrVerification(row,id,allowAlreadyRead=false) {
         if(!ok)return;
         dialog.close();refresh();message(label+' manually verified in the shared review. Drawing checks recalculated.');
       }else{
+        if(!selectedReviewer()){
+          if(rosterDraft.members.length)localReviewer.select(reviewer.value,rosterDraft);
+          else localReviewer.declare(reviewer.value,rosterDraft);
+        }
+        const actor=selectedReviewer();
+        if(!actor)throw new Error('Choose your reviewer name.');
         const record=verifyWaitingOcrField(row,id,{value:blank.checked?'':value.value,blank:blank.checked,
-          actor:reviewer.value,at:new Date().toISOString(),previousRevision:previous.value},{allowAlreadyRead:true});
-        manualOcrReviewer=record.actor;
+          actor,at:new Date().toISOString(),previousRevision:previous.value},{allowAlreadyRead:true});
+        paintReviewerIdentity();
         if (!rowAwaitingOcr(row)) progressRun?.manualOcrComplete?.(row);
         dialog.close();
         refresh();
@@ -5923,8 +6000,8 @@ function openManualOcrVerification(row,id,allowAlreadyRead=false) {
   body.append(canvas,field(id==='history'?'Latest printed revision':'Value read from PDF',value));
   if(id!=='sheetSize')body.append(blankLabel);
   if (id==='history') body.append(field('Previous printed revision (optional)',previous));
-  if(!sharedActive())body.append(field('Verified by (your name)',reviewer));
-  else body.append(el('p','Verification will be recorded under your selected reviewer name.','hint'));
+  if(chosen)body.append(el('p','Verified by: '+chosen,'hint'));
+  else if(!sharedActive())body.append(field('Verified by (your name)',reviewer));
   footer.append(action('Cancel',()=>dialog.close()),save);
   dialog.addEventListener('cancel',event=>{event.preventDefault();dialog.close();});
   dialog.addEventListener('close',()=>render?.cancel(),{once:true});
@@ -6015,7 +6092,7 @@ function quickDrawingCard(row, severity, deferWarnings) {
     if (reviewBusy() || !results.includes(row) || !sharedScope(row) || !sharedWriteAllowed(row) ||
       !documents.has(row.input.key) || row.error || rowAwaitingOcr(row) || row.confirmed || !row.template || openIssues(row).length) return;
     if (sharedActive()) { if (!(await sharedReview.write(sharedConfirmation(row, true)))) return; }
-    else row.confirmed = { at: new Date().toISOString(), issueKey: row.issueKey };
+    else {if(!requireReviewer())return;row.confirmed = { at: new Date().toISOString(), issueKey: row.issueKey,actor:selectedReviewer() };}
     refresh();
   }, { class: 'selection-action' });
   confirm.hidden = !!row.confirmed;
@@ -6111,7 +6188,8 @@ async function recordDecision(row, issue, outcome, reason) {
     if (!sharedWriteAllowed(row)) return false;
     return sharedReview.write(buildSharedDecision(row, issue, outcome, reason));
   }
-  saveDecision(row, issue, outcome, reason);
+  if(!requireReviewer())return false;
+  saveDecision(row, issue, outcome, reason,selectedReviewer());
   return true;
 }
 
@@ -6128,11 +6206,11 @@ const reviewControls = createReviewControls({
     setStep('files');
     message(`Retry ${entry.file} from Add PDFs, or record an explicit exclusion under Skipped drawings.`);
   },
-  save: saveDecision,
+  save: (row,issue,outcome,reason)=>{if(requireReviewer())saveDecision(row,issue,outcome,reason,selectedReviewer());},
   async saveBatch(entries, outcome, reason) {
     if(outcome==='approve'&&entries.some(({row,issue})=>uncertainReading(row,issue.field))){message('Verify each conflicting reading from its PDF before approving.');return false;}
     let saved=true;
-    if(!sharedActive())for(const {row,issue} of entries)saveDecision(row,issue,outcome,reason);
+    if(!sharedActive()){if(!requireReviewer())return false;for(const {row,issue} of entries)saveDecision(row,issue,outcome,reason,selectedReviewer());}
     else{if(!entries.every(({row})=>sharedWriteAllowed(row)))return false;saved=await sharedReview.writeMany(entries.map(({row,issue})=>buildSharedDecision(row,issue,outcome,reason)));}
     if(saved&&outcome==='reject'&&entries.some(({row,issue})=>currentCheck?.row===row&&currentCheck.key===issueKey(row,issue))){
       for(const {row,issue} of entries)visited.add(queueKey(row,issue));
@@ -6193,13 +6271,14 @@ function openCorrectionHistory(){
   footer.append(action('Close',()=>dialog.close()));show();
 }
 async function openCorrectedDrawings(){
+  if(rosterDraft.members.length&&!requireReviewer())return;
   if(busy||!results.length||sharedActive()&&!sharedReview.actor)return;
   if(sharedActive()&&!await sharedReview.sync({force:true}))return;
   if(!sharedActive())try{ensureDrawingChecksApplied(readRuleForm());}catch(error){showRuleBlocker(error,{focus:ui['apply-project-rules']});return;}
   const {dialog,body,footer,status,show,close}=createManagementDialog('Upload corrected drawings',
     'Replace PDFs within this submission. Only new files are extracted; previous approvals on the replaced drawings are cleared. Other drawings retain their results.','corrected-drawings-dialog');
   const picker=el('input');picker.type='file';picker.accept='.pdf,application/pdf';picker.multiple=true;picker.id='corrected-pdf-files';
-  const actor=el('input');actor.maxLength=90;actor.placeholder='Your name';actor.value=sharedActive()?sharedReview.actorName:'';actor.disabled=sharedActive();
+  const actor=el('input');actor.maxLength=90;actor.placeholder='Your name';actor.value=selectedReviewer();actor.disabled=sharedActive()||Boolean(actor.value);
   const note=el('input');note.maxLength=300;note.placeholder='e.g. Revised following QA comments';
   const table=el('div'),items=[];let running=false,committed=false;
   const choices=()=>results.filter(row=>row.input.pages===1);
@@ -6210,6 +6289,7 @@ async function openCorrectedDrawings(){
     if(running||!items.length)return;
     const ready=items.filter(item=>item.row&&labels.has(item.match.value));
     if(ready.length!==items.length||!actor.value.trim()){status.textContent='Confirm a target for every corrected PDF and enter the reviewer name.';return;}
+    if(!sharedActive()&&!selectedReviewer()&&!localReviewer.declare(actor.value,rosterDraft)){status.textContent='Use a valid reviewer name.';return;}
     if(new Set(ready.map(item=>labels.get(item.match.value).input.key)).size!==ready.length){status.textContent='Choose a different target for each PDF; two files target the same drawing.';return;}
     if(ready.some(item=>!results.includes(labels.get(item.match.value)))){status.textContent='The drawing set changed. Close and reopen this dialog.';return;}
     if(ready.some(item=>item.row.input.hash===labels.get(item.match.value).input.hash)){status.textContent='An updated PDF is identical to its current version. Remove it and choose a changed PDF.';return;}
@@ -6686,6 +6766,7 @@ function completionReasons(readiness=currentReadiness(), compare=currentRegister
   return reasons;
 }
 function openCompleteSubmission() {
+  if(rosterDraft.members.length&&!requireReviewer())return;
   if (busy || draftQaExporting || verifyingFinal || (sharedActive()&&!sharedReview.canManage)) return;
   if (!projectPin) {
     message('Open a published shared project before completing a submission. Use Export QA report for an unregistered draft.');
@@ -6694,8 +6775,8 @@ function openCompleteSubmission() {
   const {dialog,body,footer,status,show,close}=createManagementDialog('Complete submission',
     'Record QA completion centrally. This does not issue the drawings.','complete-submission-dialog');
   const reasons=completionReasons();
-  const actor=el('input');actor.maxLength=100;actor.value=sharedActive()?sharedReview.actorName:'';
-  actor.disabled=sharedActive();
+  const actor=el('input');actor.maxLength=100;actor.value=selectedReviewer();
+  actor.disabled=sharedActive()||Boolean(actor.value);
   const label=el('input');label.maxLength=100;label.placeholder='e.g. Structures · Stage 4 · QA 02';
   const purpose=el('input');purpose.maxLength=100;purpose.placeholder='e.g. For coordination';
   const local=el('input');local.type='file';local.accept='.xlsx,.csv';
@@ -6720,6 +6801,7 @@ function openCompleteSubmission() {
   const complete=action('Save QA completion',async()=>{
     if (busy) return;
     if (!actor.value.trim()||!label.value.trim()||!purpose.value.trim()) {status.textContent='Enter a submission name, purpose and reviewer.';return;}
+    if(!sharedActive()&&!selectedReviewer()&&!localReviewer.declare(actor.value,rosterDraft)){status.textContent='Use a valid reviewer name.';return;}
     busy=true; body.inert=true; close.disabled=complete.disabled=true; refresh();
     try {
       const connected=project ?? await openProject(await chooseProjectRoot('readwrite'));

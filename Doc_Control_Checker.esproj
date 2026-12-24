@@ -2,8 +2,8 @@
   <PropertyGroup>
     <ShouldRunNpmInstall>false</ShouldRunNpmInstall>
     <StartupCommand>npm run dev</StartupCommand>
-    <BuildCommand>npm run build</BuildCommand>
-    <BuildCommand Condition="'$(Configuration)' == 'Release'">npm run build:html</BuildCommand>
+    <BuildCommand>npm run build:html</BuildCommand>
+    <BuildCommand Condition="'$(Configuration)' == 'Release'">npm run publish:release</BuildCommand>
     <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
     <DefaultItemExcludes>$(DefaultItemExcludes);dist/**;release/**;public/engines/**</DefaultItemExcludes>
   </PropertyGroup>
@@ -35,7 +35,7 @@
     <Exec Command="npm ci --include=dev --no-audit --no-fund" EnvironmentVariables="PATH=$([MSBuild]::Escape($(NodeBuildPath)))" WorkingDirectory="$(MSBuildProjectDirectory)" />
     <Touch Files="$(MSBuildProjectDirectory)\node_modules\.hdr-desktop-restore" AlwaysCreate="true" />
   </Target>
-  <Target Name="CopyStandaloneHtmlToDesktop" AfterTargets="CoreCompile" Condition="'$(OS)' == 'Windows_NT' and '$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true' and '$(CopyHtmlToDesktop)' != 'false'">
+  <Target Name="CopyStandaloneHtmlToDesktop" AfterTargets="CoreCompile" Condition="'$(OS)' == 'Windows_NT' and '$(Configuration)' == 'Debug' and '$(DesignTimeBuild)' != 'true' and '$(CopyHtmlToDesktop)' != 'false'">
     <PropertyGroup>
       <StandaloneHtmlDesktop>$([System.Environment]::GetFolderPath(System.Environment+SpecialFolder.DesktopDirectory))</StandaloneHtmlDesktop>
     </PropertyGroup>

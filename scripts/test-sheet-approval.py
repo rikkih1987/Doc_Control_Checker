@@ -39,7 +39,7 @@ profile['rules']['drawingChecks']=[c for c in profile['rules']['drawingChecks'] 
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('DCW_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
     page=browser.new_page(viewport={'width':1500,'height':1000},accept_downloads=True)
-    page.on('dialog',lambda d:d.accept());errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+    page.on('dialog',lambda d:d.accept('Fixture reviewer') if d.type=='prompt' else d.accept());errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto((root/'release/DC_Wizard.html').as_uri())
     page.locator('#import-profile').set_input_files(dict(name='review.project.json',mimeType='application/json',buffer=json.dumps(profile).encode()))
     expect(page.locator('#profile-file')).to_contain_text('Riverside QA')
@@ -78,7 +78,7 @@ with sync_playwright() as p:
     meta.locator('.inspector-review-action').click()
     verification=page.locator('#manual-ocr-dialog');expect(verification.locator('canvas')).to_be_visible(timeout=12000)
     verification.get_by_label('Value read from PDF').fill('STRUCTURAL')
-    verification.get_by_label('Verified by (your name)').fill('Fixture reviewer')
+    expect(verification).to_contain_text('Verified by: Fixture reviewer')
     verification.get_by_role('button',name='Verify value').click()
     expect(verification).to_be_hidden()
     expect(meta).to_contain_text('Metadata · verified')

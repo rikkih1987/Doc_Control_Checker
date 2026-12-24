@@ -135,13 +135,13 @@ Use one PDF per drawing. Use the PDF page count → Is a single-sheet PDF check 
 # Track drawing progress
 See what the tool has done and what still needs attention.
 
-1. Read the dashboard counts: connected files, extracted sheets and OCR/graphics pending.
+1. Read the four progress rows: PDF loading, native text, OCR / graphics and drawing checks.
 2. Filter **Needs action** or **Skipped**. Use **View full list** for reasons and **Preview** for PDF evidence.
-3. Select **Review loaded drawings** to work on ready results. Retry skipped extraction or reconnect unreadable files after correcting them.
+3. Select **Review loaded drawings**. Switch back to Add PDFs at any time while processing continues.
 
-{img intake-dashboard|Drawing controls sit directly below Help. The right-hand dashboard tracks progress; Preview opens the PDF on demand.}
+{img intake-dashboard|Each row has its own icon, count and progress bar. Amber means attention is needed; blue means processing.}
 
-{img progress-details|1 Loaded, Extracted and Checked mean the process ran. 2 QA result says whether it passed.}
+{img progress-details|Loaded, Extracted and Checked describe processing. QA result says whether it passed.}
 
 > **If progress stalls:** Stop waiting for the browser or stop loading; use smaller selections. Connected drawings are kept. A skipped or unfinished drawing is not a QA pass.
 
@@ -150,45 +150,43 @@ Review native text results first; slower image-based work continues in the backg
 
 {flow PDF text first|Fast native readings|OCR and graphics|Only where needed|Complete|All required checks}
 
-1. Open Review as soon as results appear. **Prioritise OCR** moves a drawing or package up the waiting queue.
+1. Open Review as soon as results appear. Expand **Drawing progress** or return to Add PDFs. Use **Prioritise OCR** to move work up the queue.
 2. Under **Extraction performance**, start with the defaults: 6 text workers, 3 independent PDF parsers and 1 OCR worker. Try 2 OCR workers if helpful.
 3. For network files, try optional **Local disk staging**. Keep original PDFs accessible; clear staging when finished. Compare using **Download last run timings**. Staging is opt-in per session.
 
 {img ocr-workers|Performance settings: reuse nearby renders unless testing individual crops. The screenshot shows the two-worker OCR trial.}
 
-{img ocr-live|The live queue tells you what is still processing.}
+{img ocr-live|The summary shows each stage; expand Drawing progress for live counts and bars.}
 
 > **Important:** Partial results are useful for review, not sign-off. Key plans and north arrows run after native text. If stopped, retry unfinished extraction; old results cannot be approved as current.
 
 # Verify a field manually
 Read the printed value yourself if OCR is waiting, uncertain or has conflicting readings.
 
-1. Open the field in Review or Sheet review. Click **Verify manually**.
-2. Inspect the PDF crop, enter the value (or confirm it is genuinely blank) and record your name.
+1. Choose **Reviewing as** in Review. Open the field and click **Verify manually**.
+2. Inspect the PDF crop and enter the actual value. The selected reviewer is recorded automatically.
 3. Select **Verify value**. DC Wizard reruns the rule; pending OCR cannot overwrite your verified reading.
 
-{img reading-conflict|Read the PDF itself, not the value that happens to comply with the project rule.}
+{img named-verification|The verification uses the selected reviewer without asking for a name again.}
 
 {flow Read drawing|P01|Verify value|P01 recorded|Run rule|P03 required: fail}
 
 > **Manual verification is not approval.** A verified P01 still fails if P03 is required. Revision history also allows the previous printed revision to be recorded.
 
 # Review
-Use the register to work through thousands of drawings without opening every PDF.
+One drawing can have many findings. The register groups them together.
 
-1. Choose **Drawings** or **Issues**. Filter Blocking, Warnings, Waiting for OCR / graphics or Passed. Search or filter by package.
-2. Tick selected rows or leave them unticked to use the whole filtered list. Start **Quick review**. Exit it to change the locked filters.
-3. Inspect the expected value, actual value and PDF evidence. Correct, approve an exception or reject. **Mark drawing reviewed** when ready.
+1. Choose **Reviewing as** from the project team. For solo projects without a team, enter your name once.
+2. Choose **Issues by drawing** or **All drawings**. Expand a row for its individual checks; expand Issue categories to filter by check type.
+3. Set the coloured filters or search. Select rows or use the filtered list, then **Quick review** to work through the current scope.
 
-{status Blocking|red|Warning|amber|Passed|green|Waiting|blue}
+{img reviewer-identity|The selected name is recorded on verification, decisions and reviewed drawings.}
 
-{img review-filter-empty|1 Check the active filters and count. 2 Clear search only or Show all drawings.}
+{img review-grouped|A-001 has three individual findings within one drawing group. Expand or collapse its row.}
 
-{img review-status|Ticks and outlines identify the selected filters.}
+{img review-filter-empty|Active filters and counts explain why a list might be empty. Clear filters to restore the view.}
 
-{img review-signoff|Drawing checks and register comparison are separate. Check readiness before completing the submission.}
-
-> **Batch action:** Review all similar previews equivalent issues before you act. Skip open warnings leaves them unchanged. Use Issues for individual checks and Drawings for whole sheets.
+> **Batch action:** Select matching issues or expand Selection actions. Review all similar previews equivalent findings. Skip open warnings leaves them unchanged.
 
 # Sheet review and field results
 The PDF remains visible while you review its individual fields.

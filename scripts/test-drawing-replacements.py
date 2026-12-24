@@ -79,7 +79,7 @@ with sync_playwright() as p:
         page.locator('#upload-corrected-review').click()
         dlg=page.locator('#corrected-drawings-dialog')
         expect(dlg).to_be_visible()
-        if solo:dlg.get_by_label('Reviewed by').fill('Alex Morgan')
+        if solo:expect(dlg.get_by_label('Reviewed by')).to_have_value('Alex Morgan')
         dlg.locator('#corrected-pdf-files').set_input_files(new_pdf)
         expect(dlg.get_by_role('button',name='Replace & recheck')).to_be_enabled(timeout=30000)
         assert 'A-001' in dlg.get_by_label('Replace existing drawing').input_value()
@@ -99,7 +99,8 @@ with sync_playwright() as p:
     page.locator('#scan').click()
     expect(page.locator('#results-summary')).to_contain_text('2 sheets',timeout=30000)
     expect(page.locator('#review-in-progress')).to_be_hidden(timeout=30000)
-    page.get_by_role('button',name='Drawings',exact=True).click()
+    page.locator('#reviewer-identity-select').select_option(label='Alex Morgan')
+    page.get_by_role('button',name='All drawings',exact=True).click()
     page.locator('#review-drawings-pane').get_by_role('checkbox',name='Select A-002 page 1',exact=True).check()
     page.locator('#bulk-confirm').click()
     before=backup(page)
@@ -113,9 +114,10 @@ with sync_playwright() as p:
     assert after['replacementHistory'][0]['previous']['revision']=='P02'
     # Share the same submission; the second reviewer can replace a previously
     # reviewed drawing without changing the first reviewer's other decisions.
-    page.get_by_role('button',name='Drawings',exact=True).click()
+    page.get_by_role('button',name='All drawings',exact=True).click()
     page.locator('#review-drawings-pane').get_by_role('checkbox',name='Select A-001 page 1',exact=True).check()
     page.locator('#bulk-confirm').click()
+    page.locator('.shared-review-menu summary').click()
     page.get_by_role('button',name='Share this review',exact=True).click()
     controls=page.locator('#shared-review-tools')
     controls.get_by_role('combobox',name='Publishing as',exact=True).select_option(label='Alex Morgan')

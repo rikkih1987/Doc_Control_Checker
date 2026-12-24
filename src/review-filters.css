@@ -212,3 +212,69 @@
 .field-qa-legend [data-legend=warning] { background:#fff3d3;color:#79510d; }
 .field-qa-legend [data-legend=blocking] { background:#f9dfe3;color:#902937; }
 .field-qa-legend [data-legend=pending] { background:#e9f2fd;color:#245485; }
+
+
+/* Drawing-first issue register: categories filter the list, not its identity. */
+.results .review-counts { gap:.35rem; margin:.3rem 0; }
+.results .review-counts button { flex:1 1 auto; border-width:1px; min-height:2.25rem; font-weight:700; padding:.32rem .5rem; }
+.results .review-counts button[data-kind=blocking] { background:var(--review-bad-bg); color:var(--review-bad); }
+.results .review-counts button[data-kind=warning] { background:var(--review-warn-bg); color:var(--review-warn); }
+.results .review-counts button[data-kind=pending] { background:var(--review-wait-bg); color:var(--review-wait); }
+.results .review-counts button[data-kind=pass] { background:var(--review-good-bg); color:var(--review-good); }
+.results .review-counts button[data-kind=skipped] { background:var(--review-muted-bg); color:var(--review-muted); }
+.results .review-counts button[aria-pressed=true] { outline:2px solid currentColor; outline-offset:-2px; box-shadow:none; }
+.results .review-counts button[aria-pressed=true][data-kind=blocking] { background:var(--review-bad-bg); color:var(--review-bad); border-color:var(--review-bad); }
+.results .review-counts button[aria-pressed=true][data-kind=warning] { background:var(--review-warn-bg); color:var(--review-warn); border-color:var(--review-warn); }
+.results .review-counts button[aria-pressed=true][data-kind=pending] { background:var(--review-wait-bg); color:var(--review-wait); border-color:var(--review-wait); }
+.results .review-counts button[aria-pressed=true][data-kind=pass] { background:var(--review-good-bg); color:var(--review-good); border-color:var(--review-good); }
+.results .review-modes { gap:.35rem; padding-bottom:.25rem; margin-bottom:.3rem; align-items:center; }
+.results .review-quick-primary { background:#006456; color:white; border-color:#006456; font-weight:700; margin-left:auto; }
+.results .review-tools { gap:.35rem; margin:.4rem 0; }
+.results .review-tools label { font-size:.73rem; }
+.results .review-tools select { max-width:9rem; }
+.results .review-inbox { display:grid; grid-template-columns:minmax(0,1fr); gap:.4rem; }
+.review-category-sidebar { margin:.2rem 0; border:1px solid #d4dfdc; border-radius:.4rem; padding:.25rem .45rem; background:#f6faf8; min-width:0; }
+.review-category-sidebar summary { font-weight:650; font-size:.8rem; cursor:pointer; }
+.review-category-body label { display:grid; font-size:.72rem; margin:.35rem 0; }
+.results .review-inbox.categories-open {grid-template-columns:minmax(8.2rem,.55fr) minmax(0,1.45fr);align-items:start;}
+#review-groups { max-height:45vh; }
+#review-groups button {padding:.28rem .4rem;font-size:.74rem;}
+@media(max-width:700px) {.results .review-inbox.categories-open {grid-template-columns:minmax(0,1fr);} }
+.review-drawing-group-heading {display:flex; align-items:center; gap:.25rem; min-width:0;}
+.review-drawing-group-heading button {min-width:0;}
+.review-drawing-group-heading .review-issue-title {overflow-wrap:anywhere;}
+.review-drawing-expand {padding:.14rem .4rem;flex:none;font-weight:700;}
+.review-drawing-group-counts {display:flex; gap:.18rem; flex-wrap:wrap; margin:.12rem 0 0 1.6rem;}
+.review-layout-hint {font-size:.72rem;color:#79510d;margin:.12rem 0 0 1.6rem;}
+#review-issue-rows .review-drawing-finding-group td {padding:.28rem .35rem;background:#f5faf7;vertical-align:middle;}
+#review-issue-rows .review-nested-finding td {padding:.25rem .35rem;background:#fafcfb;vertical-align:middle;}
+#review-issue-rows .review-nested-finding td:nth-child(2) {padding-inline-start:1.9rem;}
+#review-issue-rows .review-nested-finding .review-issue-title {font-size:.74rem;}
+#review-issue-rows .review-nested-finding .review-issue-detail {font-size:.72rem;line-height:1.2;margin-top:.15rem;}
+#review-issue-rows .review-single-finding td {padding:.35rem .4rem;}
+#review-issue-rows .review-single-finding .review-issue-detail {font-size:.78rem;}
+.review-action-menu {position:relative;display:inline-block;font-size:.8rem;}
+.review-action-menu summary {cursor:pointer;white-space:nowrap;border:1px solid #b7c5c5;border-radius:5px;padding:.34rem .5rem;background:#fff;font-weight:650;}
+.review-menu-body {display:grid;min-width:11rem;gap:.25rem;padding:.35rem;background:white;border:1px solid #afc8be;border-radius:5px;box-shadow:0 5px 12px #17313118;position:absolute;z-index:9;right:0;top:100%;}
+.review-action-menu:not([open]) .review-menu-body {display:none;}
+.review-menu-body button {text-align:left;}
+.results .review-bulk {border:0;padding:.3rem 0;gap:.35rem;}
+.results #shared-review-tools .actions {gap:.3rem;}
+.results #shared-review-tools .actions > button {font-size:.75rem; padding:.3rem .5rem;}
+.results #shared-review-tools .actions > strong {font-size:.8rem;}
+.results .review-modes #review-issues-tab[aria-pressed=true],
+.results .review-modes #review-drawings-tab[aria-pressed=true] {background:#006456;color:#fff;border-color:#006456;}
+/* Rejected groups retain a visible light-red background independent of expansion. */
+#review-issue-rows .review-drawing-finding-group.qa-rejected > td,
+#review-issue-rows .review-nested-finding.qa-rejected > td {background:#fce8eb;}
+.review-count-caption {display:block; font-weight:500; font-size:.67rem; line-height:1.2; margin-top:.12rem;}
+.review-more-filters {position:relative; font-size:.76rem;}
+.review-more-filters summary {border:1px solid #b7c5c5;border-radius:5px;padding:.36rem .5rem;background:white;cursor:pointer;font-weight:650;}
+.review-more-filter-body {position:absolute;right:0;top:100%;z-index:10;min-width:12rem;display:grid;gap:.3rem;padding:.45rem;background:#fff;border:1px solid #c2d5cf;border-radius:.4rem;box-shadow:0 5px 12px #17313118;}
+.review-more-filter-body select {max-width:none!important;}
+.shared-review-menu .review-menu-body {right:auto;left:0;}
+.results .review-counts {align-items:stretch;}
+.results .review-counts button[data-kind]:not([data-kind=all])::after {display:none;}
+.results .review-inbox:not(:has(.review-category-sidebar[open])) {grid-template-columns:minmax(0,1fr);}
+.results .review-inbox:has(.review-category-sidebar[open]) {grid-template-columns:minmax(8.2rem,.55fr) minmax(0,1.45fr);}
+@media(max-width:700px) {.results .review-inbox:has(.review-category-sidebar[open]) {grid-template-columns:minmax(0,1fr);} }

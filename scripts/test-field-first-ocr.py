@@ -75,7 +75,7 @@ with sync_playwright() as p:
     expect(page.locator('#review-counts [data-kind=blocking]')).to_contain_text('0')
     page.evaluate('window.finishOcr()')
     expect(page.locator('#review-in-progress')).to_be_hidden(timeout=50000)
-    page.get_by_role('button',name='Drawings',exact=True).click()
+    page.get_by_role('button',name='All drawings',exact=True).click()
     expect(page.locator('#result-rows')).to_contain_text('A-0001')
     expect(page.locator('#result-rows')).not_to_contain_text('BAD-1001')
     expect(page.locator('#result-rows')).to_contain_text('GROUND FLOOR',ignore_case=True)

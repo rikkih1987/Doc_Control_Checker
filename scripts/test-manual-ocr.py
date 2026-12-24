@@ -79,7 +79,7 @@ with sync_playwright() as p:
     expect(page.locator('#review-counts [data-kind=blocking]')).to_contain_text('1')
     expect(page.get_by_text('A value is required.',exact=False)).to_have_count(0)
     expect(page.locator('#drawing-run-checklist')).to_contain_text('2 waiting')
-    expect(page.locator('#review-processing-detail')).to_contain_text('2 waiting')
+    expect(page.locator('#drawing-run-stages [data-process=ocr]')).to_contain_text('2 waiting')
     with page.expect_download() as draft:
         page.locator('#export-qa-report').click()
     import re
@@ -88,7 +88,7 @@ with sync_playwright() as p:
     assert payload['coverage']['incomplete'] and payload['coverage']['pending'] > 0
     expect(page.locator('#review-in-progress')).to_be_visible()
 
-    page.get_by_role('button',name='Drawings',exact=True).click()
+    page.get_by_role('button',name='All drawings',exact=True).click()
     grid=page.locator('#result-rows')
     def verify(number, value, capture=False, field_name=None):
         drawing=grid.locator('tr.drawing-summary').filter(has_text=number)
@@ -100,7 +100,10 @@ with sync_playwright() as p:
         dlg=page.locator('#manual-ocr-dialog')
         expect(dlg.locator('canvas')).to_be_visible(timeout=12000)
         dlg.get_by_label('Value read from PDF').fill(value)
-        dlg.get_by_label('Verified by (your name)').fill('QA fixture reviewer')
+        if dlg.get_by_label('Verified by (your name)').count():
+            dlg.get_by_label('Verified by (your name)').fill('QA fixture reviewer')
+        else:
+            expect(dlg).to_contain_text('Verified by: QA fixture reviewer')
         if capture and os.environ.get('DCW_GUIDE_WORK'):
             images=Path(os.environ['DCW_GUIDE_WORK'])/'img'
             images.mkdir(parents=True,exist_ok=True)

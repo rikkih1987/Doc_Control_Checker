@@ -833,3 +833,53 @@ button.drawing-run-badge { background:#fceced; color:#922a3a; }
 #check-review.check-approved { background:#eaf6ef;border-left:3px solid #217357; }
 .inspection-checks li[data-decision=accepted] button { color:#146049;background:#e7f5ed;border-color:#b9dec9; }
 .inspection-accepted { color:#146049;font-weight:650; }
+
+/* Independent drawing-processing stages: file counts, sheet counts and QA
+   evaluation remain separate. Review defaults to a compact expandable strip. */
+.drawing-run-stage[data-stage=active],.drawing-run-chip[data-stage=active]{--progress-tone:#21628e;--progress-fill:#e5f0fa}
+.drawing-run-stage[data-stage=attention],.drawing-run-chip[data-stage=attention]{--progress-tone:#86570d;--progress-fill:#fff2d8}
+.drawing-run-chip[data-stage=done]{--progress-tone:#146049;--progress-fill:#e7f5ed}
+.drawing-run-chip[data-stage=failed]{--progress-tone:#9b2d3d;--progress-fill:#fceced}
+.drawing-run-chip[data-stage=waiting]{--progress-tone:#475c65;--progress-fill:#edf2f3}
+#drawing-run-stages,#intake-progress-mount #drawing-run-stages{display:block}
+#drawing-run-stages .drawing-run-stage,#intake-progress-mount #drawing-run-stages .drawing-run-stage{
+ display:grid;grid-template-columns:1.55rem minmax(0,1fr) minmax(6rem,24%) 9.2rem;
+ align-items:center;gap:.45rem;padding:.42rem 0;border:0;border-bottom:1px solid var(--border);border-radius:0
+}
+#drawing-run-stages .drawing-run-stage:last-child{border-bottom:0}
+#drawing-run-stages .drawing-run-stage .drawing-run-badge,#intake-progress-mount #drawing-run-stages .drawing-run-stage .drawing-run-badge{
+ grid-column:auto;justify-self:end;font-size:.72rem;white-space:normal;text-align:center
+}
+.drawing-run-meter{display:grid;gap:.1rem;min-width:0}
+.drawing-run-meter progress{height:.45rem;width:100%;accent-color:var(--progress-tone)}
+.drawing-run-meter .hint{font-size:.68rem}
+.drawing-run-copy{min-width:0}
+.drawing-run-copy strong{font-size:.85rem}
+.drawing-run-copy p{font-size:.73rem}
+.drawing-run-note{font-size:.77rem;margin:.3rem 0 .55rem}
+.drawing-run-strip{display:none}
+.drawing-run-checklist[data-mode=compact]:not([open]) .drawing-run-strip{
+ display:inline-flex;flex-wrap:wrap;gap:.35rem;vertical-align:middle;margin:.3rem .2rem
+}
+.drawing-run-chip{display:inline-block;color:var(--progress-tone);background:var(--progress-fill);
+ border-radius:.35rem;padding:.25rem .4rem;font-size:.74rem;font-weight:700}
+body:has(#drawing-run-checklist:not([hidden])) .feedback #status[data-processing-summary=true],
+body:has(#drawing-run-checklist:not([hidden])) .feedback #progress:not([hidden]){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:1100px){
+ #intake-progress-mount #drawing-run-stages .drawing-run-stage{
+ grid-template-columns:1.55rem minmax(0,1fr) minmax(5.2rem,25%);
+ }
+ #intake-progress-mount #drawing-run-stages .drawing-run-stage .drawing-run-badge{grid-column:2 / -1;justify-self:start}
+}
+@media(max-width:640px){
+ #drawing-run-stages .drawing-run-stage,#intake-progress-mount #drawing-run-stages .drawing-run-stage{
+ grid-template-columns:1.55rem minmax(0,1fr);gap:.3rem
+ }
+ #drawing-run-stages .drawing-run-meter,#drawing-run-stages .drawing-run-stage .drawing-run-badge{
+ grid-column:2;justify-self:stretch
+ }
+}
+#review-in-progress .drawing-run-checklist{margin:0;padding:.35rem .45rem;border:0;background:transparent;flex:1 0 100%}
+#review-in-progress .drawing-run-checklist summary{font-size:.82rem}
+#review-in-progress .review-processing-copy .review-badge{display:none}
+#review-in-progress .review-processing-copy{font-size:.74rem}
