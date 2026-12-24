@@ -13,6 +13,7 @@ import { uniqueExtractionQueue, reviewFresh, interruptedReExtraction } from './r
 import { profilePreflight, setupFieldReadiness } from './profile-preflight.js';
 import { openLayoutRecognition, openProfilePreflight } from './layout-recognition-controls.js';
 import { captureQaEvidence, exportQaReport } from './qa-report-export.js';
+import { makeQaEmailDraft, qaMailto } from './qa-email-draft.js';
 import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
 import { drawingProgressItems, progressPageKey } from './drawing-progress.js';
@@ -1092,12 +1093,12 @@ function openSkippedManualQueue(start){
   if(!queue.length)return;
   const {dialog,body,footer,status,show}=createManagementDialog('Manually verify skipped drawings',
     'Read the actual PDF and verify each missing field. Existing extracted values stay unchanged. Normal project checks run after you save.','manual-skipped-dialog');
-  let index=Math.max(0,queue.indexOf(start)),generation=0,render,lease,page;
+  let index=Math.max(0,queue.indexOf(start)),generation=0,render,lease,page,originalUrl;
   const reviewer=rosterDraft.members.length?el('select'):el('input');
   if(rosterDraft.members.length){reviewer.append(new Option('Choose your name',''),...rosterDraft.members.map(member=>new Option(member.name,member.id)));reviewer.value=localReviewer.selected(rosterDraft);}
   else{reviewer.maxLength=80;reviewer.value=selectedReviewer();}
   reviewer.disabled=Boolean(selectedReviewer());
-  const cleanup=()=>{generation++;render?.cancel();render=undefined;lease?.release();lease=undefined;page=undefined;};
+  const cleanup=()=>{generation++;render?.cancel();render=undefined;lease?.release();lease=undefined;page=undefined;if(originalUrl){const url=originalUrl;originalUrl=undefined;setTimeout(()=>URL.revokeObjectURL(url),600000);}};
   const cancel=()=>dialog.close();
   dialog.addEventListener('cancel',event=>{event.preventDefault();cancel();});
   dialog.addEventListener('close',cleanup,{once:true});
@@ -1121,19 +1122,22 @@ function openSkippedManualQueue(start){
     const editor=el('div','','manual-skipped-editor'),preview=el('canvas','','manual-ocr-crop');
     preview.hidden=true;preview.setAttribute('aria-label','Original PDF evidence');
     const previewInfo=el('p','Opening PDF page…','hint');
-    const originalCheck=el('input');originalCheck.type='checkbox';
-    const originalLabel=el('label','','hint');originalLabel.append(originalCheck,' I have inspected the original PDF for this drawing (including all fields entered below).');
-    const open=action('Open original PDF',()=>{
-      const url=URL.createObjectURL(entry.file);
-      window.open(url+'#page='+row.number,'_blank','noopener');setTimeout(()=>URL.revokeObjectURL(url),600000);
-    });
-    const viewer=el('div','','manual-skipped-viewer');viewer.append(open,previewInfo,preview,originalLabel);
+    // Use a real, synchronous link rather than window.open; a local file can
+    // arrive without a MIME type. Expose a download even if a browser's native
+    // PDF viewer or popup policy prevents opening a new tab.
+    const pdfUrl=originalUrl=URL.createObjectURL(entry.file.type==='application/pdf'?entry.file:entry.file.slice(0,entry.file.size,'application/pdf'));
+    const open=el('a','Open original PDF','manual-pdf-link');
+    open.href=pdfUrl+'#page='+row.number;open.target='_blank';open.rel='noopener noreferrer';
+    const downloadOriginal=el('a','Download original PDF','manual-pdf-link');
+    downloadOriginal.href=pdfUrl;downloadOriginal.download=row.input.name||entry.file.name||'original.pdf';
+    const pdfActions=el('div','','manual-pdf-actions');pdfActions.append(open,downloadOriginal);
+    const viewer=el('div','','manual-skipped-viewer');viewer.append(pdfActions,previewInfo,preview);
     const columns=el('div','','manual-skipped-columns');columns.append(viewer,editor);
     body.append(field('Verified by',reviewer),field('Title block layout',layoutChoice),columns);
     let size=row.sheetSize?.pdf,fields=[],layout,checked=false;
     const save=action('Verify & next drawing',()=>{
       try{
-        if(!checked||!originalCheck.checked||busy||sharedActive()||!results.includes(row)||documents.get(row.input.key)!==entry)throw new Error('Inspect the original connected PDF before saving.');
+        if(!checked||busy||sharedActive()||!results.includes(row)||documents.get(row.input.key)!==entry)throw new Error('Inspect the original connected PDF before saving.');
         const responses=Object.fromEntries(fields.map(({id,input,blank,confirm,previous})=>[id,{
           value:blank?.checked?'':input.value,blank:!!blank?.checked,confirmed:confirm.checked,previousRevision:previous?.value
         }]));
@@ -1149,9 +1153,9 @@ function openSkippedManualQueue(start){
         if(following>=0){index=following;draw();}else{dialog.close();}
       }catch(error){status.textContent=error.message;}
     },'primary');
-    footer.append(save);
-    function update(){save.disabled=!checked||!size||!layout||!reviewer.value.trim()||!fields.length||!originalCheck.checked||fields.some(f=>!f.confirm.checked||(!f.blank?.checked&&!f.input.value.trim()));}
-    originalCheck.addEventListener('change',update);reviewer.oninput=update;reviewer.onchange=update;
+    footer.append(el('p','Verify confirms you inspected the original PDF and checked every field entered.','hint manual-verify-attestation'),save);
+    function update(){save.disabled=!checked||!size||!layout||!reviewer.value.trim()||!fields.length||fields.some(f=>!f.confirm.checked||(!f.blank?.checked&&!f.input.value.trim()));}
+    reviewer.oninput=update;reviewer.onchange=update;
     function viewBox(box){
       if(!page||!box)return;
       render?.cancel();const task=renderRegionPreview(page,preview,box,1600);render=task;
@@ -1160,7 +1164,7 @@ function openSkippedManualQueue(start){
     }
     function buildFields(){
       layout=layoutChoice.value===''?null:candidates[Number(layoutChoice.value)];
-      editor.replaceChildren();fields=[];originalCheck.checked=false;
+      editor.replaceChildren();fields=[];
       if(!layout){editor.append(el('p','Choose the correct layout before verifying fields.','hint'));update();return;}
       for(const id of skippedManualFields(row,layout)){
         const label=id==='history'?'Latest revision history':id==='sheetSize'?'Printed sheet size':presenceFields.find(f=>f.id===id)?.label??reviewFields(layout).find(f=>f.id===id)?.label??id;
@@ -5065,12 +5069,12 @@ ui['export-qa-report'].addEventListener('click', () => {
   const filename=el('input');filename.id='qa-export-filename';filename.maxLength=100;
   filename.value=sharedActive()?'draft-drawing-qa-report':'drawing-qa-report';
   const emailSection=el('details','','section-card');
-  const recipient=el('input');recipient.placeholder='Optional recipient email';recipient.type='email';recipient.maxLength=250;
-  const subject=el('input');subject.value='Drawing QA report · '+(profileName||'Drawing submission');subject.maxLength=180;
-  const bodyText=el('textarea');bodyText.rows=4;bodyText.value='Please find attached the drawing QA report. Use the drawing register and Failed filter to review the outstanding drawing checks.';
+  const recipient=el('input');recipient.id='qa-email-to';recipient.placeholder='Optional recipient email';recipient.type='email';recipient.maxLength=250;
+  const subject=el('input');subject.id='qa-email-subject';subject.value='Drawing QA report · '+(profileName||'Drawing submission');subject.maxLength=180;
+  const bodyText=el('textarea');bodyText.id='qa-email-body';bodyText.rows=4;bodyText.value='Please find attached the drawing QA report. Use the drawing register and Failed filter to review the outstanding drawing checks.';
   bodyText.maxLength=1500;
   emailSection.append(el('summary','Email draft (optional)'),field('To',recipient),field('Subject',subject),field('Message',bodyText),
-    el('p','DC Wizard saves the report and opens your default email application. Attach the downloaded HTML yourself if your email application cannot attach it automatically. Nothing is sent without you.','hint'));
+    el('p','DC Wizard saves the report and prepares an unsent .eml draft with the HTML attached. Open it in your mail application and check the details before sending. Nothing is sent automatically.','hint'));
   body.append(field('Report filename',filename),field('Screenshot evidence',evidence),el('p','The screenshot setting only changes the included images, not QA outcomes, coverage or audit history.','hint'),emailSection);
   const progress=el('progress');progress.hidden=true;progress.setAttribute('aria-label','Report evidence progress');body.append(progress);
   let working=false;
@@ -5089,16 +5093,23 @@ ui['export-qa-report'].addEventListener('click', () => {
     setWorking(true);draftQaExporting=true;if(!duringProcessing)busy=true;updateExportControls();
     status.textContent='Preparing QA report…';
     try {
-      const result=await downloadQaSnapshot(false,undefined,undefined,duringProcessing,{evidenceMode:evidence.value,filename:name,
+      let reportHtml;
+      const saveReport=email?html=>{reportHtml=html;download(name+'.html',html,'text/html;charset=utf-8');}:undefined;
+      const result=await downloadQaSnapshot(false,saveReport,undefined,duringProcessing,{evidenceMode:evidence.value,filename:name,
         progress(done,total){progress.hidden=!total;progress.max=Math.max(total,1);progress.value=done;status.textContent=total?'Preparing evidence · '+done+' of '+total+' crops':'Preparing report…';}});
       if(email){
-        // An offline HTML app cannot silently attach files to or send through
-        // a desktop mail client. Leave the user a deliberate mailto handoff.
-        const target=recipient.value.trim().replace(/[\r\n]/g,'');
-        const text=bodyText.value+'\n\nAttach the downloaded file: '+name+'.html';
-        const link=el('a','Open email draft','primary');
-        link.id='qa-export-mail-draft';link.href='mailto:'+encodeURIComponent(target)+'?subject='+encodeURIComponent(subject.value)+'&body='+encodeURIComponent(text);
-        body.replaceChildren(el('p','✓ Report saved · '+result.drawings+' drawings · '+result.images+' screenshots.'),el('p','Attach '+name+'.html to the email draft. No email has been sent.','hint'),link);
+        const draft={to:recipient.value.trim(),subject:subject.value,body:bodyText.value,filename:name+'.html',html:reportHtml};
+        const draftButton=action('Download email draft (.eml)',()=>{
+          try{download(name+'.eml',makeQaEmailDraft(draft),'message/rfc822');status.textContent='Email draft downloaded with the QA report attached. Open it in your mail application.';}
+          catch(error){status.textContent=error.message;}
+        },'primary');
+        draftButton.id='qa-export-email-file';
+        const fallback=el('a','Open email without attachment (fallback)','manual-pdf-link');
+        fallback.id='qa-export-mail-draft';fallback.href=qaMailto({...draft,body:draft.body+'\n\nAttach the downloaded file: '+draft.filename});
+        body.replaceChildren(el('p','✓ Report saved · '+result.drawings+' drawings · '+result.images+' screenshots.'),
+          el('p','To: '+(draft.to||'Not specified')),el('p','Subject: '+draft.subject),
+          el('p','Attachment: '+draft.filename),draftButton,
+          el('p','Open the downloaded .eml in your mail application. If it cannot open editable drafts, use the fallback and attach the HTML manually. No email has been sent.','hint'),fallback);
         footer.replaceChildren(action('Close',()=>dialog.close()));
         status.textContent='Ready to prepare email.';
       }else dialog.close();
@@ -6490,9 +6501,13 @@ function quickDrawingCard(row, severity, deferWarnings) {
   const connected = documents.has(row.input.key) && !row.error;
   card.append(cell('strong', valueOf(row, 'number') || row.input.name),
     cell('p', `${row.input.name} · Page ${row.number} · ${issues.length} open checks`, 'hint'));
+  if(!row.template && row.templateWarning){
+    card.append(cell('p','Assign the title block layout before reviewing extracted fields. The dependent checks remain unresolved.','check-mapping-note'));
+    if(connected&&!sharedActive())card.append(button('Assign layout in sheet review',()=>setStep('sheet'),{class:'primary'}));
+  }
   const checks = issues.filter(issue => {
     const kind = issue.blocking === false ? 'warning' : 'blocking';
-    return (!severity.length || severity.includes(kind)) && isQuickReviewCandidate({ row, severity: kind, state: decisionFor(row, issue)?.outcome ?? 'open' }, deferWarnings);
+    return (!severity.length || severity.includes(kind)) && isQuickReviewCandidate({ row, issue, severity: kind, state: decisionFor(row, issue)?.outcome ?? 'open' }, deferWarnings);
   });
   if (checks.length) {
     const list = cell('ul', '', 'inspection-checks');
@@ -6634,11 +6649,13 @@ const reviewControls = createReviewControls({
   save: (row,issue,outcome,reason)=>{if(requireReviewer())saveDecision(row,issue,outcome,reason,selectedReviewer());},
   configureBatchReviewer: configureDecisionReviewer,
   async saveBatch(entries, outcome, reason) {
-    if(outcome==='approve'&&entries.some(({row,issue})=>uncertainReading(row,issue.field)))throw new Error('Verify each conflicting reading from its PDF before approving.');
+    if(outcome==='ignore'&&entries.some(entry=>entry.severity!=='warning'||entry.state!=='open'))throw new Error('Only open warnings can be ignored in bulk.');
+    if(['approve','ignore'].includes(outcome)&&entries.some(({row,issue})=>uncertainReading(row,issue.field)))throw new Error('Verify conflicting PDF readings before accepting or ignoring those findings. Deselect them to process other open warnings.');
+    if(['approve','ignore'].includes(outcome)&&entries.some(({row})=>!row.template&&row.templateWarning))throw new Error('Assign missing title block layouts before accepting dependent findings.');
     let saved=true;
     if(!sharedActive()){if(!selectedReviewer())throw new Error('Choose your reviewer name before applying decisions.');for(const {row,issue} of entries)saveDecision(row,issue,outcome,reason,selectedReviewer());}
     else{if(!entries.every(({row})=>sharedWriteAllowed(row)))throw new Error('Your review scope changed. Cancel and preview the current selection again.');saved=await sharedReview.writeMany(entries.map(({row,issue})=>buildSharedDecision(row,issue,outcome,reason)));if(!saved)throw new Error(sharedReview.lastError||'The shared review could not confirm the decisions. Refresh the shared review and check for conflicts.');}
-    if(saved&&outcome==='reject'&&entries.some(({row,issue})=>currentCheck?.row===row&&currentCheck.key===issueKey(row,issue))){
+    if(saved&&['reject','approve','ignore'].includes(outcome)&&entries.some(({row,issue})=>currentCheck?.row===row&&currentCheck.key===issueKey(row,issue))){
       for(const {row,issue} of entries)visited.add(queueKey(row,issue));
       if(quick&&reviewControls.mode==='quick')moveReviewQueue();else resetQuickCheck();
     }
@@ -6917,6 +6934,7 @@ function drawCheckReview(keepDraft = false) {
     reviewError.hidden=true;
     try{decisionReviewer();return true;}catch(error){reviewError.textContent=error.message;reviewError.hidden=false;return false;}
   }
+  const missingLayout = !row.template && !!row.templateWarning;
   const approve = button('Approve exception', () => decide('approve'), {
     'data-help': 'Record approval. A blocking exception requires a reason.',
   });
@@ -6982,7 +7000,7 @@ function drawCheckReview(keepDraft = false) {
     else if(outcome==='approve'&&step==='sheet')message('Exception approved. Check closed; click its badge to view the decision.');
   }
   function update() {
-    approve.disabled = reviewBusy() || !actionable || uncertainReading(row,issue.field) || (issue.blocking !== false && !reason.value.trim());
+    approve.disabled = reviewBusy() || !actionable || missingLayout || uncertainReading(row,issue.field) || (issue.blocking !== false && !reason.value.trim());
     reject.disabled = reviewBusy() || !actionable;
     returnForReview.disabled=reviewBusy()||!actionable||!reason.value.trim();
     reopen.disabled = reviewBusy() || !actionable;
@@ -6995,8 +7013,9 @@ function drawCheckReview(keepDraft = false) {
       currentCheck = undefined;
       quick = false;
       setStep('sheet');
-    }));
+    }, {class:'primary'}));
   }
+  actions.classList.add('check-review-actions');
   actions.append(...(row.error ? [retrySheet] : [approve, reject, ...(sharedActive()?[returnForReview]:[]), ...(step==='sheet'?[]:[similar])]), ...(decision && !row.error ? [reopen] : []), ...(quick && reviewControls.mode === 'quick' ? [next] : []), close);
   const layoutEvidence=issue.group==='Title block layout'?recognitionEvidencePanel(row):null;
   const verifyConflict=uncertainReading(row,issue.field)?waitingOcrAction(row,issue.field):null;
@@ -7006,6 +7025,7 @@ function drawCheckReview(keepDraft = false) {
     ...(rejected?[cell('p','This check is closed as rejected and the drawing remains failed. Clear the decision to review it again, or upload a corrected PDF.','check-rejection-detail')]:[]),
     ...(!connected ? [cell('p', 'Reconnect the PDF before recording a check decision.', 'hint')] : []),
     ...(layoutEvidence ? [layoutEvidence] : []),
+    ...(missingLayout?[cell('p','Assign the title block layout before assessing dependent drawing checks.','check-mapping-note')]:[]),
     references, ...(verifyConflict?[verifyConflict]:[]), ...(actionable && field && !uncertainReading(row,issue.field) ? [correction, correct] : []), ...(row.error ? [] : [label,reviewIdentity,reviewError]), actions);
 }
 function parseProjectReferenceLink(link) {

@@ -116,11 +116,27 @@ with TemporaryDirectory() as folder,sync_playwright() as p:
     app.locator('#export-qa-report').click()
     app.locator('#qa-export-evidence').select_option('none')
     app.locator('#qa-export-filename').fill('quick-report')
+    app.locator('#qa-export-dialog summary').filter(has_text='Email draft').click()
+    app.locator('#qa-email-to').fill('qa+review@example.com')
+    app.locator('#qa-email-subject').fill('Vandelay QA · drawing checks')
+    app.locator('#qa-email-body').fill('Please review the attached QA report.')
     with app.expect_download() as email_export:app.locator('#qa-export-email').click()
     assert email_export.value.suggested_filename=='quick-report.html'
     expect(app.locator('#qa-export-mail-draft')).to_have_attribute('href',__import__('re').compile('^mailto:'))
     expect(app.locator('#qa-export-dialog')).to_contain_text('No email has been sent')
     email_path=Path(folder)/'quick-report.html';email_export.value.save_as(email_path)
+    from email import policy
+    from email.parser import BytesParser
+    with app.expect_download() as draft_export:app.locator('#qa-export-email-file').click()
+    assert draft_export.value.suggested_filename=='quick-report.eml'
+    eml=BytesParser(policy=policy.default).parsebytes(Path(draft_export.value.path()).read_bytes())
+    assert eml['To']=='qa+review@example.com' and eml['Subject']=='Vandelay QA · drawing checks' and eml['X-Unsent']=='1'
+    assert eml.get_body(preferencelist=('plain',)).get_content()=='Please review the attached QA report.'
+    attachment=list(eml.iter_attachments())[0]
+    assert attachment.get_filename()=='quick-report.html' and attachment.get_payload(decode=True)==email_path.read_bytes()
+    assert app.locator('#qa-export-mail-draft').get_attribute('href').startswith('mailto:qa%2Breview@example.com?subject=')
+    if os.environ.get('DCW_GUIDE_WORK'):
+        app.locator('#qa-export-dialog').screenshot(path=Path(os.environ['DCW_GUIDE_WORK'])/'img/qa-email-draft.jpg',type='jpeg',quality=85)
     email_report=open_report(ctx,email_path)
     expect(email_report.locator('#metric-total')).to_have_text('3')
     expect(email_report.locator('#evidence-summary')).to_contain_text('0 crops')

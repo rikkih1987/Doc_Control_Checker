@@ -169,7 +169,7 @@ Read the printed value yourself when OCR is waiting, uncertain or has exhausted 
 
 {img named-verification|The verification uses the selected reviewer without asking for a name again.}
 
-4. After all retries, select **Manual review required** in Review or Add PDFs. Inspect the original PDF, choose the layout if needed, verify each outstanding value or graphic, then select **Verify & next drawing**.
+4. After all retries, select **Manual review required** in Review or Add PDFs. Use **Open original PDF** or **Download original PDF**, choose the layout if needed, confirm each outstanding value or graphic, then **Verify & next drawing** confirms inspection.
 
 {img manual-skipped|The manual queue includes only remaining failed sheets; existing extracted values are retained. Reconnect PDFs that could not be loaded.}
 
@@ -179,16 +179,14 @@ Read the printed value yourself when OCR is waiting, uncertain or has exhausted 
 Use the fixed Review tabs to keep your place; the reviewer name stays visible.
 
 1. Choose **Reviewing as** from the project team. For solo projects without a team, enter your name once.
-2. Choose **Drawings** for the register or **Issues by drawing** for grouped findings. Expand rows or filter by check type.
-3. Select rows or use filters, then **Quick review**. Switch to **Sheet review** for PDF evidence or **Submission & exports** for reports.
+2. Choose **Drawings** for the register or **Issues by drawing** for grouped findings. Expand rows or filter by check type; clear active filter chips if the list is empty.
+3. Select rows or use filters, then **Quick review** for individual findings beside a large PDF. **Sheet review** shows every field on one drawing. Assign missing layouts before dependent checks.
 
-{img review-fixed-tabs-drawings|The reviewer and five fixed tabs stay in the same place. Rejected has its own red filter.}
+{img review-fixed-tabs-quick|Quick review keeps the PDF large, with navigation, evidence and decisions beside it.}
 
 {img review-grouped|A-001 has three individual findings within one drawing group. Expand or collapse its row.}
 
-{img review-filter-empty|Active filters and counts explain why a list might be empty. Clear filters to restore the view.}
-
-> **Batch action:** Use **Review all similar** or Selection actions. Choose your reviewer, decision and reason; click **Apply decisions**. Any save problem appears in the dialog. Skip open warnings leaves them unchanged.
+> **Batch action:** Select page or all matching open warnings, then **Preview decisions** to approve, ignore or reject with a reason. Verify conflicting readings first. **Review all similar** still handles equivalent findings.
 
 # Sheet review and field results
 The PDF remains visible while you review its individual fields.
@@ -206,11 +204,11 @@ The PDF remains visible while you review its individual fields.
 # Send a QA report
 Give the design team one visual HTML report with the findings and evidence.
 
-1. In Review → **Submission & exports**, choose **Export draft QA report**. Select screenshot evidence (failures only by default), then **Save QA report** or **Save & prepare email**. Attach the saved HTML to the email yourself.
+1. In Review → **Submission & exports**, choose **Export draft QA report**. Select screenshot evidence (failures only by default), then **Save QA report** or **Save & prepare email**. For email, enter To, Subject and Message, then **Download email draft (.eml)**. The HTML is attached; open the draft in your mail client and send it yourself.
 2. Open the HTML in Edge. Filter the single drawing register; choose check columns and click a drawing or check to open evidence and the full rule. Hide evidence for a wider grid.
 3. Check **Coverage and exclusions** and the separate register comparison result. Share through the approved project channel.
 
-{img review-fixed-tabs-submission|Submission & exports places readiness, corrections, QA report and data exports together.}
+{pair review-fixed-tabs-submission qa-email-draft|The export area and prepared unsent email draft with the QA report attached.}
 
 {img qa-report|Example HTML report using fictional drawings. It opens on failures when there are failures.}
 

@@ -85,3 +85,19 @@ test('Rejected filters select explicit human decisions without removing them fro
   assert.deepEqual(filterReviewIssues(rows,{state:'attention',severity:'blocking'}),[open,rejected]);
   assert.deepEqual(filterReviewIssues(rows,{state:'attention',severity:'warning,rejected'}),[rejected,warning]);
 });
+
+test('Quick review defers dependent findings until a title block is assigned',()=>{
+  const warning=make(1);
+  const row={...warning.row,template:null,templateWarning:'No layout recognised'};
+  assert.equal(isQuickReviewCandidate({...warning,row,issue:{group:'Drawing number'}}),false);
+  assert.equal(isQuickReviewCandidate({...warning,row,issue:{group:'Title block layout'}}),true);
+  assert.equal(isQuickReviewCandidate({...warning,row:{...row,template:{name:'Default'}},issue:{group:'Drawing number'}}),true);
+});
+
+test('mixed open warnings can be previewed in bulk, but rejection and blocking still require equality',()=>{
+  const a={...make(1),severity:'warning'},b={...make(2,'P02'),severity:'warning'};
+  assert.equal(bulkReviewProblem([a,b]),'');
+  assert.match(bulkReviewProblem([a,{...b,state:'reject'}]),/same check/);
+  assert.match(bulkReviewProblem([a,{...b,severity:'blocking'}]),/same check/);
+  assert.match(bulkReviewProblem([a,{...b,actionable:false}]),/connected/);
+});

@@ -436,7 +436,7 @@ def run():
   click('Clear decision',panel)
   open_filename.click()
   menu_for('#review-select-page');page.locator('#review-select-page').click()
-  menu_for('#review-preview-bulk');page.locator('#review-preview-bulk').click()
+  page.locator('#review-preview-bulk').click()
   page.locator('#review-bulk-outcome').select_option('approve')
   page.locator('#review-bulk-reason').fill('Verified via batch review')
   page.locator('#review-bulk-apply').click()

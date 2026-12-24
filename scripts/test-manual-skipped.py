@@ -43,7 +43,29 @@ with TemporaryDirectory() as temp,sync_playwright() as p:
     save=dlg.get_by_role('button',name='Verify & next drawing')
     expect(save).to_be_disabled()
     dlg.get_by_text('Verified from PDF',exact=True).click()
-    dlg.get_by_text('I have inspected the original PDF',exact=False).click()
+    expect(dlg.get_by_text('Verify confirms you inspected the original PDF',exact=False)).to_be_visible()
+    assert dlg.get_by_text('I have inspected the original PDF',exact=False).count()==0
+    open_pdf=dlg.get_by_role('link',name='Open original PDF')
+    expect(open_pdf).to_have_attribute('target','_blank')
+    assert open_pdf.get_attribute('href').startswith('blob:')
+    assert open_pdf.get_attribute('href').endswith('#page=1')
+    # Headless Chromium may download rather than open its built-in viewer.
+    # A browser with a native PDF viewer may open a new tab instead.
+    opened=[];popups=[]
+    page.on('download',lambda item:opened.append(item))
+    page.on('popup',lambda item:popups.append(item))
+    open_pdf.click()
+    page.wait_for_timeout(1000)
+    assert opened or popups,'Opening the original PDF produced no viewer or download'
+    if opened:
+        opened_path=folder/'open-original-copy.pdf';opened[0].save_as(opened_path)
+        assert opened_path.read_bytes()==(folder/'00-scan.pdf').read_bytes()
+    # Browser's PDF policy may open a viewer or download; use the explicit
+    # download fallback to prove the exact original bytes are available.
+    with page.expect_download() as original:
+        dlg.get_by_role('link',name='Download original PDF').click()
+    target=folder/'original-copy.pdf';original.value.save_as(target)
+    assert target.read_bytes()==(folder/'00-scan.pdf').read_bytes()
     expect(save).to_be_enabled()
     if os.environ.get('DCW_GUIDE_WORK'):
         images=Path(os.environ['DCW_GUIDE_WORK'])/'img';images.mkdir(parents=True,exist_ok=True)

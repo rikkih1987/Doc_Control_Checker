@@ -1,7 +1,7 @@
 import { drawingColumnLayout, moveDrawingColumn } from './drawing-grid-columns.js';
 import './review-filters.css';
 import { groupIssuesByDrawing } from './review-drawing-groups.js';
-import { batchReviewSnapshot, bulkReviewProblem, compareReviewText, equivalentReviewIssues, quickReviewScope, parseReviewKinds, toggleReviewKind, filterReviewIssues, isQuickReviewCandidate, qaFailureType, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
+import { batchReviewSnapshot, bulkReviewProblem, allOpenWarnings, compareReviewText, equivalentReviewIssues, quickReviewScope, parseReviewKinds, toggleReviewKind, filterReviewIssues, isQuickReviewCandidate, deferredForLayout, qaFailureType, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
 import { valueOf } from './checks.js';
 import { addCoverageColumns } from './register-files.js';
 import { download, toCsv } from './templates.js';
@@ -28,7 +28,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   const collapsedDrawings = new Set();
   let applyingBatch = false, deferredWarningCount = 0, confirmBatchReviewer = () => {};
   let quickOrigin = 'issues', quickScopeText = '', drawingQueue = [], drawingIndex = -1;
-  let drawingQueueReady = false, quickFilters = [], quickPaused = false;
+  let drawingQueueReady = false, quickFilters = [], quickPaused = false, deferredLayoutCount = 0;
   const listSeverities = { issues:'', drawings:'' };
   const deferControl = ui['review-defer-warnings'];
   const quickButton = ui['quick-review'];
@@ -107,7 +107,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   menu('Export issues', [byId('export'), byId('export-failures')]);
   const bulk = byId('select-page').closest('.review-bulk');
   byId('coverage').after(bulk);
-  menu('Selection actions', [byId('select-page'), byId('clear-selection'), byId('preview-bulk')], 'review-bulk-menu');
+  // Keep common selection actions visible rather than clipping a dropdown on the left edge.
   byId('select-all').textContent = 'Select all matching issues';
   const issueTable = byId('issue-rows').closest('table');
   issueTable.setAttribute('aria-label', 'Issues grouped by drawing');
@@ -236,7 +236,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   function updateSelection() {
     const batch = selected();
     const candidate = bulkReviewProblem(batch);
-    byId('selection-note').textContent = batch.length ? `${batch.length} selected · ${candidate || 'Equivalent issues; preview before applying.'}` : 'No issues selected.';
+    byId('selection-note').textContent = batch.length ? `${batch.length} selected · ${candidate || (allOpenWarnings(batch)?'Open warnings; preview before applying.':'Equivalent issues; preview before applying.')}` : 'No issues selected.';
     byId('select-page').disabled = getBusy() || !pageEntries.some(item => item.actionable && unresolved(item) && !selection.has(entryKey(item)));
     byId('select-all').disabled = getBusy() || !shown.some(item => item.actionable && unresolved(item) && !selection.has(entryKey(item)));
     byId('clear-selection').disabled = getBusy() || !selection.size;
@@ -505,7 +505,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       const active = byDrawing ? !detail.hidden : Boolean(getCurrentKey());
       const position = getIssueQueuePosition();
       const queueNote = byDrawing && active ? `Drawing ${drawingIndex + 1} of ${drawingQueue.length}. Use the PDF preview and checks below.` :
-        active ? 'Review the current check in the PDF evidence panel.' :
+        active ? `Issue ${position.index+1} of ${position.length}. Review the evidence and record a decision.` :
         !byDrawing && position.index < position.length ? 'Use Skip to next issue to continue.' : 'This pass has ended. Return to the list to start another.';
       byId('quick-note').textContent = `${quickScopeText}. ${queueNote}` + (deferredWarningCount && !byDrawing ?
         ` ${countLabel(deferredWarningCount, 'open warning')} left in Issues for later.` : '');
@@ -514,11 +514,23 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       byId('quick-next').textContent = byDrawing ? 'Next drawing' : 'Skip to next issue';
       byId('quick-prev').disabled = getBusy() || (byDrawing ? drawingIndex <= 0 : position.index <= 0);
       byId('quick-next').disabled = getBusy() || (byDrawing ? drawingIndex >= drawingQueue.length : position.index >= position.length);
-      paintQuickTab('Pass active');
+      byId('quick-layout-action').hidden=!deferredLayoutCount;
+      byId('quick-layout-note').textContent=deferredLayoutCount
+        ? `${countLabel(deferredLayoutCount,'dependent check')} need a known title block. Assign the layout first; checks are retained in the register and will be recalculated.`:'';
+      paintQuickTab(active?'Pass active':'Pass ended');
       quickBannerText.textContent = `${quickScopeText}. The queue is fixed. Switch tabs to pause this pass, or end the pass to start a new one.`;
     }
   }
   function updateNavigation() {
+    const quickActive=getStep()==='review'&&mode==='quick';
+    const checkPanel=ui['check-review'];
+    if(quickActive){
+      if(checkPanel.parentElement!==byId('quick-check-mount'))byId('quick-check-mount').append(checkPanel);
+      if(filterBar.parentElement!==byId('quick-filter-mount'))byId('quick-filter-mount').append(filterBar);
+    }else{
+      if(checkPanel.parentElement===byId('quick-check-mount'))ui.preview.before(checkPanel);
+      if(filterBar.parentElement===byId('quick-filter-mount'))filterTools.after(filterBar);
+    }
     const sheet=getStep()==='sheet';
     const current=sheet?'sheet':mode;
     for(const [id,tab] of [['issues','review-issues-tab'],['drawings','review-drawings-tab'],['quick','quick-review'],['sheet','review-sheet-tab'],['submission','review-submission-tab']]){
@@ -532,7 +544,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     updateNavigation();
     for (const id of ['issues','drawings','quick','submission']) byId(`${id}-pane`).hidden=mode!==id;
     const isQuick=mode==='quick';
-    byId('list-tools').hidden=mode==='submission';
+    byId('list-tools').hidden=mode==='submission'||isQuick;
     byId('list-title').textContent=mode==='drawings'?'Drawing register':isQuick?'Review queue':'Issues by drawing';
     const view=isQuick?quickOrigin:mode;
     for (const id of ['group','state']) byId(`${id}-label`).hidden=view==='drawings';
@@ -650,7 +662,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
           else resumeQuickCheck(false);
         }
       }else resumeQuickCheck(true);
-      repaint();return;
+      repaint();ui['review-workspace-tabs'].scrollIntoView({block:'start'});return;
     }
     if(!['drawings','issues'].includes(mode))setMode(lastListMode);
     quickOrigin=mode;
@@ -659,7 +671,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       const groupName=byId('groups').querySelector('[aria-pressed="true"]')?.textContent.replace(/ · \d+$/, '');
       if(groupName)quickFilters.push(['issueGroup',groupName]);
     }
-    deferredWarningCount=0;
+    deferredWarningCount=0;deferredLayoutCount=0;
     if(mode==='drawings'){
       const scope=quickReviewScope(getQuickDrawings(),item=>item.selected,item=>item.available,item=>item.key);
       drawingQueue=scope.items;drawingIndex=-1;drawingQueueReady=false;
@@ -667,6 +679,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       mode='quick';changeQuickDrawing(1);
     }else{
       const scope=issueChoices();
+      const marked=shown.filter(entry=>selection.has(entryKey(entry)));
+      deferredLayoutCount=(marked.length?marked:shown).filter(deferredForLayout).length;
       deferredWarningCount=issueChoices(false).items.length-scope.items.length;
       quickScopeText=`${countLabel(groupIssuesByDrawing(scope.items).length,'drawing')} · ${countLabel(scope.items.length,scope.selected?'selected issue':'filtered issue')}`;
       mode='quick';startQueue(scope.items.map(entryKey));
@@ -674,6 +688,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     repaint();
     byId('quick-note').tabIndex=-1;
     byId('quick-note').focus({preventScroll:true});
+    ui['review-workspace-tabs'].scrollIntoView({block:'start'});
   }
   function exitQuickReview(){
     resetQuickCheck();
@@ -685,6 +700,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     repaint();byId(quickOrigin+'-tab').focus();
   }
   byId('quick-back').addEventListener('click',exitQuickReview);
+  byId('quick-unassigned').addEventListener('click',()=>{exitQuickReview();ui['show-unassigned-layouts'].click();});
   byId('quick-prev').addEventListener('click', () => quickOrigin === 'drawings' ? changeQuickDrawing(-1) : moveQueue(-1));
   byId('quick-next').addEventListener('click', () => quickOrigin === 'drawings' ? changeQuickDrawing(1) : moveQueue(1));
   byId('issue-prev').addEventListener('click', () => { issuePage--; renderInbox(); });
@@ -710,10 +726,11 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       message('The selected checks do not have unique review identities. Review them individually.');
       return;
     }
-    byId('bulk-summary').textContent = `${draft.length} issues on ${new Set(draft.map(entry => entry.row)).size} sheets · ${scope}. Approving an issue does not mark the drawing reviewed or make the drawing set ready.`;
+    byId('bulk-summary').textContent = `${draft.length} issues on ${new Set(draft.map(entry => entry.row)).size} sheets · ${scope}. Approving an issue does not mark the drawing reviewed or make the drawing set ready. ${allOpenWarnings(draft)?'Open warnings may be ignored, approved or rejected. Ignoring is recorded separately; it does not verify an unread field.':''}`;
     batchPage = 0; drawBatchPage();
     byId('bulk-reason').value = '';
     byId('bulk-outcome').value = '';
+    byId('bulk-outcome').querySelector('[value=ignore]').disabled=!allOpenWarnings(draft);
     batchStatus('');
     byId('bulk-apply').disabled=false;
     confirmBatchReviewer=configureBatchReviewer(byId('bulk-reviewer'));
@@ -746,7 +763,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     status.dataset.state=progress?'saving':'error';
   }
   byId('bulk-form').addEventListener('invalid',event=>{
-    batchStatus(event.target.id==='review-bulk-outcome'?'Choose Approve exceptions or Reject issues.':'Enter a reason for this decision.');
+    batchStatus(event.target.id==='review-bulk-outcome'?'Choose an available decision.':'Enter a reason for this decision.');
   },true);
   byId('bulk-form').addEventListener('submit', async event => {
     event.preventDefault();
@@ -764,7 +781,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       batchStatus('The selected issues changed. Cancel and preview the current selection again.');return;
     }
     const outcome = byId('bulk-outcome').value;
-    if (!['approve', 'reject'].includes(outcome)) { batchStatus('Choose a decision.');byId('bulk-outcome').focus(); return; }
+    if (!['approve', 'reject', 'ignore'].includes(outcome) || outcome==='ignore'&&!allOpenWarnings(current)) { batchStatus('Choose a decision.');byId('bulk-outcome').focus(); return; }
     const apply=byId('bulk-apply'),cancel=byId('bulk-cancel'),controls=[byId('bulk-outcome'),byId('bulk-reason'),...byId('bulk-reviewer').querySelectorAll('input,select')];
     const previous=controls.map(control=>control.disabled);
     applyingBatch = apply.disabled = cancel.disabled = true;
@@ -780,7 +797,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     }
     byId('bulk-dialog').close();
     selection.clear(); repaint(true);
-    message(`${current.length} ${outcome === 'approve' ? 'exceptions approved' : 'issues rejected'}. Reasons are saved in review and exports.`);
+    message(`${current.length} ${outcome === 'approve' ? 'exceptions approved' : outcome==='ignore'?'warnings ignored':'issues rejected'}. Reasons are saved in review and exports.`);
   });
   function exportIssues(entries, failureReport = false) {
     if (getExportBusy() || !entries.length) return;

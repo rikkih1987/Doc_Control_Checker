@@ -19,7 +19,7 @@ def pdf(n,revision):
     doc.save();return dict(name=n+'.pdf',mimeType='application/pdf',buffer=data.getvalue())
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('DCW_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
-    page=browser.new_page(viewport={'width':1500,'height':1000})
+    page=browser.new_page(viewport={'width':int(os.environ.get('DCW_VIEWPORT_WIDTH','1500')),'height':int(os.environ.get('DCW_VIEWPORT_HEIGHT','1000'))})
     errors=[];page.on('pageerror',lambda e:errors.append(str(e)) or print('PAGE ERROR',e,flush=True))
     page.goto((root/'release/DC_Wizard.html').as_uri())
     page.on('dialog',lambda dialog: dialog.accept('Rikki Test') if dialog.type=='prompt' else dialog.accept())
@@ -99,7 +99,13 @@ with sync_playwright() as p:
     view('quick-review','review-quick-pane')
     expect(page.locator('#check-review h2')).to_have_text('Issue 2 of 2')
     expect(page.locator('#preview-name')).to_have_text(current)
-    page.locator('#review-workspace-header').scroll_into_view_if_needed()
+    expect(page.locator('#review-list-tools')).to_be_hidden()
+    expect(page.locator('#review-quick-check-mount #check-review')).to_be_visible()
+    expect(page.locator('#review-quick-prev')).to_be_in_viewport()
+    expect(page.locator('#check-review').get_by_role('button',name='Approve exception')).to_be_in_viewport()
+    pdfbox=page.locator('#drawing-pdf-viewer').bounding_box()
+    queuebox=page.locator('#review-quick-pane').bounding_box()
+    assert pdfbox['width']>queuebox['width']*1.5 and pdfbox['x']<queuebox['x'], (pdfbox,queuebox)
     page.screenshot(path=shots/'review-fixed-tabs-quick.jpg',type='jpeg',quality=88)
     # Rejections are directly filterable in both list views, still included in Blocking.
     check=page.locator('#check-review')

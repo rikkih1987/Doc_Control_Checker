@@ -120,7 +120,10 @@ export const batchReviewSnapshot = entry => JSON.stringify([bulkEvidenceKey(entr
 
 // A review pass may leave open warnings for later, but a rejected/returned
 // warning is an explicit human decision and must stay in the available queue.
-export const isQuickReviewCandidate = (entry, deferWarnings = false) => Boolean(entry.row) &&
+// Without a recognised layout, dependent field failures are still retained in
+// the register, but reviewing them before the layout is assigned is misleading.
+export const deferredForLayout = entry => Boolean(entry.row?.templateWarning && !entry.row.template && (entry.issue?.group ?? entry.group) !== 'Title block layout');
+export const isQuickReviewCandidate = (entry, deferWarnings = false) => Boolean(entry.row) && !deferredForLayout(entry) &&
   ['open', 'reject', 'return'].includes(entry.state) && entry.severity !== 'skipped' &&
   !(deferWarnings && entry.severity === 'warning' && entry.state === 'open');
 
@@ -147,11 +150,16 @@ export function qaFailureType(entry) {
   return '';
 }
 
+export const allOpenWarnings = entries => entries.length>0 && entries.every(entry=>entry.severity==='warning'&&entry.state==='open'&&entry.actionable);
 export function bulkReviewProblem(entries) {
   if (!entries.length) return 'Select issues first.';
   if (entries.some(entry => !isBatchCandidate(entry))) {
     return 'Only unresolved, connected issues can be batched. Retry skipped sheets separately.';
   }
+  // Open warnings may differ; the reviewer sees the exact preview and
+  // explicitly chooses a common disposition. Blocking/rejected findings
+  // still require equivalent evidence.
+  if (allOpenWarnings(entries)) return '';
   const first = bulkEvidenceKey(entries[0]);
   return entries.every(entry => bulkEvidenceKey(entry) === first) ? '' :
     'Batch decisions require the same check, severity, observed value and expected value.';

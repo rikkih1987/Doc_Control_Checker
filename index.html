@@ -486,8 +486,10 @@
             </div>
           </div>
           <section id="review-quick-pane" class="register-note" hidden aria-label="Quick review queue">
-            <h3>Quick review</h3><p id="review-quick-note" role="status"></p><div id="review-quick-drawing" hidden></div>
-            <div class="actions"><button type="button" id="review-quick-prev">Previous issue</button><button type="button" id="review-quick-next">Skip to next</button><button type="button" id="review-quick-back">Back to list</button></div>
+            <header class="quick-review-heading"><h3>Quick review</h3><p id="review-quick-note" role="status"></p><div class="actions"><button type="button" id="review-quick-prev">Previous issue</button><button type="button" id="review-quick-next">Skip to next</button><button type="button" id="review-quick-back">Back to list</button></div></header>
+            <div id="review-quick-filter-mount"></div>
+            <div id="review-quick-layout-action" class="check-mapping-note" hidden><p id="review-quick-layout-note"></p><button type="button" id="review-quick-unassigned">End pass · Assign missing layouts</button></div>
+            <div id="review-quick-drawing" hidden></div><div id="review-quick-check-mount"></div>
           </section>
           <div id="review-drawings-pane" hidden><div class="register-controls">
             <div class="actions" aria-label="Register filter">
@@ -706,7 +708,7 @@
           <h2 id="review-bulk-title">Preview batch decisions</h2>
           <p id="review-bulk-summary"></p><ul id="review-bulk-items"></ul><div class="review-pager"><button id="review-bulk-prev" type="button" aria-label="Previous">‹ Previous</button><span id="review-bulk-page" aria-live="polite"></span><button id="review-bulk-next" type="button" aria-label="Next">Next ›</button></div>
           <div id="review-bulk-reviewer"></div>
-          <label class="stack">Decision<select id="review-bulk-outcome" required><option value="" selected disabled>Choose a decision</option><option value="approve">Approve exceptions</option><option value="reject">Reject issues</option></select></label>
+          <label class="stack">Decision<select id="review-bulk-outcome" required><option value="" selected disabled>Choose a decision</option><option value="approve">Approve exceptions</option><option value="ignore">Ignore open warnings</option><option value="reject">Reject issues</option></select></label>
           <label class="stack">Reason<textarea id="review-bulk-reason" required maxlength="1000" rows="3"></textarea></label>
           <p id="review-bulk-status" role="alert" class="register-note" hidden></p>
           <div class="actions"><button id="review-bulk-apply" type="submit" class="primary">Apply decisions</button><button id="review-bulk-cancel" type="button">Cancel</button></div>
