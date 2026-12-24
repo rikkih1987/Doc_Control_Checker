@@ -1,3 +1,4 @@
+import {needsManualReview,skippedManualFields,finishSkippedReview} from './manual-skipped-review.js';
 import {installReleaseStatus} from './release-status.js';
 import {fieldReviewStatus,rowRejected,drawingReviewStatus,fieldReviewIssues,reviewCheckBlocker} from './field-review-status.js';
 import {replacementMatches,replacementRecord,deriveReplacementSnapshot,rawDrawingNumber,oldDrawingNumber} from './drawing-replacements.js';
@@ -486,7 +487,7 @@ function updateControls() {
   ui['intake-auto-label'].hidden = sharedActive();
   ui['intake-auto-extract'].checked = ui['extract-in-batches'].checked;
   ui['intake-auto-extract'].disabled = busy || sharedActive();
-  const canReviewAvailable = results.some(row=>!row.error && reviewAvailable(row) && sharedScope(row));
+  const canReviewAvailable = results.some(row=>reviewAvailable(row) && sharedScope(row));
   ui['intake-review-available'].hidden = !canReviewAvailable;
   ui['intake-review-available'].disabled = reviewBusy();
   ui['intake-review-available'].textContent = progressiveIntake ? 'Review available drawings' : 'Open review';
@@ -962,7 +963,7 @@ ui['reconnect-original-pdfs'].addEventListener('click',()=>{
 ui['intake-auto-extract'].addEventListener('change',()=>{if (!busy&&!sharedActive()) ui['extract-in-batches'].checked=ui['intake-auto-extract'].checked;});
 ui['extract-in-batches'].addEventListener('change',()=>{ui['intake-auto-extract'].checked=ui['extract-in-batches'].checked;});
 ui['intake-review-available'].addEventListener('click',()=>{
-  if(reviewBusy()||!results.some(row=>!row.error&&reviewAvailable(row)&&sharedScope(row)))return;
+  if(reviewBusy()||!results.some(row=>reviewAvailable(row)&&sharedScope(row)))return;
   if(progressiveIntake) ui['review-loaded-batches'].click();
   else setStep('review');
 });
@@ -1057,18 +1058,141 @@ ui['retry-skipped-extraction'].addEventListener('click', () => {
     void runExtraction(results.filter(row => (row.error || row.ocrError) && documents.has(row.input.key)), availableTemplates());
   } catch (error) { showExtractionBlocker(error); }
 });
+// Final failed sheets are still part of the submission. They must be checked,
+// never bulk-approved; a disconnected or failed-to-load PDF needs reconnecting.
+function manualSkippedRows(){return sharedActive()?[]:results.filter(row=>reviewAvailable(row)&&needsManualReview(row));}
+for(const id of ['manual-skipped-queue','review-manual-skipped'])ui[id].addEventListener('click',()=>openSkippedManualQueue());
+function openSkippedManualQueue(start){
+  if(busy||sharedActive())return;
+  const queue=manualSkippedRows();
+  if(!queue.length)return;
+  const {dialog,body,footer,status,show}=createManagementDialog('Manually verify skipped drawings',
+    'Read the actual PDF and verify each missing field. Existing extracted values stay unchanged. Normal project checks run after you save.','manual-skipped-dialog');
+  let index=Math.max(0,queue.indexOf(start)),generation=0,render,lease,page;
+  const reviewer=rosterDraft.members.length?el('select'):el('input');
+  if(rosterDraft.members.length){reviewer.append(new Option('Choose your name',''),...rosterDraft.members.map(member=>new Option(member.name,member.id)));reviewer.value=localReviewer.selected(rosterDraft);}
+  else{reviewer.maxLength=80;reviewer.value=selectedReviewer();}
+  reviewer.disabled=Boolean(selectedReviewer());
+  const cleanup=()=>{generation++;render?.cancel();render=undefined;lease?.release();lease=undefined;page=undefined;};
+  const cancel=()=>dialog.close();
+  dialog.addEventListener('cancel',event=>{event.preventDefault();cancel();});
+  dialog.addEventListener('close',cleanup,{once:true});
+  function draw(){
+    cleanup();status.textContent='';
+    const token=generation,row=queue[index],entry=documents.get(row.input.key);
+    const heading=el('h3',row.input.name+' · Page '+row.number+' · '+(index+1)+' of '+queue.length);
+    const reason=el('p',row.error||row.ocrError||'Already verified','hint');
+    const prev=action('Previous drawing',()=>{index--;draw();});prev.disabled=index===0;
+    const next=action('Next drawing',()=>{index++;draw();});next.disabled=index===queue.length-1;
+    footer.replaceChildren(action('Close',cancel),prev,next);
+    body.replaceChildren(heading,reason);
+    if(!needsManualReview(row)){body.append(el('p','✓ Manual verification saved.','hint'));return;}
+    if(!entry){body.append(el('p','Reconnect the original PDF in Add PDFs before verifying. This drawing remains outstanding.','hint'));return;}
+    let candidates;try{candidates=row.error?availableTemplates():[row.template].filter(Boolean);}catch(error){status.textContent=error.message;return;}
+    const layoutChoice=el('select');
+    layoutChoice.append(new Option('Choose the matching layout',''),...candidates.map((layout,i)=>new Option(layout.name,String(i))));
+    const known=candidates.findIndex(layout=>layout.name===row.template?.name);
+    if(known>=0)layoutChoice.value=String(known);
+    layoutChoice.disabled=!row.error;
+    const editor=el('div','','manual-skipped-editor'),preview=el('canvas','','manual-ocr-crop');
+    preview.hidden=true;preview.setAttribute('aria-label','Original PDF evidence');
+    const previewInfo=el('p','Opening PDF page…','hint');
+    const originalCheck=el('input');originalCheck.type='checkbox';
+    const originalLabel=el('label','','hint');originalLabel.append(originalCheck,' I have inspected the original PDF for this drawing (including all fields entered below).');
+    const open=action('Open original PDF',()=>{
+      const url=URL.createObjectURL(entry.file);
+      window.open(url+'#page='+row.number,'_blank','noopener');setTimeout(()=>URL.revokeObjectURL(url),600000);
+    });
+    const viewer=el('div','','manual-skipped-viewer');viewer.append(open,previewInfo,preview,originalLabel);
+    const columns=el('div','','manual-skipped-columns');columns.append(viewer,editor);
+    body.append(field('Verified by',reviewer),field('Title block layout',layoutChoice),columns);
+    let size=row.sheetSize?.pdf,fields=[],layout,checked=false;
+    const save=action('Verify & next drawing',()=>{
+      try{
+        if(!checked||!originalCheck.checked||busy||sharedActive()||!results.includes(row)||documents.get(row.input.key)!==entry)throw new Error('Inspect the original connected PDF before saving.');
+        const responses=Object.fromEntries(fields.map(({id,input,blank,confirm,previous})=>[id,{
+          value:blank?.checked?'':input.value,blank:!!blank?.checked,confirmed:confirm.checked,previousRevision:previous?.value
+        }]));
+        if(!selectedReviewer()){if(rosterDraft.members.length)localReviewer.select(reviewer.value,rosterDraft);else localReviewer.declare(reviewer.value,rosterDraft);}
+        if(!selectedReviewer())throw new Error('Choose your reviewer name.');
+        paintReviewerIdentity();
+        const finished=finishSkippedReview(row,layout,size,responses,{actor:selectedReviewer(),at:new Date().toISOString()});
+        if(row.error&&rules.drawingPackages?.some(pkg=>!pkg.manualOnly))finished.packageScanIssue='pending';
+        if(row.error)delete row.matchingText;
+        Object.assign(row,finished);delete row.error;delete row.ocrError;delete row.extractionTimedOut;
+        resetQuickCheck();refresh();message('Manual verification saved. Project checks recalculated for '+row.input.name+'.');
+        const following=queue.findIndex((item,i)=>i>index&&needsManualReview(item));
+        if(following>=0){index=following;draw();}else{dialog.close();}
+      }catch(error){status.textContent=error.message;}
+    },'primary');
+    footer.append(save);
+    function update(){save.disabled=!checked||!size||!layout||!reviewer.value.trim()||!fields.length||!originalCheck.checked||fields.some(f=>!f.confirm.checked||(!f.blank?.checked&&!f.input.value.trim()));}
+    originalCheck.addEventListener('change',update);reviewer.oninput=update;reviewer.onchange=update;
+    function viewBox(box){
+      if(!page||!box)return;
+      render?.cancel();const task=renderRegionPreview(page,preview,box,1600);render=task;
+      previewInfo.textContent='Rendering PDF evidence…';
+      task.promise.then(()=>{if(token!==generation||render!==task)return;preview.hidden=false;previewInfo.textContent='PDF evidence · use the field zoom buttons or open the original PDF.';}).catch(()=>{if(token===generation&&render===task)previewInfo.textContent='Preview unavailable. Open the original PDF separately to inspect it.';});
+    }
+    function buildFields(){
+      layout=layoutChoice.value===''?null:candidates[Number(layoutChoice.value)];
+      editor.replaceChildren();fields=[];originalCheck.checked=false;
+      if(!layout){editor.append(el('p','Choose the correct layout before verifying fields.','hint'));update();return;}
+      for(const id of skippedManualFields(row,layout)){
+        const label=id==='history'?'Latest revision history':id==='sheetSize'?'Printed sheet size':presenceFields.find(f=>f.id===id)?.label??reviewFields(layout).find(f=>f.id===id)?.label??id;
+        const panel=el('section','','manual-skipped-field');panel.append(el('strong',label),action('Zoom to field',()=>viewBox(layout.boxes[id])));
+        const graphic=isGraphicalField(id),input=el(graphic?'select':'input');input.setAttribute('aria-label',label);
+        if(graphic)input.append(new Option('Choose result',''),new Option('Present','present'),new Option('Missing','missing'));
+        else input.maxLength=4000;
+        panel.append(input);
+        let blank,previous;
+        if(!graphic&&id!=='sheetSize'){blank=el('input');blank.type='checkbox';const blankLabel=el('label','','hint');blankLabel.append(blank,' Blank on PDF');panel.append(blankLabel);blank.addEventListener('change',()=>{input.disabled=blank.checked;update();});}
+        if(id==='history'){previous=el('input');previous.maxLength=120;panel.append(field('Previous revision (if shown)',previous));}
+        const confirm=el('input');confirm.type='checkbox';const confirmed=el('label','','hint');confirmed.append(confirm,' Verified from PDF');panel.append(confirmed);
+        for(const node of [input,blank,previous].filter(Boolean))node.addEventListener('input',()=>{confirm.checked=false;update();});
+        confirm.addEventListener('change',update);
+        fields.push({id,input,blank,confirm,previous});editor.append(panel);
+      }
+      if(!fields.length)editor.append(el('p','There are no mapped unresolved fields. Check the project layout.','hint'));
+      if(page)viewBox(titleBlockBounds(layout.boxes)??wholeSheet);
+      update();
+    }
+    layoutChoice.addEventListener('change',buildFields);
+    buildFields();
+    void(async()=>{try{
+      const loaded=await acquirePdf(entry);
+      if(token!==generation){loaded.release();return;}
+      lease=loaded;const openedPage=await loaded.pdf.getPage(row.number);
+      if(token!==generation)return;page=openedPage;
+      const viewport=page.getViewport({scale:1});size={width:viewport.width,height:viewport.height};checked=true;
+      viewBox(layout?titleBlockBounds(layout.boxes)??wholeSheet:wholeSheet);update();
+    }catch{if(token===generation){previewInfo.textContent='Could not open the original PDF. Reconnect or retry loading it. This skip remains unresolved.';update();}}})();
+  }
+  show();draw();
+}
 function drawSkippedDrawings() {
   const { items, failed } = currentCoverage();
   ui['skipped-drawings'].hidden = !items.length;
   ui['folder-scan-recovery'].hidden = !items.some(item => item.stage === 'Folder scan' && !item.excluded);
   ui['reset-failed-intake'].hidden = !canResetFailedIntake();
   const retry = ui['retry-skipped-extraction'];
+  const manualRows=manualSkippedRows();
+  const manualCount=manualRows.length;
+  const manualByPath=new Map(manualRows.map(item=>[JSON.stringify([item.input.path||item.input.name,item.number]),item]));
+  for(const id of ['manual-skipped-queue','review-manual-skipped']){
+    ui[id].hidden=!manualCount;ui[id].disabled=busy;
+    ui[id].textContent='Manual review required ('+manualCount+')';
+  }
   retry.hidden = sharedActive() || !results.some(row => (row.error || row.ocrError) && documents.has(row.input.key));
   retry.disabled = busy;
   ui['skipped-drawings-title'].textContent = `Skipped drawings (${failed})${excludedLoads.size ? ` · ${excludedLoads.size} excluded` : ''}`;
   ui['skipped-drawings-list'].replaceChildren(...items.map(item => {
     const { file, stage, reason, page, excluded, note } = item;
     const row = cell('li', `${stage} · ${file}${page ? ` · Page ${page}` : ''} · ${reason}${excluded ? ` · Excluded: ${note}` : ''}`);
+    if(stage==='Extraction'&&!sharedActive()){
+      const sheet=manualByPath.get(JSON.stringify([file,page]));
+      if(sheet){const manual=button('Verify manually',()=>openSkippedManualQueue(sheet));manual.disabled=busy;row.append(' ',manual);}
+    }
     if (stage !== 'Extraction' && !sharedActive()) {
       const action = button(excluded ? 'Undo exclusion' : 'Exclude from this drawing set', () => {
         if (excluded) {
@@ -2932,7 +3056,7 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
       }
       if(reading.extractionTimedOut&&(job.retryPass??1)>=3) {
         const seconds=retryTimeoutMs(run?.retryTimeouts??retryTimeouts(),'ocr',2)/1000;
-        reading.error='Extraction skipped after the final automatic retry ('+seconds+' seconds). Use Retry skipped extraction if needed.';
+        reading.error='Extraction skipped after the final automatic retry ('+seconds+' seconds). Use Manual review required or Retry skipped extraction.';
       }
       let row=reading;
       if (job.seed) { mergeOcrFields(job.seed,reading); row=job.seed; }
@@ -3747,7 +3871,7 @@ function drawSelectedDrawing(){
   const heading=cell('div','','selected-drawing-heading');
   heading.append(cell('strong',valueOf(row,'number')||row.input.name),reviewBadge(cell('span','','review-badge'),qa.kind,qa.label));
   const actions=cell('div','','actions');
-  const open=button('Open sheet review',()=>setStep('sheet'),{class:'primary'});
+  const open=button(needsManualReview(row)?'Verify skipped drawing':'Open sheet review',()=>needsManualReview(row)?openSkippedManualQueue(row):setStep('sheet'),{class:'primary'});
   open.disabled=reviewBusy();
   actions.append(open);
   const compare=comparisonButton(row);
@@ -3785,6 +3909,7 @@ ui['review-drawing-export'].addEventListener('click', async () => {
 function fillInspectionChecks(container, row) {
   const expanded = new Map([...container.querySelectorAll('[data-inspection-group]')].map(group=>[group.dataset.inspectionGroup,group.open]));
   container.replaceChildren();
+  if(needsManualReview(row)){const manual=button('Verify skipped drawing',()=>openSkippedManualQueue(row),{class:'primary'});manual.disabled=busy||sharedActive()||!documents.has(row.input.key);container.append(manual);}
   if (rowAwaitingOcr(row)) container.append(cell('p', row.ocrError || `${pendingReadingLabel(row)} on ${row.pendingOcr.length} field(s). Other checks are available below.`, 'hint'));
   if (row.confirmed) container.append(cell('p', `Reviewed · ${new Date(row.confirmed.at).toLocaleString('en-GB')}`, 'hint'));
   const groups = {open:[], rejected:[], accepted:[]};
@@ -6374,6 +6499,7 @@ function checkEvidence(row, issue) {
 
 function openCheck(row, issue, inQueue = false) {
   if (!sharedViewScope(row)) return;
+  if(needsManualReview(row)&&!sharedActive()&&!busy&&documents.has(row.input.key)&&(row.error||issue.group==='PDF extraction')){openSkippedManualQueue(row);return;}
   quick = inQueue;
   currentCheck = { row, key: issueKey(row, issue) };
   pickRow(row, issue.field || (issue.group?.startsWith('Matching text ·') ? undefined : 'titleBlock'));

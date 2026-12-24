@@ -1,3 +1,5 @@
+import {parseManualOcrVerification} from './manual-verification-record.js';
+export {parseManualOcrVerification} from './manual-verification-record.js';
 import { presenceFields } from './presence-fields.js';
 import { checkedReadingConflict, readingConflictText } from './ocr-evidence.js';
 import { parsePaperSize } from './sheet-size.js';
@@ -53,21 +55,14 @@ export function mergeOcrFields(row, update) {
   return true;
 }
 
-export function parseManualOcrVerification(record) {
-  const actor=typeof record?.actor==='string' ? record.actor.trim().slice(0,90) : '';
-  const value=typeof record?.value==='string' ? record.value.trim().slice(0,4000) : null;
-  const millis=typeof record?.at==='string' ? Date.parse(record.at) : NaN;
-  if (!actor || value===null || !Number.isFinite(millis)) return null;
-  return {actor,value,at:new Date(millis).toISOString()};
-}
 
 export function mappedReading(row,field) {
-  return field==='history'?row.history:field==='sheetSize'?row.sheetSize?.printed:row.values?.[field];
+  return field==='history'?row.history:field==='sheetSize'?row.sheetSize?.printed:isGraphicalField(field)?row.presence?.[field]:row.values?.[field];
 }
 export function currentManualOcrVerification(row, field) {
   const reading=mappedReading(row,field);
   const record=parseManualOcrVerification(reading?.manualVerification);
-  const value=field==='history' ? reading?.revision : field==='sheetSize'?reading?.code:reading?.override ?? reading?.value;
+  const value=field==='history' ? reading?.revision : field==='sheetSize'?reading?.code:isGraphicalField(field)?reading?.status:reading?.override ?? reading?.value;
   return record && record.value===value ? record : null;
 }
 export function uncertainReading(row,field) {
@@ -75,21 +70,25 @@ export function uncertainReading(row,field) {
 }
 
 export function manualOcrVerifications(row) {
-  return [...Object.keys(row.values??{}), 'history','sheetSize'].flatMap(field=>{
+  return [...Object.keys(row.values??{}), 'history','sheetSize',...graphicIds].flatMap(field=>{
     const record=currentManualOcrVerification(row,field);
     const previousReadings=checkedReadingConflict(mappedReading(row,field)?.readingConflict);
     return record ? [{field,...record,...(previousReadings?{previousReadings}:{})}] : [];
   });
 }
 
-export function verifyWaitingOcrField(row, id, input, {allowAlreadyRead=false}={}) {
-  if (isGraphicalField(id) || (id==='sheetSize'&&!uncertainReading(row,id)&&!allowAlreadyRead) || !row.template?.boxes?.[id] || (!row.pendingOcr?.includes(id) && !allowAlreadyRead)) {
+export function verifyWaitingOcrField(row, id, input, {allowAlreadyRead=false,allowGraphics=false}={}) {
+  if ((isGraphicalField(id)&&!allowGraphics) || (id==='sheetSize'&&!uncertainReading(row,id)&&!allowAlreadyRead) || !row.template?.boxes?.[id] || (!row.pendingOcr?.includes(id) && !allowAlreadyRead)) {
     throw new Error('This field is no longer waiting for OCR.');
   }
   const record=parseManualOcrVerification(input);
   if (!record) throw new Error('Enter your name and the value you read on the drawing.');
   if (!record.value && input.blank!==true) throw new Error('Enter the value or explicitly confirm the field is blank.');
-  if (id==='sheetSize') {
+  if (isGraphicalField(id)) {
+    if(!['present','missing'].includes(record.value))throw new Error('Choose Present or Missing from the PDF.');
+    row.presence??={};
+    row.presence[id]={status:record.value,manualVerification:record};
+  } else if (id==='sheetSize') {
     const code=parsePaperSize(record.value);
     if(!code)throw new Error('Enter the printed size (A0–A6).');
     record.value=code;

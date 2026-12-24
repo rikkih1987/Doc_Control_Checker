@@ -253,3 +253,7 @@ Extraction ranks OCR readings by confidence and agreement, never by whether a va
 **Compare → Previous submission** loads verified QA-complete Issue Register records from the current published project. Pair by unique drawing number and compare revisions, comparable recorded fields and PDF hash/page; new, revised, unchanged, same-revision byte changes, missing and uncertain cases are separate. Byte differences are not proof of a design change; missing is provisional if intake or identity is incomplete. Previous comparison is optional, and neither it nor an unchanged PDF carries a prior approval into a fresh submission. The Reference register tab retains its existing comparison policy.
 
 Repeatable synthetic benchmark scripts: node scripts/benchmark-mixed-submissions.mjs (5,000 simulated readings and concurrent journal operations), and python scripts/benchmark-mixed-pdfs.py --html release/DC_Wizard.html --count 5000 (actual standalone browser, fictional native-text PDFs). These do not measure HDR network or production OCR performance.
+
+### Manual review after extraction retries
+
+From Review or Add PDFs choose **Manual review required**. Inspect the connected original PDF, confirm the mapped layout and each unresolved value or graphic, and use **Verify & next drawing**. Native reads already obtained are retained. Checks are rerun and verification is recorded by reviewer; missing or noncompliant values still fail. PDFs that never loaded must be reconnected before verification.

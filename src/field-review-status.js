@@ -52,7 +52,7 @@ export function drawingReviewStatus(row,checks=[]) {
   const pending=rowAwaitingOcr(row) && !row.ocrError;
   if(!row.template && row.layoutRecognition && !row.error)return {kind:'blocking',label:'Needs layout',finding:'Title block layout',pending};
   const blocked=blockingIssues(row),open=openIssues(row);
-  if(row.error||row.ocrError)return {kind:'skipped',label:row.ocrError?'OCR needs retry':'Extraction skipped',finding:open[0]?.group,pending:false};
+  if(row.error||row.ocrError)return {kind:'skipped',label:'Manual review required',finding:open[0]?.group,pending:false};
   if(rowRejected(row))return {kind:'blocking',label:'Rejected',finding:(open.find(issue=>decisionFor(row,issue)?.outcome==='reject')??blocked[0])?.group,pending};
   if(blocked.length)return {kind:'blocking',label:'Blocking',finding:blocked[0].group,pending};
   if(open.length)return {kind:'warning',label:'Warning',finding:open[0].group,pending};

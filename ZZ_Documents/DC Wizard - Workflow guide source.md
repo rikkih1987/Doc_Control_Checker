@@ -161,7 +161,7 @@ Review native text results first; slower image-based work continues in the backg
 > **Important:** Only exhausted timeouts are skipped; permanent read errors are not repeatedly retried. Partial results cannot be signed off. Local disk staging is optional; the title-block trial preserves OCR scale and graphic thresholds.
 
 # Verify a field manually
-Read the printed value yourself if OCR is waiting, uncertain or has conflicting readings.
+Read the printed value yourself when OCR is waiting, uncertain or has exhausted retries.
 
 1. Choose **Reviewing as** in Review. Open the field and click **Verify manually**.
 2. Inspect the PDF crop and enter the actual value. The selected reviewer is recorded automatically.
@@ -169,9 +169,11 @@ Read the printed value yourself if OCR is waiting, uncertain or has conflicting 
 
 {img named-verification|The verification uses the selected reviewer without asking for a name again.}
 
-{flow Read drawing|P01|Verify value|P01 recorded|Run rule|P03 required: fail}
+4. After all retries, select **Manual review required** in Review or Add PDFs. Inspect the original PDF, choose the layout if needed, verify each outstanding value or graphic, then select **Verify & next drawing**.
 
-> **Manual verification is not approval.** A verified P01 still fails if P03 is required. Revision history also allows the previous printed revision to be recorded.
+{img manual-skipped|The manual queue includes only remaining failed sheets; existing extracted values are retained. Reconnect PDFs that could not be loaded.}
+
+> **Manual verification is not approval.** A verified P01 still fails if P03 is required. The reviewer and verified values are recorded.
 
 # Review
 Use the fixed Review tabs to keep your place; the reviewer name stays visible.

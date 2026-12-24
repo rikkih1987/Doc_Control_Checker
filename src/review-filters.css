@@ -379,3 +379,13 @@
 }
 /* The shared-review dropdown opens above the fixed tab strip. */
 .review-workspace-header { position:relative; z-index:12; }
+/* One compact recovery dialog instead of re-running extraction. */
+#manual-skipped-dialog{width:min(1160px,96vw);max-width:96vw}
+.manual-skipped-columns{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,1fr);gap:12px;align-items:start}
+.manual-skipped-viewer{position:sticky;top:0;min-width:0}
+.manual-skipped-viewer canvas{max-width:100%;max-height:58vh;object-fit:contain}
+.manual-skipped-editor{display:grid;gap:7px}
+.manual-skipped-field{display:grid;grid-template-columns:1fr auto;gap:5px;align-items:center;border:1px solid #cbd5e1;border-radius:5px;padding:8px}
+.manual-skipped-field>input:not([type=checkbox]),.manual-skipped-field>select,.manual-skipped-field>.stack{grid-column:1/-1;width:100%}
+.manual-skipped-field>label{margin:0}
+@media(max-width:760px){.manual-skipped-columns{grid-template-columns:1fr}.manual-skipped-viewer{position:static}}
