@@ -308,13 +308,13 @@ Keep project setup and completed records in a central master folder.
 > **Reference register:** stays where it is (file or supported live link). If the central folder is unavailable, the latest version cannot be verified. Do not proceed as if a cached setup were current.
 
 # Complete a submission
-For a published project, create a permanent QA record after all mandatory checks are resolved.
+Create a permanent QA record after all mandatory checks are resolved. For an unlinked shared review choose **Link / publish project**; the drawings and decisions stay intact.
 
-1. Check readiness: all loaded PDFs connected, checks run, blocking findings resolved and review confirmations complete. An expected list is optional; without it, QA covers the loaded drawings only.
+1. Check readiness: all loaded PDFs connected, checks run, blocking findings resolved and review confirmations complete. Use **Mark eligible drawings reviewed** for a confirmed batch. An expected list is optional; without it, QA covers the loaded drawings only.
 2. If register Compare is required, verify the current reference file or live link and resolve differences. Optional Compare is recorded but does not block.
 3. In Review → **Submission & exports**, select **Complete submission**. Your milestone / submission ref and any optional package or purpose are carried forward. Confirm the reviewer, then **Save QA completion**. Retry if interrupted.
 
-{img complete-submission-exceptions|The dialogue lists accepted exceptions and names the person completing the submission. Unnamed local decisions are attested by that person.}
+{img complete-submission-exceptions|The dialogue lists accepted exceptions and the reviewer. Optional comparison differences do not block completion. Unnamed local decisions are attested by that person.}
 
 {status Approved exception counts|green|Rejected / unverified|red}
 

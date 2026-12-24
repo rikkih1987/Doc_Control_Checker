@@ -5,6 +5,7 @@ const format = 1;
 const packPrefix = 'DCW-pack-';
 const eventPrefix = 'decision-';
 const replacementPrefix = 'replacement-';
+const projectLinkPrefix = 'project-link-';
 const journalName = 'DC Wizard changes';
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const readCache = new WeakMap();
@@ -459,7 +460,7 @@ async function readSharedReviewOnce(folder, verify) {
     }
   }
   const journal = await folder.getDirectoryHandle(journalName);
-  const files = [...await entries(journal,eventPrefix),...await entries(journal,replacementPrefix)];
+  const files = [...await entries(journal,eventPrefix),...await entries(journal,replacementPrefix),...await entries(journal,projectLinkPrefix)];
   const currentNames = new Set(files.map(([name]) => name));
   const prior = cache?.packName === packName ? cache.records : new Map();
   if ([...prior.keys()].some(name => !currentNames.has(name))) {
@@ -472,7 +473,7 @@ async function readSharedReviewOnce(folder, verify) {
   for (let i = 0; i < queue.length; i += 24) {
     for (const [name, event] of await Promise.all(queue.slice(i, i + 24).map(async ([name, handle]) => {
       const event = await readEntry(name, handle);
-      const prefix=name.startsWith(replacementPrefix)?replacementPrefix:eventPrefix;
+      const prefix=name.startsWith(replacementPrefix)?replacementPrefix:name.startsWith(projectLinkPrefix)?projectLinkPrefix:eventPrefix;
       if (name !== `${prefix}${event?.id}.json`) throw new Error(`Shared record “${name}” has a mismatched identifier.`);
       if (prior.has(name) && JSON.stringify(prior.get(name)) !== JSON.stringify(event)) {
         throw new Error(`Shared record “${name}” was edited outside DC Wizard. Check the shared folder before continuing.`);
@@ -517,7 +518,18 @@ async function readSharedReviewOnce(folder, verify) {
   derived.conflicts=derived.conflicts.filter(item=>!retiredKeys.has(item.sheetKey));
   derived.held=derived.held.filter(item=>!retiredKeys.has(item.event?.sheetKey));
   for(const conflict of amended.conflicts)derived.conflicts.push({kind:'replacement',key:conflict.fromKey,sheetKey:JSON.stringify([conflict.fromKey,1]),events:conflict.records});
-  const state={folder,pack:{...pack,snapshot:amended.snapshot,assignments:Object.fromEntries(Object.entries(pack.assignments).filter(([key])=>activeKeys.has(key)))},events,...derived,
+  const projectLinks=[...records].filter(([name])=>name.startsWith(projectLinkPrefix)).map(([,record])=>record);
+  const validLinks=projectLinks.filter(record=>{
+    const roster=record?.teamBasis?derived.acceptedTeamEvents.get(record.teamBasis)?.team:initialTeam(pack);
+    return record?.type==='dcw-shared-project-link'&&record.format===format&&identifier(record.id)&&
+      record.packId===pack.id&&record.packVersion===pack.version&&Number.isFinite(Date.parse(record.at))&&
+      validSharedProjectPin(record.projectPin)&&canReview(roster,record.actor);
+  });
+  const uniquePins=new Set(validLinks.map(record=>JSON.stringify(record.projectPin)));
+  const projectLinkConflict=validLinks.length!==projectLinks.length||uniquePins.size>1||
+    Boolean(pack.snapshot.projectPin&&validLinks.some(record=>JSON.stringify(record.projectPin)!==JSON.stringify(pack.snapshot.projectPin)));
+  const projectLink=projectLinkConflict?null:validLinks[0]??null;
+  const state={folder,projectLink,projectLinks,projectLinkConflict,pack:{...pack,snapshot:amended.snapshot,assignments:Object.fromEntries(Object.entries(pack.assignments).filter(([key])=>activeKeys.has(key)))},events,...derived,
     replacements:amended.records,replacementHeads:amended.heads,replacementConflicts:amended.conflicts,
     lastSyncedAt:new Date().toISOString()};
   if (!cache || started >= cache.started) {
@@ -674,4 +686,30 @@ export async function writeSharedReplacements(folder, expectedPack, actorId, dra
     catch(error){throw Object.assign(new Error(saved.length+' of '+records.length+' corrections saved. Refresh to confirm before retrying. '+error.message),{saved});}
   }
   return saved;
+}
+
+function validSharedProjectPin(pin){
+  return object(pin)&&/^[a-f0-9-]{36}$/.test(pin.projectId??'')&&/^[a-f0-9]{64}$/.test(pin.hash??'')&&
+    Number.isSafeInteger(pin.version)&&pin.version>0&&limit(pin.name,100)&&Boolean(pin.name.trim());
+}
+export async function writeSharedProjectLink(folder,expectedPack,actorId,pin){
+  if(!validSharedProjectPin(pin))throw new Error('Invalid published project version.');
+  const current=await readSharedReview(folder,{verify:true});
+  if(current.pack.id!==expectedPack.id||current.pack.version!==expectedPack.version)throw new Error('The shared review changed. Reopen it before linking a project.');
+  const actor=current.team.find(person=>person.id===actorId&&person.active);
+  if(!actor||current.conflicts.some(item=>item.kind==='team'))throw new Error('Choose an active reviewer and resolve team conflicts before linking.');
+  if(current.projectLinkConflict)throw new Error('Conflicting project links exist; resolve them with your review team before completing.');
+  const existing=current.pack.snapshot.projectPin??current.projectLink?.projectPin;
+  if(existing){
+    if(JSON.stringify(existing)===JSON.stringify(pin))return current;
+    throw new Error('This shared review is already linked to another published project version.');
+  }
+  const record={type:'dcw-shared-project-link',format,id:crypto.randomUUID(),packId:current.pack.id,packVersion:current.pack.version,
+    projectPin:pin,actor:actor.id,actorName:actor.name,at:new Date().toISOString(),teamBasis:current.teamHead?.id??null};
+  const journal=await folder.getDirectoryHandle(journalName);
+  await writeNewFile(journal,projectLinkPrefix+record.id+'.json',record);
+  const next=await readSharedReview(folder,{verify:true});
+  if(next.projectLinkConflict||JSON.stringify(next.projectLink?.projectPin)!==JSON.stringify(pin))
+    throw new Error('The project link could not be verified; refresh and check for competing links.');
+  return next;
 }

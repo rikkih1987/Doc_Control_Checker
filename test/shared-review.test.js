@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   deriveSharedReview, publishSharedReview, readSharedReview, sharedDecisionKey, sharedSheetKey,
-  writeSharedReviewEvent, writeSharedReviewEvents,
+  writeSharedReviewEvent, writeSharedReviewEvents, writeSharedProjectLink,
 } from '../src/shared-review.js';
 
 const missing = () => new DOMException('Missing', 'NotFoundError');
@@ -403,4 +403,29 @@ test('explicit verification metadata is preserved across competing reviewers and
   assert.equal(second.conflicts.length,0);
   assert.equal(second.corrections[sharedDecisionKey(a,'field:revision')].correction.verify,true);
   assert.equal(second.corrections[sharedDecisionKey(a,'field:revision')].correction.value,'P01');
+});
+
+test('unlinked shared review can attach an immutable project reference without rewriting pack or decisions',async()=>{
+ const {folder,other,pack}=await fixture();
+ await writeSharedReviewEvent(folder,pack,decision('Alex'));
+ const pin={projectId:crypto.randomUUID(),hash:'a'.repeat(64),version:1,name:'MOR1A'};
+ const linked=await writeSharedProjectLink(folder,pack,'Priya',pin);
+ assert.deepEqual(linked.projectLink.projectPin,pin);
+ assert.deepEqual(linked.pack.snapshot,snapshot);
+ assert.equal(linked.decisions[key].actor,'Alex');
+ assert.equal(linked.assignments[a],'Alex');
+ const remote=await readSharedReview(other,{verify:true});
+ assert.deepEqual(remote.projectLink.projectPin,pin);
+ assert.equal(remote.projectLinkConflict,false);
+ assert.equal((await writeSharedProjectLink(other,pack,'Alex',pin)).projectLinks.length,1);
+ await assert.rejects(writeSharedProjectLink(other,pack,'Alex',{...pin,projectId:crypto.randomUUID()}),/already linked/);
+ // An independently introduced incompatible link is detected rather than silently chosen.
+ const journal=await folder.getDirectoryHandle('DC Wizard changes');
+ const second={...linked.projectLink,id:crypto.randomUUID(),projectPin:{...pin,projectId:crypto.randomUUID()}};
+ const file=await journal.getFileHandle('project-link-'+second.id+'.json',{create:true});
+ const writer=await file.createWritable();await writer.write(JSON.stringify(second));await writer.close();
+ const conflicted=await readSharedReview(other,{verify:true});
+ assert.equal(conflicted.projectLinkConflict,true);
+ assert.equal(conflicted.projectLink,null);
+ assert.equal(conflicted.decisions[key].actor,'Alex');
 });

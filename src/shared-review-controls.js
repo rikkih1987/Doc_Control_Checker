@@ -148,7 +148,7 @@ export function createSharedReviewControls({
   const inView = row => inScope(row) && (!state || !onlyMine || state.assignments?.[sharedSheetKey(row)] === actor);
   const update = (scopeChanged = false) => onChanged(state, actor, { scopeChanged });
   const stateToken = state => JSON.stringify([
-    state.pack.id, state.pack.version,
+    state.pack.id, state.pack.version, state.projectLink?.projectPin??null, (state.projectLinks??[]).map(record=>record.id).sort(), state.projectLinkConflict??false,
     eventCollection(state).map(event => event.id).sort(),
     (state.replacements??[]).map(record=>record.id).sort(),
     (state.held ?? []).map(item => item.event?.id ?? item.reason).sort(),
