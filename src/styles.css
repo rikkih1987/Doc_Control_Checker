@@ -766,6 +766,10 @@ button.drawing-run-badge { background:#fceced; color:#922a3a; }
 
 /* Add PDFs: a status-first workbench. The PDF viewer appears only on demand. */
 .workspace[data-step=files] { grid-template-columns:minmax(0,360px) minmax(0,1fr); }
+/* Keep Help at its intrinsic height even when the right-hand dashboard spans both rows. */
+@media (min-width:961px) {
+ .workspace[data-step=files] { grid-template-rows:max-content minmax(0,1fr); }
+}
 .workspace[data-step=files] #intake-dashboard { grid-column:2;grid-row:1 / span 2;min-width:0;display:grid;gap:.7rem; }
 .workspace[data-step=files] #intake-dashboard[hidden] { display:none; }
 .workspace[data-step=files]:not([data-files-pdf=true]) .viewer { display:none; }
@@ -801,7 +805,7 @@ button.drawing-run-badge { background:#fceced; color:#922a3a; }
 .intake-table td button { font-size:.72rem; }
 .intake-table td small { display:block;color:var(--muted);margin-top:.15rem; }
 .intake-progress-list .intake-dashboard-header:last-of-type { margin-top:.65rem; }
-@media(max-width:950px) {
+@media(max-width:960px) {
  .workspace[data-step=files] { grid-template-columns:minmax(0,1fr); }
  .workspace[data-step=files] #intake-dashboard { grid-column:1;grid-row:auto; }
  .workspace[data-step=files] .viewer { grid-column:1;grid-row:auto;position:static; }

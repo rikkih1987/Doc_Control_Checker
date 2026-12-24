@@ -25,6 +25,18 @@ with sync_playwright() as p:
     dash=page.locator('#intake-dashboard');rows=page.locator('#intake-progress-rows')
     expect(dash).to_be_visible();expect(page.locator('#drawing-pdf-viewer')).to_be_hidden()
     expect(page.locator('#intake-dashboard-state')).to_contain_text('Ready to add PDFs')
+    # A tall right-hand progress list must not stretch the Help row.
+    dash.evaluate("(e)=>e.style.minHeight='1500px'")
+    for width in (1500, 1100, 961, 960, 800):
+        page.set_viewport_size({'width':width,'height':950})
+        for expanded in (False, True):
+            page.locator('#step-help').evaluate('(e,v)=>e.open=v',expanded)
+            gap=page.evaluate("document.querySelector('.setup').getBoundingClientRect().top-document.querySelector('.step-help').getBoundingClientRect().bottom")
+            assert 0<=gap<=20, (width,expanded,gap)
+    page.set_viewport_size({'width':1500,'height':950})
+    page.locator('#step-help').evaluate('(e)=>e.open=false')
+    dash.evaluate("(e)=>e.style.minHeight=''")
+
     page.locator('#intake-auto-extract').uncheck()
     page.locator('#open-drawing-manager').click()
     expect(page.locator('#extract-in-batches')).not_to_be_checked()

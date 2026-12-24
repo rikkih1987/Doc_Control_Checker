@@ -139,7 +139,7 @@ See what the tool has done and what still needs attention.
 2. Filter **Needs action** or **Skipped**. Use **View full list** for reasons and **Preview** for PDF evidence.
 3. Select **Review loaded drawings** to work on ready results. Retry skipped extraction or reconnect unreadable files after correcting them.
 
-{img intake-dashboard|The right-hand dashboard tracks the submission. The PDF preview is available on demand.}
+{img intake-dashboard|Drawing controls sit directly below Help. The right-hand dashboard tracks progress; Preview opens the PDF on demand.}
 
 {img progress-details|1 Loaded, Extracted and Checked mean the process ran. 2 QA result says whether it passed.}
 
