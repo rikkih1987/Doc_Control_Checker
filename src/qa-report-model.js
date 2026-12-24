@@ -1,7 +1,7 @@
 // Reporting projects the verified review state. Do not rerun uniqueness on a
 // reviewer's assigned subset or derive a new result from the displayed text.
 import { manualOcrVerifications } from './ocr-review.js';
-import { fields, metadataFields, reviewFields, ruleFieldKey, valueOf } from './checks.js';
+import { checkKinds, fields, metadataFields, reviewFields, ruleFieldKey, valueOf } from './checks.js';
 import { checkRuleSummary } from './check-builder-model.js';
 import { reviewCheckBlocker } from './field-review-status.js';
 import { decisionFor } from './review-decisions.js';
@@ -78,6 +78,7 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], prio
   for (const row of selected) for (const field of reviewFields(row.template)) fieldLabels.set(ruleFieldKey(field),field.label);
   const checks = configured.map((check,index) => ({
     id:String(index), title:fieldLabels.get(check.field) || fieldLabel(check.field),
+    type:({mask:"Formatted rule",segments:"Formatted rule",titlePattern:"Formatted rule",allowed:"Allowed values",unique:"Unique value",filenameComposition:"Combined fields",filenameNumber:"Match drawing number",filenameRevision:"Match number / revision",printedSize:"Match PDF size",historyRevision:"Match revision",revisionSequence:"Revision sequence"})[check.kind]??checkKinds[check.kind]??"Drawing check",
     requirement:checkRuleSummary(check),
   }));
   const auditByKey = new Map(), packAudit = [];
@@ -148,7 +149,7 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], prio
     stats[model.status]++;
     return model;
   });
-  if (hasOther) checks.push({id:'other', title:'Other findings', requirement:'Extraction, layout, or previous-register findings'});
+  if (hasOther) checks.push({id:'other', title:'Other findings', type:'Review findings', requirement:'Extraction, layout, or previous-register findings'});
   // Prioritise unresolved failures before warnings/exceptions if large exports hit the evidence budget.
   captures.sort((a,b) => priority.indexOf(a.item.state)-priority.indexOf(b.item.state));
   const report={

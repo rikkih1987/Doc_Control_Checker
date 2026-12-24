@@ -15,7 +15,8 @@ profile={'type':'hdr-doc-control-profile','version':1,'name':'Riverside QA', 'te
       'title':{'x':.55,'y':.07,'width':.41,'height':.08}}}
 ], 'rules':{'drawingChecks':[{'field':'number','kind':'unique'},
     {'field':'revision','kind':'allowed','values':['P03']},
-    {'field':'filename','kind':'filenameNumber'}]}}
+    {'field':'filename','kind':'filenameNumber'},
+    {'field':'title','kind':'allowed','values':['FOUNDATION PLAN']+['LONG VALID DRAWING TITLE '+str(i)+' - EXAMPLE CONSTRUCTION AREA AND DISCIPLINE' for i in range(40)]}]}}
 
 def pdf(name,number,rev):
     buf=io.BytesIO(); c=Canvas(buf,pagesize=(500,350))
@@ -27,6 +28,8 @@ def pdf(name,number,rev):
     return dict(name=name,mimeType='application/pdf',buffer=buf.getvalue())
 
 def download(page,button,folder):
+    if button.get_attribute('id')=='export-qa-report':
+        button.click();button=page.locator('#qa-export-save')
     with page.expect_download() as event: button.click()
     dest=Path(folder)/event.value.suggested_filename
     event.value.save_as(dest)
@@ -45,7 +48,7 @@ def open_report(ctx,f):
 
 with TemporaryDirectory() as folder,sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('DCW_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
-    ctx=browser.new_context(accept_downloads=True)
+    ctx=browser.new_context(accept_downloads=True,viewport={'width':1500,'height':1000})
     app=ctx.new_page()
     app.on('dialog',lambda d:d.accept())
     app.goto((root/'release/DC_Wizard.html').as_uri())
@@ -72,6 +75,9 @@ with TemporaryDirectory() as folder,sync_playwright() as p:
     expect(report.locator('#metric-passed')).to_have_text('1')
     expect(report.locator('#coverage-warning')).to_be_visible()
     expect(report.locator('#shown')).to_have_text('2 drawings')
+    expect(report.locator('#evidence-panel')).to_be_hidden()
+    expect(report.locator('#action-mode')).to_have_count(0)
+    report.locator('#toggle-evidence').click()
     expect(report.locator('#details')).to_contain_text('P02')
     expect(report.locator('#details')).to_contain_text('P03')
     image=report.locator('#details img').first
@@ -85,15 +91,42 @@ with TemporaryDirectory() as folder,sync_playwright() as p:
     expect(report.locator('#shown')).to_have_text('1 drawing')
     expect(report.locator('#details')).to_contain_text('A-002')
     expect(report.locator('#details img')).to_have_count(0)
-    report.locator('#register-mode').click()
+    report.locator('#close-evidence').click()
     report.locator('[data-filter=all]').click()
     expect(report.locator('.matrix tbody tr')).to_have_count(3)
+    assert 'LONG VALID DRAWING TITLE' not in report.locator('.matrix thead').inner_text()
+    title_header=report.locator('.matrix thead th').filter(has_text='Drawing title')
+    assert len(title_header.get_attribute('title'))>200
+    assert title_header.bounding_box()['width']<250
+    report.locator('#column-picker summary').click()
+    report.locator('#column-options input[data-column="3"]').uncheck()
+    expect(title_header).to_have_count(0)
+    report.locator('#show-all-columns').click()
+    expect(title_header).to_have_count(1)
+    report.locator('#column-picker summary').click()
+    report.locator('.matrix tbody tr').filter(has_text='A-001').get_by_role('button',name='Revision — Failed — A-001').click()
+    expect(report.locator('#evidence-panel')).to_be_visible()
+    expect(report.locator('#details')).to_contain_text('Full rule')
     report.locator('#search').fill('A-003')
     expect(report.locator('.matrix tbody tr')).to_have_count(1)
     expect(report.locator('#details')).to_contain_text('Source PDF filename')
     expect(report.locator('#details')).to_contain_text('typo.pdf')
     expect(report.locator('#report-comparison')).to_contain_text('Not configured')
+    # Text-only and email handoff save the complete HTML without silently sending.
+    app.locator('#export-qa-report').click()
+    app.locator('#qa-export-evidence').select_option('none')
+    app.locator('#qa-export-filename').fill('quick-report')
+    with app.expect_download() as email_export:app.locator('#qa-export-email').click()
+    assert email_export.value.suggested_filename=='quick-report.html'
+    expect(app.locator('#qa-export-mail-draft')).to_have_attribute('href',__import__('re').compile('^mailto:'))
+    expect(app.locator('#qa-export-dialog')).to_contain_text('No email has been sent')
+    email_path=Path(folder)/'quick-report.html';email_export.value.save_as(email_path)
+    email_report=open_report(ctx,email_path)
+    expect(email_report.locator('#metric-total')).to_have_text('3')
+    expect(email_report.locator('#evidence-summary')).to_contain_text('0 crops')
+    app.locator('#qa-export-dialog').get_by_role('button',name='Close',exact=True).click()
     app.locator('#step-compare').click()
+
     app.locator('#previous-register').set_input_files(dict(name='reference.csv',mimeType='text/csv',buffer=
         b'Drawing number,Revision\nA-001,P02\nA-002,P04\nA-003,P03\n'))
     expect(app.locator('#compare-source')).to_contain_text('Read')
@@ -121,5 +154,19 @@ with TemporaryDirectory() as folder,sync_playwright() as p:
     disconnected=open_report(ctx,no_pdf)
     expect(disconnected.locator('#details')).to_contain_text('Source PDF was not connected at export')
     expect(disconnected.locator('#details img')).to_have_count(0)
+    # Approved exceptions count as accepted passes, without losing their audit.
+    app.locator('#review-issues-tab').click()
+    app.locator('#review-issue-rows').get_by_role('button',name='A-001',exact=True).click()
+    check=app.locator('#check-review');check.locator('textarea').fill('Authorised project exception.')
+    if check.locator('.decision-reviewer input').count():check.locator('.decision-reviewer input').fill('QA fixture reviewer')
+    check.get_by_role('button',name='Approve exception').click()
+    app.locator('#review-submission-tab').click()
+    app.locator('#export-qa-report').click()
+    app.locator('#qa-export-evidence').select_option('all')
+    approved_report=open_report(ctx,download(app,app.locator('#qa-export-save'),folder))
+    expect(approved_report.locator('#metric-passed')).to_have_text('2')
+    approved_report.locator('[data-filter=exception]').click()
+    expect(approved_report.locator('#shown')).to_have_text('1 drawing')
+    expect(approved_report.locator('#details')).to_contain_text('Authorised project exception.')
     browser.close()
 print('QA HTML, actual PDF crop, filter/matrix, missing coverage, CSV and disconnected evidence passed.')

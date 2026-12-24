@@ -316,15 +316,6 @@ const short = (value, max = 4000) => typeof value === 'string' ? value.slice(0, 
 const rowFields = values => Object.fromEntries(Object.entries(values ?? {})
   .filter(([id, value]) => referenceFieldKey(id) && typeof value === 'string').map(([id, value]) => [id, short(value)]));
 
-export async function exportComparisonWorkbook(summary, exceptions, candidates, coverage, filename = 'drawing-register-comparison') {
-  const workbook = new ExcelJS.Workbook();
-  addSheet(workbook, 'Drawing summary', summary, [28, 24, 18, 18, 50, 8, 65, 45]);
-  addSheet(workbook, 'Field exceptions', exceptions, [28, 24, 24, 42, 42, 50, 8, 65, 24, 18]);
-  addSheet(workbook, 'Similar references', candidates, [28, 28, 18, 52, 55]);
-  addCoverageSheet(workbook, coverage);
-  download(`${filename}.xlsx`, await workbook.xlsx.writeBuffer(), xlsxType);
-}
-
 export function parseSession(data) {
   if (data?.type !== 'hdr-doc-control-session' || data.version !== 1 ||
       !Array.isArray(data.inputs) || !Array.isArray(data.rows) || !Array.isArray(data.templates)) {

@@ -71,7 +71,8 @@ with sync_playwright() as p:
     assert page.evaluate('[window.ocr,window.graphical]')==[0,0],page.evaluate('[window.ocr,window.graphical]')
     # Draft contains incomplete coverage and does not claim graphical checks passed.
     page.locator('#review-submission-tab').click()
-    with page.expect_download() as d:page.locator('#export-qa-report').click()
+    page.locator('#export-qa-report').click()
+    with page.expect_download() as d:page.locator('#qa-export-save').click()
     import re
     payload=json.loads(re.search(r'<script type="application/json" id="qa-data">(.*?)</script>',Path(d.value.path()).read_text(),re.S).group(1))
     assert payload['coverage']['incomplete'] and payload['coverage']['pending']>0

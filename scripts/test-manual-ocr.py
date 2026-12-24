@@ -83,6 +83,7 @@ with sync_playwright() as p:
     page.locator('#review-submission-tab').click()
     with page.expect_download() as draft:
         page.locator('#export-qa-report').click()
+        page.locator('#qa-export-save').click()
     import re
     payload=json.loads(re.search(r'<script type="application/json" id="qa-data">(.*?)</script>',
         Path(draft.value.path()).read_text(),re.S).group(1))
@@ -131,6 +132,7 @@ with sync_playwright() as p:
     page.locator('#review-submission-tab').click()
     with page.expect_download() as download:
         page.locator('#export-qa-report').click()
+        page.locator('#qa-export-save').click()
     html=Path(download.value.path()).read_text()
     assert 'QA fixture reviewer' in html and 'manualVerifications' in html
     with page.expect_download() as download:

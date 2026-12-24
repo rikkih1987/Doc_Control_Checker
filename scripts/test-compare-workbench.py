@@ -3,7 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from playwright.sync_api import expect, sync_playwright
 from reportlab.pdfgen.canvas import Canvas
 
@@ -126,6 +126,22 @@ with sync_playwright() as p:
     with page.expect_download() as downloaded:
         page.locator('#export-comparison-excel').click()
     assert downloaded.value.suggested_filename.endswith('.xlsx')
+    output = load_workbook(io.BytesIO(downloaded.value.path().read_bytes()))
+    assert output.sheetnames == ['Summary','Drawing details','Field details','Similar references','Processing details']
+    summary_rows = list(output['Summary'].values)
+    assert any(row[0]=='Submitted drawings' and row[1]==4 for row in summary_rows)
+    assert any(row[0]=='Paired (complete or partial)' and row[1]==2 for row in summary_rows)
+    assert any(row[0]=='Reference only' and row[1]==0 and row[2]==4837 for row in summary_rows)
+    detail = output['Field details']
+    assert detail.freeze_panes == 'C2' and detail.auto_filter.ref == f'A1:J{detail.max_row}'
+    mismatch = next(row for row in detail.iter_rows(min_row=2) if row[0].value=='A-002' and row[2].value=='Revision')
+    assert [c.value for c in mismatch[:5]] == ['A-002','Values differ','Revision','P02','P01']
+    assert mismatch[3].fill.fgColor.rgb=='FFFBE5E8' and mismatch[4].fill.fgColor.rgb=='FFFBE5E8'
+    assert any(row[0]=='A-001' and row[1]=='Match' for row in detail.iter_rows(min_row=2,values_only=True))
+    assert any(row[0]=='Z-SHEET-10000' and row[1]=='Not compared' for row in detail.iter_rows(min_row=2,values_only=True))
+    assert detail.max_row == output['Drawing details'].max_row*3-2
+    assert output['Processing details'].max_row==1
+    output.close()
     page.locator('#previous-register').set_input_files(register(False))
     expect(summary).to_contain_text('0 of 4 submitted drawings paired',timeout=30000)
     diagnostic = page.locator('#compare-match-diagnostics')

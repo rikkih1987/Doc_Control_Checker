@@ -15,11 +15,19 @@ const countLabel=count=>count.toLocaleString('en-GB');
 const pageSize=100;
 const display=value=>value??'—';
 
-export function installPreviousSubmissionCompare({ui,getState,loadRecords,onTabChange,onOpenPdf,exportCsv}) {
+export function installPreviousSubmissionCompare({ui,getState,loadRecords,onTabChange,onOpenPdf,exportCsv,exportWorkbook}) {
   const get=id=>ui[id];
   let tab='reference',records=[],selectedId='',selectedKey='',filter='all',query='',page=0,epoch=0,loading=false,model;
   let unreadable=0,loaded=false,notice='';
   const select=get('previous-submission-picker');
+  const workbookExport=action('Export previous comparison Excel',()=>{
+    const record=records.find(item=>item.id===selectedId);
+    if(!record||!model||getState().busy)return;
+    void exportWorkbook(record,model);
+  });
+  workbookExport.id='previous-submission-export-excel';workbookExport.classList.add('primary');
+  workbookExport.disabled=true;
+  if(exportWorkbook)get('previous-submission-export').before(workbookExport);
   function selectTab(next,notify=true) {
     tab=next;
     get('compare-reference-tab').setAttribute('aria-pressed',String(next==='reference'));
@@ -128,6 +136,7 @@ export function installPreviousSubmissionCompare({ui,getState,loadRecords,onTabC
     get('previous-submission-prev').disabled=!page;
     get('previous-submission-next').disabled=page===lastPage;
     get('previous-submission-export').disabled=!model.results.length||state.busy;
+    workbookExport.disabled=!model.results.length||state.busy;
     detail(visible.find(item=>item.key===selectedKey),state);
   }
   function draw() {

@@ -206,22 +206,22 @@ The PDF remains visible while you review its individual fields.
 # Send a QA report
 Give the design team one visual HTML report with the findings and evidence.
 
-1. In Review → **Submission & exports**, choose **Export draft QA report**. Keep original PDFs connected for evidence crops. Open the downloaded HTML in Edge.
-2. Use **Failed**, **Passed**, **All drawings** or **Exceptions**. Search by drawing, check or package; expand a drawing for expected/observed values and crops.
+1. In Review → **Submission & exports**, choose **Export draft QA report**. Select screenshot evidence (failures only by default), then **Save QA report** or **Save & prepare email**. Attach the saved HTML to the email yourself.
+2. Open the HTML in Edge. Filter the single drawing register; choose check columns and click a drawing or check to open evidence and the full rule. Hide evidence for a wider grid.
 3. Check **Coverage and exclusions** and the separate register comparison result. Share through the approved project channel.
 
 {img review-fixed-tabs-submission|Submission & exports places readiness, corrections, QA report and data exports together.}
 
 {img qa-report|Example HTML report using fictional drawings. It opens on failures when there are failures.}
 
-> **Draft vs final:** A draft is a snapshot, not completion. The report contains mapped crops, not whole PDFs. Final Passed includes accepted exceptions; CSV is available for data import.
+> **Draft vs final:** A draft is a snapshot, not completion. The report contains mapped crops, not whole PDFs. Approved exceptions are counted separately within accepted passes; CSV is available for data import.
 
 # Compare against reference register
 Compare submitted drawings to a separate reference spreadsheet. This may be optional or required.
 
 1. In Drawing checks → **Reference register**, select the Excel/CSV source and map the worksheet, drawing number and other columns. Set Optional or Required.
 2. In **Compare → Reference register**, choose Paired, All fields match, Field differences or No match.
-3. Select a drawing to compare the reference and PDF values side by side. Use **Differences only** or **All fields**.
+3. Select a drawing for reference versus PDF values. **Export comparison Excel** has Summary, filterable Drawing details and Field details, plus Similar references and Processing details. Raw CSV is for data imports.
 
 {img compare|1 Select the paired drawing. 2 Reference register: P02. 3 PDF: P01.}
 
@@ -234,7 +234,7 @@ Compare the new drawing set to an earlier completed QA record.
 
 1. Open a published project, start a fresh submission and extract the new PDFs. Resolve unidentified drawing numbers.
 2. **Compare → Previous submission → Load / refresh completed submissions**. Choose the completed record.
-3. Filter and inspect new, revised, unchanged, missing or same-revision changed drawings. Export CSV if needed.
+3. Filter and inspect new, revised, unchanged, missing or same-revision changed drawings. Export the formatted Excel workbook (Summary, Drawing details, Field details and Processing details), or CSV for data imports.
 
 {img previous-submission|Compare current and previous revision, extracted fields and PDF identity for each drawing.}
 

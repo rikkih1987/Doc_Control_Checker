@@ -1,5 +1,6 @@
 """Exercise shared profiles, strict QA and the register through the offline build."""
 import json, os, io
+from openpyxl import load_workbook
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 from reportlab.pdfgen.canvas import Canvas
@@ -248,6 +249,13 @@ with sync_playwright() as p:
     pick.select_option(prior)
     expect(page.locator('#previous-submission-rows')).to_contain_text('Unchanged')
     expect(page.locator('#previous-submission-details')).to_contain_text('Identical recorded PDF SHA-256 hash and page')
+    with page.expect_download() as previous_workbook:
+        page.locator('#previous-submission-export-excel').click()
+    report=load_workbook(io.BytesIO(previous_workbook.value.path().read_bytes()))
+    assert report.sheetnames==['Summary','Drawing details','Field details','Processing details'], report.sheetnames
+    details=report['Drawing details']
+    assert details['A2'].value=='A-002' and details['B2'].value=='Unchanged'
+    assert details.freeze_panes=='C2' and details.auto_filter.ref=='A1:J2'
     page.locator('#compare-reference-tab').click()
     expect(page.locator('#compare-policy-status')).to_contain_text('All submitted drawings match')
 

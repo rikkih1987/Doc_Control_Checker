@@ -46,10 +46,13 @@ export async function captureQaEvidence(row,box,acquire) {
   },8000);
 }
 
-export async function exportQaReport(options, { getPdf, acquirePdf, progress = () => {}, filename, save }) {
+export async function exportQaReport(options, { getPdf, acquirePdf, progress = () => {}, filename, save, evidenceMode='all' }) {
   const {report,captures}=makeQaReport(options);
+  if(!['failures','all','none'].includes(evidenceMode))evidenceMode='all';
+  report.evidenceMode=evidenceMode;
   const jobs=new Map();
   for(const {row,box,item} of captures) {
+    if(evidenceMode==='none'||(evidenceMode==='failures'&&item.state!=='fail')){item.evidenceNote='Screenshot not requested by the report evidence setting. The full finding and its values remain included.';continue;}
     const key=JSON.stringify([row.input.key,row.number,box.x,box.y,box.width,box.height]);
     let job=jobs.get(key);
     if(!job) {job={row,box,items:[]};jobs.set(key,job);}

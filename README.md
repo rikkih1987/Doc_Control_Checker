@@ -135,7 +135,7 @@ Each workflow step shows its current status. In Step 2, check the reference mapp
 
 Map standard or custom extraction fields by name. The field’s comparison mode can require exact text, ignore case and extra spacing, or ignore all whitespace and case. The drawing number always uses the normalised identifier for pairing.
 
-In Step 5, open the details for an unmatched drawing to see the exact PDF number and similar reference numbers with their row numbers and differences. Suggested numbers require verification. **Next difference** cycles through fields on partially matched drawings and opens the PDF evidence when connected. **Export comparison Excel** produces a drawing summary, field exceptions and similar-reference suggestions.
+In Step 5, open the details for an unmatched drawing to see the exact PDF number and similar reference numbers with their row numbers and differences. Suggested numbers require verification. **Next difference** cycles through fields on partially matched drawings and opens the PDF evidence when connected. **Export comparison Excel** creates a formatted workbook: Summary includes outcome counts, scope and processing coverage; Drawing details and Field details have filterable expected/extracted values, colour-coded results and frozen headers. Similar references and Processing details preserve matching suggestions and individual skips. Previous submission also has an Excel export. Raw comparison CSV remains available for automation.
 
 
 ### Manage profiles and load a linked register
@@ -183,9 +183,9 @@ Use **Download last run timings** after processing. The JSON contains no filenam
 
 ### Share QA results as HTML
 
-From **Review → Export draft QA report**, send the one downloaded HTML file through your approved project channel. It opens offline in desktop Edge or another browser. **Action list** starts on Failed when there are failures. **Drawing register** shows the outcome for each configured check. Search, switch **Failed / Passed / All drawings**, or filter by check and drawing package; warning, exception and not-checked results are distinct, never marked as Passed. Coverage lists unresolved skips, missing expected PDFs and recorded exclusions.
+From **Review → Submission & exports → Export draft QA report**, choose the filename and screenshot evidence: unresolved failures only (default), all findings, or no screenshots. Save the HTML or choose **Save & prepare email** to download it and open an email draft for you to attach; DC Wizard does not send email. The report opens offline in Edge with one Drawing register, compact rule-type headers, frozen drawing/result columns, optional check columns, and a collapsible evidence panel. Search or filter Failed / Passed / All drawings, including warnings and recorded exceptions. Approved exceptions count as accepted passes when no unresolved checks remain. Coverage lists unresolved skips, missing expected PDFs and recorded exclusions.
 
-Each finding shows its reason, source PDF and page, and expected and observed values when available. Only the relevant mapped crop is embedded, never the whole PDF. Reconnect source PDFs before exporting for evidence. A metadata-only or unavailable crop is labelled, and very large reports can omit clips past the evidence budget without dropping the finding. Final shared QA reports still require a lead to verify the shared folder. Use **Export data CSV** if a flat data file is needed. Compare exports are unchanged.
+Each finding shows its reason, source PDF and page, and expected and observed values when available. Only the relevant mapped crop is embedded, never the whole PDF. Reconnect source PDFs before exporting for evidence. A metadata-only or unavailable crop is labelled, and very large reports can omit clips past the evidence budget without dropping the finding. Final shared QA reports still require a lead to verify the shared folder. Use **Export data CSV** if a flat data file is needed. For the comparison results, use the formatted comparison Excel workbook.
 
 ### Manage exports
 

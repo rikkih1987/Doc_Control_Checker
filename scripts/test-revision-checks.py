@@ -62,6 +62,7 @@ with TemporaryDirectory() as folder, sync_playwright() as p:
     page.locator('#review-submission-tab').click()
     with page.expect_download() as download:
         page.locator('#export-qa-report').click()
+        page.locator('#qa-export-save').click()
     target = Path(folder)/download.value.suggested_filename
     download.value.save_as(target)
     report = context.new_page()

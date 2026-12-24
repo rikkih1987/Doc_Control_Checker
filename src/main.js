@@ -55,7 +55,8 @@ import { describeReadSource, ocrConfidence, readingConflictText } from './ocr-ev
 import { createOcr, createSheetRenderScope, extractPage, openPdf, setPdfParserCount, resetPdfParsers, previewViewport, readLayoutLabelText, readLayoutLabelOcr, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
 import { canonical, captureFields, checkConfiguredDrawings, checkRegister, defaultRules, extractionFields, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
 import { download, matchTemplate, parseTemplate, saveJson, toCsv, workspaceKey } from './templates.js';
-import { addCoverageColumns, exportComparisonWorkbook, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
+import { createReferenceComparisonWorkbook, createPreviousComparisonWorkbook, downloadComparisonWorkbook } from './comparison-workbook.js';
+import { addCoverageColumns, exportRegister, openReferenceRegister, parseSession, readMappedReference, referenceMappingForBook, saveSession, suggestedReferenceColumns, validateExportHeadings } from './register-files.js';
 
 import { comparisonModes, parseReferenceMapping } from './reference-mapping.js';
 import { summariseSubmissionComparison } from './submission-comparison.js';
@@ -4308,7 +4309,7 @@ function drawComparisonResults() {
   ].filter(Boolean).join(' ');
   ui['compare-note'].hidden = !ui['compare-note'].textContent;
   const shared = sharedActive();
-  ui['export-comparison'].textContent = shared ? 'Export draft comparison CSV' : 'Export comparison CSV';
+  ui['export-comparison'].textContent = shared ? 'Export draft comparison CSV (raw)' : 'Export comparison CSV (raw)';
   ui['export-comparison-excel'].textContent = shared ? 'Export draft comparison Excel' : 'Export comparison Excel';
   ui['export-comparison'].disabled = ui['export-comparison-excel'].disabled = busy || !ready ||
     (shared && !sharedReview.actor) || (!drawings.length && !coverage?.items.length);
@@ -4636,16 +4637,12 @@ ui['export-comparison-excel'].addEventListener('click', async () => {
   ui['export-comparison-excel'].disabled = true;
   try {
     const { drawings, coverage } = comparisonExportData();
-    const summary = drawings.map(item => [item.number, drawingOutcomes[item.kind].label,
-      item.kind === 'partial' || item.kind === 'complete' ? `${item.matched} of ${item.checks.length}` : '',
-      item.reference?.sourceRow ?? '', item.row?.input.name ?? '', item.row?.number ?? '', item.detail,
-      comparisonMapping?.scope ? `${comparisonMapping.scope.heading} = ${comparisonMapping.scope.values.join(', ')}` : '']);
-    const exceptions = drawings.filter(item => item.kind !== 'outOfScope')
-      .flatMap(item => item.checks.filter(check => check.kind !== 'match').map(check => comparisonExportRow(item, check)));
-    const candidates = drawings.flatMap(item => item.candidates.map(candidate => [item.number, candidate.number,
-      candidate.sourceRow ?? '', candidate.title ?? '', explainDrawingDifference(item.number, candidate.number)]));
-    await exportComparisonWorkbook([['Drawing number', 'Drawing result', 'Fields matched', 'Reference row', 'Source PDF', 'Page', 'Details', 'Scope'], ...summary],
-      [comparisonHeaders, ...exceptions], [['PDF number', 'Reference number', 'Reference row', 'Reference title', 'Difference'], ...candidates], coverage, comparisonExportName());
+    await downloadComparisonWorkbook(createReferenceComparisonWorkbook(drawings, coverage, {
+      source: comparisonSource, worksheet:comparisonMapping?.sheet, headerRow:comparisonMapping?.header,
+      firstRow:comparisonMapping?.first, lastRow:comparisonMapping?.last, readAt:referenceRead?.at,
+      registerScopeHeading:comparisonMapping?.scope?.heading, registerScopeValues:comparisonMapping?.scope?.values,
+      fullScope:!sharedActive()||(sharedReview.canManage&&!sharedReview.onlyMine),
+    }), comparisonExportName());
   } catch (error) {
     message(`Could not export the comparison. ${error.message}`);
   } finally {
@@ -5019,7 +5016,7 @@ ui['export-csv'].addEventListener('click', async () => {
   finally { busy = false; refresh(); }
 });
 
-async function downloadQaSnapshot(final = false, save, completion, duringProcessing = false) {
+async function downloadQaSnapshot(final = false, save, completion, duringProcessing = false, exportOptions = {}) {
   const globalScope=final||!sharedActive()||sharedReview.canManage&&!sharedReview.onlyMine;
   const rows=results.filter(row=>reviewAvailable(row)&&(globalScope?sharedScope(row):sharedViewScope(row)));
   const visibleKeys = new Set(rows.map(sharedSheetKey));
@@ -5042,6 +5039,7 @@ async function downloadQaSnapshot(final = false, save, completion, duringProcess
   }, {
     getPdf:row=>documents.get(row.input.key), acquirePdf,
     progress(done,total){
+      exportOptions.progress?.(done,total);
       if(!duringProcessing && total && (done===0 || done===total || done%10===0)) {
         ui.progress.hidden = false;
         ui.progress.setAttribute('aria-label','Report evidence progress');
@@ -5049,26 +5047,69 @@ async function downloadQaSnapshot(final = false, save, completion, duringProcess
         message('Preparing QA report · '+done+' of '+total+' PDF crops checked…');
       }
     },
-    save, filename:final ? 'final-drawing-qa-report' : sharedActive() ? 'draft-drawing-qa-report' : 'drawing-qa-report',
+    save, evidenceMode:exportOptions.evidenceMode??'all', filename:exportOptions.filename??(final ? 'final-drawing-qa-report' : sharedActive() ? 'draft-drawing-qa-report' : 'drawing-qa-report'),
   });
   if (!save) message((final ? 'Final QA report exported from the verified shared snapshot' : 'QA report downloaded')+
     ' · '+result.drawings+' drawings · '+result.images+' PDF crops.'+
     (result.omitted?' Some crops were unavailable or omitted; reasons are in the report.':''));
+  return result;
 }
 
-ui['export-qa-report'].addEventListener('click', async () => {
+ui['export-qa-report'].addEventListener('click', () => {
   if (reviewBusy() || draftQaExporting || verifyingFinal || (sharedActive() && !sharedReview.actor)) return;
-  const duringProcessing=Boolean(progressiveIntake);
-  draftQaExporting=true;
-  if (!duringProcessing) busy=true;
-  updateExportControls();
-  try { await downloadQaSnapshot(false,undefined,undefined,duringProcessing); }
-  catch (error) { message('Could not export the QA report. '+error.message); }
-  finally {
-    draftQaExporting=false;
-    if (!duringProcessing) { busy=false; ui.progress.hidden=true; refresh(); }
-    else updateExportControls();
+  const {dialog,body,footer,status,show}=createManagementDialog('Export draft QA report',
+    'Every drawing and finding is included. Choose how much screenshot evidence to capture, then save the HTML or prepare an email.','qa-export-dialog');
+  const evidence=el('select');
+  evidence.id='qa-export-evidence';
+  evidence.append(new Option('Unresolved failures only (recommended / faster)','failures'),new Option('All findings (slower)','all'),new Option('No screenshots (fastest)','none'));
+  const filename=el('input');filename.id='qa-export-filename';filename.maxLength=100;
+  filename.value=sharedActive()?'draft-drawing-qa-report':'drawing-qa-report';
+  const emailSection=el('details','','section-card');
+  const recipient=el('input');recipient.placeholder='Optional recipient email';recipient.type='email';recipient.maxLength=250;
+  const subject=el('input');subject.value='Drawing QA report · '+(profileName||'Drawing submission');subject.maxLength=180;
+  const bodyText=el('textarea');bodyText.rows=4;bodyText.value='Please find attached the drawing QA report. Use the drawing register and Failed filter to review the outstanding drawing checks.';
+  bodyText.maxLength=1500;
+  emailSection.append(el('summary','Email draft (optional)'),field('To',recipient),field('Subject',subject),field('Message',bodyText),
+    el('p','DC Wizard saves the report and opens your default email application. Attach the downloaded HTML yourself if your email application cannot attach it automatically. Nothing is sent without you.','hint'));
+  body.append(field('Report filename',filename),field('Screenshot evidence',evidence),el('p','The screenshot setting only changes the included images, not QA outcomes, coverage or audit history.','hint'),emailSection);
+  const progress=el('progress');progress.hidden=true;progress.setAttribute('aria-label','Report evidence progress');body.append(progress);
+  let working=false;
+  function cleanFilename(){return filename.value.trim().replace(/\.html$/i,'').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').slice(0,100);}
+  const cancel=action('Cancel',()=>dialog.close());cancel.id='qa-export-cancel';
+  const saveButton=action('Save QA report',()=>void start(false),'primary');saveButton.id='qa-export-save';
+  const emailButton=action('Save & prepare email',()=>void start(true));emailButton.id='qa-export-email';
+  const controls=[evidence,filename,recipient,subject,bodyText,saveButton,emailButton,cancel];
+  function setWorking(value){working=value;controls.forEach(control=>control.disabled=value);}
+  async function start(email){
+    if(working||draftQaExporting||verifyingFinal||reviewBusy())return;
+    const name=cleanFilename();
+    if(!name){status.textContent='Enter a report filename.';filename.focus();return;}
+    if(email&&recipient.value&&!recipient.checkValidity()){emailSection.open=true;status.textContent='Enter a valid email address or leave it blank.';recipient.focus();return;}
+    const duringProcessing=Boolean(progressiveIntake);
+    setWorking(true);draftQaExporting=true;if(!duringProcessing)busy=true;updateExportControls();
+    status.textContent='Preparing QA report…';
+    try {
+      const result=await downloadQaSnapshot(false,undefined,undefined,duringProcessing,{evidenceMode:evidence.value,filename:name,
+        progress(done,total){progress.hidden=!total;progress.max=Math.max(total,1);progress.value=done;status.textContent=total?'Preparing evidence · '+done+' of '+total+' crops':'Preparing report…';}});
+      if(email){
+        // An offline HTML app cannot silently attach files to or send through
+        // a desktop mail client. Leave the user a deliberate mailto handoff.
+        const target=recipient.value.trim().replace(/[\r\n]/g,'');
+        const text=bodyText.value+'\n\nAttach the downloaded file: '+name+'.html';
+        const link=el('a','Open email draft','primary');
+        link.id='qa-export-mail-draft';link.href='mailto:'+encodeURIComponent(target)+'?subject='+encodeURIComponent(subject.value)+'&body='+encodeURIComponent(text);
+        body.replaceChildren(el('p','✓ Report saved · '+result.drawings+' drawings · '+result.images+' screenshots.'),el('p','Attach '+name+'.html to the email draft. No email has been sent.','hint'),link);
+        footer.replaceChildren(action('Close',()=>dialog.close()));
+        status.textContent='Ready to prepare email.';
+      }else dialog.close();
+    } catch(error){status.textContent='Could not export the QA report. '+error.message;}
+    finally{
+      draftQaExporting=false;if(!duringProcessing){busy=false;ui.progress.hidden=true;refresh();}else updateExportControls();
+      setWorking(false);
+    }
   }
+  dialog.addEventListener('cancel',event=>{if(working)event.preventDefault();else{event.preventDefault();dialog.close();}});
+  footer.append(cancel,emailButton,saveButton);show();
 });
 
 ui['export-final-register'].addEventListener('click', async () => {
@@ -7367,6 +7408,15 @@ const previousSubmissionCompare=installPreviousSubmissionCompare({
   onTabChange(){setComparePdfOpen(false);drawComparisonResults();},
   onOpenPdf(row,trigger){openComparisonPdf(row,undefined,trigger);},
   exportCsv(name,rows){download(name,toCsv(rows),'text/csv;charset=utf-8');},
+  async exportWorkbook(record,model) {
+    if(busy||sharedActive()&&!sharedReview.actor)return;
+    busy=true;refresh();
+    try{
+      await downloadComparisonWorkbook(createPreviousComparisonWorkbook(model,record,exportCoverage(scopedExportCoverage(currentCoverage(),model.fullScope))),
+        (sharedActive()?'draft-':'')+'previous-submission-'+record.id.slice(0,12));
+    }catch(error){message('Could not export the previous submission comparison. '+error.message);}
+    finally{busy=false;refresh();}
+  },
 });
 
 document.body.classList.add('choosing-project');

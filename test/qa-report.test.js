@@ -31,6 +31,7 @@ test('QA snapshot differentiates failed, passed, unmatched, approved and rejecte
   const {report,captures}=model(rows);
   assert.deepEqual(report.stats,{fail:1,pass:1,warning:0,exception:1,unchecked:2});
   assert.equal(report.failingChecks,1);
+  assert.equal(report.checks[1].type,'Allowed values');
   assert.deepEqual(report.rows.find(x=>x.number==='A-200').cells,{'0':'pass','1':'fail'});
   const failed=report.rows[1].issues[0];
   assert.equal(failed.expected,'P03');
@@ -120,7 +121,7 @@ test('offline report filters find secondary warnings and Keep Passed in the regi
     assert.equal(el('shown').textContent,'1 drawing');
     assert.match(el('details').innerHTML,new RegExp('<h3>'+text+'</h3>'));
   }
-  el('register-mode').onclick();
+  el('filter-all').onclick();
   el('check-filter').value='1';
   el('check-filter').onchange();
   assert.equal(el('shown').textContent,'2 drawings');

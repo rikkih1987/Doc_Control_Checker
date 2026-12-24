@@ -22,16 +22,17 @@
  </section>
  <p class="coverage-note" id="coverage-warning" hidden></p>
  <section class="coverage" id="report-comparison" aria-label="Independent QA results" hidden></section>
- <div class="main-bar"><div><h2 id="mode-title">Action list</h2><p class="subtle" id="mode-description">See what failed, why and where it appears on the drawing.</p></div>
- <nav class="modes" aria-label="Report layout"><button type="button" id="action-mode" aria-pressed="true">Action list</button><button type="button" id="register-mode" aria-pressed="false">Drawing register</button></nav></div>
+ <div class="main-bar"><div><h2 id="mode-title">Drawing register</h2><p class="subtle" id="mode-description">Filter the register and select any drawing or check to inspect its evidence.</p></div>
+ <button type="button" id="toggle-evidence" class="toolbar-button" aria-expanded="false" aria-controls="evidence-panel">Show evidence</button></div>
  <div class="controls"><nav class="filters" id="filters" aria-label="Filter by QA result"></nav>
  <div class="search"><input id="search" type="search" placeholder="Search by drawing, check or result" aria-label="Search drawings">
- <select id="check-filter" aria-label="Filter by check"><option value="">All checks</option></select><select id="package-filter" aria-label="Filter by package" hidden><option value="">All packages</option></select></div></div>
- <div class="panels" id="panels">
-  <section class="panel left"><header class="panel-title"><h3 id="list-title">Design team actions</h3><span class="kicker" id="shown" role="status"></span></header>
+ <select id="check-filter" aria-label="Filter by check"><option value="">All checks</option></select><select id="package-filter" aria-label="Filter by package" hidden><option value="">All packages</option></select></div>
+ <div class="grid-options"><details id="column-picker"><summary>Check columns</summary><div id="column-options"></div><button type="button" id="show-all-columns">Show all checks</button></details><label>Rows per page <select id="page-size"><option>25</option><option>50</option><option>100</option></select></label><span id="evidence-summary" class="subtle"></span></div></div>
+ <div class="panels register" id="panels">
+  <section class="panel left"><header class="panel-title"><h3 id="list-title">Check results by drawing</h3><span class="kicker" id="shown" role="status"></span></header>
   <button type="button" class="evidence-jump" id="jump-list">Jump to evidence ↑</button><div id="listing"></div>
   <footer class="nav-foot"><span id="pagination"></span><span><button type="button" id="back">Previous</button> <button type="button" id="next">Next</button></span></footer></section>
-  <section class="panel right" id="evidence-panel" aria-label="Selected drawing evidence"><header class="panel-title"><h3>Drawing evidence</h3><span class="kicker">Selected drawing</span></header><div class="evidence" id="details"></div></section>
+  <section class="panel right" id="evidence-panel" aria-label="Selected drawing evidence" hidden><header class="panel-title"><h3>Drawing evidence</h3><button type="button" id="close-evidence" class="toolbar-button">Hide evidence</button></header><div class="evidence" id="details"></div></section>
  </div>
  <details class="coverage" id="coverage"><summary>Coverage and exclusions</summary><div id="coverage-content"></div></details>
  <p id="report-footer" class="meta-footer">Read-only QA snapshot. This report is not formal issue authorisation.</p>

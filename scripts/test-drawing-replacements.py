@@ -151,7 +151,8 @@ with sync_playwright() as p:
     expect(reviewer.locator('#correction-history-dialog')).to_contain_text('Jordan Blake')
     reviewer.locator('#correction-history-dialog').get_by_role('button',name='Close',exact=True).click()
     reviewer.locator('#review-submission-tab').click()
-    with reviewer.expect_download() as download:reviewer.locator('#export-qa-report').click()
+    reviewer.locator('#export-qa-report').click()
+    with reviewer.expect_download() as download:reviewer.locator('#qa-export-save').click()
     assert 'Corrected drawing uploaded' in Path(download.value.path()).read_text()
     assert not errors,errors
     ctx.close();browser.close()
