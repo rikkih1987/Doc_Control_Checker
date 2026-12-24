@@ -896,3 +896,13 @@ body:has(#drawing-run-checklist:not([hidden])) .feedback #progress:not([hidden])
 .revision-format-row label { margin:0; }
 .revision-format-row button { white-space:nowrap; }
 @media(max-width:650px) { .revision-format-row { grid-template-columns:1fr 1fr; } .revision-format-row button { grid-column:1/-1; justify-self:start; } }
+
+.submission-details-banner{display:flex;align-items:center;justify-content:space-between;gap:.55rem;flex-wrap:wrap;margin-top:.55rem;padding:.55rem .75rem;border:1px solid #bad5cb;border-radius:7px;background:#f1f8f5;}
+.submission-details-banner strong{font-size:.82rem;color:#16433e}
+#submission-details-values{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.35rem}
+.submission-detail-item{display:grid;gap:.05rem;background:white;border:1px solid #c8ded6;border-radius:4px;padding:.23rem .45rem;font-size:.8rem;max-width:100%;overflow-wrap:anywhere}
+.submission-detail-item strong{font-size:.68rem;color:#526a63}
+#submission-details-dialog{width:min(540px,96vw)}
+#issue-register-dialog{width:min(73rem,calc(100% - 1.5rem))}
+.submission-register-table table{min-width:820px}
+.submission-register-table th,.submission-register-table td{overflow-wrap:normal;word-break:normal}

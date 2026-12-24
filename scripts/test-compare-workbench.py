@@ -18,7 +18,8 @@ profile = {
         'referenceMapping':{'sourceFile':'Test reference.xlsx','sheet':'Drawing Index','header':7,'first':8,
             'columns':{'title':{'index':1,'heading':'Sheet Title','mode':'normalised'},
                        'revision':{'index':2,'heading':'Revision','mode':'exact'},
-                       'number':{'index':4,'heading':'Sheet Number'}}}}
+                       'number':{'index':4,'heading':'Sheet Number'}},
+            'scope':{'index':3,'heading':'Folder','values':['Test']}}}
 }
 
 def pdf(number):
@@ -42,6 +43,8 @@ def register(matching):
             sheet.append(['Foundation plan',rev,'Test',number])
     for i in range(4841-(4 if matching else 0)):
         sheet.append(['Unsubmitted test sheet','P01','Test',f'Z-SHEET-{10000+i}'])
+    sheet.append(['Blank drawing number','P01','Test',None])
+    sheet.append(['Outside scope','P01','Other','EXCLUDED-1'])
     buffer = io.BytesIO()
     workbook.save(buffer)
     return dict(name='Test reference.xlsx',mimeType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer=buffer.getvalue())
@@ -75,6 +78,13 @@ with sync_playwright() as p:
     filters = page.locator('#compare-filters')
     rows = page.locator('#comparison-rows')
     expect(summary).to_contain_text('2 of 4 submitted drawings paired', timeout=30000)
+    metrics=page.locator('#compare-source .reference-status-metric')
+    expect(metrics).to_have_count(5)
+    for label,number,tone in [('Expected drawings','4,839','ready'),('Duplicate numbers','1','warning'),('Blank numbers','1','warning'),('Outside scope','1','neutral'),('Rows read','4,843','neutral')]:
+        tile=metrics.filter(has_text=label)
+        expect(tile.locator('.reference-status-number')).to_have_text(number)
+        expect(tile).to_have_attribute('data-tone',tone)
+    expect(metrics.filter(has_text='Duplicate numbers')).to_contain_text('2 rows skipped')
     expect(filters.locator('[data-filter=all]')).to_have_attribute('aria-pressed','true')
     expect(rows.locator('tr')).to_have_count(4)
     expect(rows.locator('[data-kind=complete]')).to_contain_text('A-001')
@@ -106,6 +116,7 @@ with sync_playwright() as p:
     page.set_viewport_size({'width':650,'height':820})
     assert inspector.bounding_box()['y'] > page.locator('#compare-list-scroll').bounding_box()['y']
     assert page.locator('#compare-panel').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    assert page.locator('#compare-source').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
     expect(inspector.locator('.comparison-field')).to_have_count(3)
     page.set_viewport_size({'width':1390,'height':1000})
     assert inspector.bounding_box()['x'] > page.locator('#compare-list-scroll').bounding_box()['x']
@@ -144,6 +155,15 @@ with sync_playwright() as p:
     output.close()
     page.locator('#previous-register').set_input_files(register(False))
     expect(summary).to_contain_text('0 of 4 submitted drawings paired',timeout=30000)
+    expect(page.locator('#status')).to_contain_text('Comparison ready')
+    status_metrics=page.locator('#status .reference-status-metric')
+    expect(status_metrics).to_have_count(5)
+    expect(status_metrics.filter(has_text='Duplicate numbers').locator('.reference-status-number')).to_have_text('0')
+    expect(status_metrics.filter(has_text='Duplicate numbers')).to_have_attribute('data-tone','neutral')
+    expect(status_metrics.filter(has_text='Blank numbers')).to_have_attribute('data-tone','warning')
+    if os.environ.get('DCW_GUIDE_WORK'):
+        page.locator('#status').screenshot(path=Path(os.environ['DCW_GUIDE_WORK'])/'img'/'compare-status.jpg',type='jpeg',quality=90)
+
     diagnostic = page.locator('#compare-match-diagnostics')
     expect(diagnostic.locator('#compare-match-samples')).to_be_visible()
     expect(diagnostic).to_contain_text('A-001')

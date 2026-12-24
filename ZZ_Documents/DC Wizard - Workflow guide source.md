@@ -122,11 +122,11 @@ Group drawings for filtering or assigning work, without creating extra QA failur
 # Add PDFs
 Use one PDF per drawing. Use the PDF page count → Is a single-sheet PDF check to block multi-page PDFs.
 
-1. Choose **Manage drawings**. Add files or a folder; untick Include subfolders if appropriate.
+1. Choose **Start submission** and enter reference, milestone, optional package and issue purpose. Then **Manage drawings** to add PDFs or a folder.
 2. Search or filter, tick rows or **Select all filtered**, then assign a manual package or remove selected PDFs from the drawing set.
 3. Optional: add **Expected drawings** using a pasted list or CSV. Start extraction with **Extract drawing data** if it has not already started.
 
-{img intake|Manage drawings supports search, selection, manual packages and bulk actions. Removing a PDF here does not delete the file.}
+{pair start-submission intake|Left: declare the submission before adding PDFs. Right: Manage drawings connects, filters and assigns PDFs without deleting originals.}
 
 {flow Add PDFs|Connect originals|Read text|Review ready fields|OCR and graphics|Finish remaining checks}
 
@@ -217,9 +217,11 @@ Give the design team one visual HTML report with the findings and evidence.
 # Compare against reference register
 Compare submitted drawings to a separate reference spreadsheet. This may be optional or required.
 
-1. In Drawing checks → **Reference register**, select the Excel/CSV source and map the worksheet, drawing number and other columns. Set Optional or Required.
+1. In Drawing checks → **Reference register**, select the Excel/CSV source and map the worksheet, drawing number and other columns. Set Optional or Required. Count tiles show expected drawings, duplicate numbers, blanks, outside scope and rows read; amber indicates data needing attention.
 2. In **Compare → Reference register**, choose Paired, All fields match, Field differences or No match.
 3. Select a drawing for reference versus PDF values. **Export comparison Excel** has Summary, filterable Drawing details and Field details, plus Similar references and Processing details. Raw CSV is for data imports.
+
+{img compare-status|A ready reference register shows separate, colour-coded count tiles.}
 
 {img compare|1 Select the paired drawing. 2 Reference register: P02. 3 PDF: P01.}
 
@@ -310,7 +312,7 @@ For a published project, create a permanent QA record after all mandatory checks
 
 1. Check readiness: expected PDFs connected, all required checks run, no unresolved blocking or rejected drawings, and review confirmations complete.
 2. If register Compare is required, verify the current reference file or live link and resolve differences. Optional Compare is recorded but does not block.
-3. In Review → **Submission & exports**, select **Complete submission**. Confirm the submission name/package, purpose and reviewer, then **Save QA completion**. Retry if interrupted.
+3. In Review → **Submission & exports**, select **Complete submission**. Your declared reference, milestone, package and purpose are carried forward. Confirm the reviewer, then **Save QA completion**. Retry if interrupted.
 
 {img complete-submission-exceptions|The dialogue lists accepted exceptions and names the person completing the submission. Unnamed local decisions are attested by that person.}
 
@@ -322,7 +324,7 @@ For a published project, create a permanent QA record after all mandatory checks
 Find the latest checked revision and the history of each completed submission.
 
 1. Open **Issue Register** from the shared project.
-2. Choose **Latest by drawing** or **Submission history**. Expand the latter to see the drawings originally checked together.
+2. Choose **Latest by drawing** or **Submission history**. Search by submission reference, milestone or package; expand history to see the original drawing set.
 3. Select **Download final QA report** for its evidence and decisions. Refresh to read the latest records.
 
 {img issue-register|The latest revision, completed submission, reviewer and linked HTML report are recorded centrally.}

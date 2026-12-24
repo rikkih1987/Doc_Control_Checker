@@ -14,6 +14,7 @@ import { profilePreflight, setupFieldReadiness } from './profile-preflight.js';
 import { openLayoutRecognition, openProfilePreflight } from './layout-recognition-controls.js';
 import { captureQaEvidence, exportQaReport } from './qa-report-export.js';
 import { makeQaEmailDraft, qaMailto } from './qa-email-draft.js';
+import { buildSubmissionDetails } from './submission-details.js';
 import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
 import { drawingProgressItems, progressPageKey } from './drawing-progress.js';
@@ -51,7 +52,8 @@ import { openPackageAreaDialog } from './package-area-dialog.js';
 import { packageAreaOptions, packageLayoutKey, packageLookalikes } from './drawing-packages.js';
 import { checkEvaluationBlocker, checkRuleSummary } from './check-builder-model.js';
 import { makeDrawingCheckBuilder } from './check-builder.js';
-import { compareAgainstReference, comparisonFieldDisplay, drawingOutcomes, explainDrawingDifference, fieldOutcomes, groupReferenceRows, searchComparison } from './reference-comparison.js';
+import {drawReferenceStatusMetrics} from './reference-status.js';
+import { compareAgainstReference, comparisonFieldDisplay, drawingOutcomes, explainDrawingDifference, fieldOutcomes, searchComparison } from './reference-comparison.js';
 import { describeReadSource, ocrConfidence, readingConflictText } from './ocr-evidence.js';
 import { createOcr, createSheetRenderScope, extractPage, openPdf, setPdfParserCount, resetPdfParsers, previewViewport, readLayoutLabelText, readLayoutLabelOcr, readPageEvidence, readPrintedSize, renderPreview, renderRegionPreview, classifyDrawingPackages } from './extraction.js';
 import { canonical, captureFields, checkConfiguredDrawings, checkRegister, defaultRules, extractionFields, filenameCheck, fields, ocrSuggestion, parseRules, requiresSinglePage, reviewFields, ruleFieldKey, singlePageIssue, valueOf } from './checks.js';
@@ -120,6 +122,7 @@ let referenceDraftPending = false;
 let referenceDraftError = '';
 let profileHandle;
 let project, publication, projectPin, observedPublication, referenceRead, referenceInput;
+let submissionDetails=null;
 const projectStartup = () => document.body.classList.contains('choosing-project');
 function enterWorkspace() {
   document.body.classList.remove('choosing-project');
@@ -3412,6 +3415,7 @@ function setStep(next) {
   if (next === 'template') setProfileTab(current === 'verification' ? 'verification' : 'extraction');
   else updateStepHelp(next);
   ui.workspace.dataset.step = next;
+  paintSubmissionDetails();
   delete ui.workspace.dataset.filesPdf;
   ui['intake-close-pdf'].hidden=true;
   ui['intake-dashboard'].hidden=next!=='files';
@@ -4249,8 +4253,11 @@ function drawComparisonResults() {
   ui['previous-register'].setAttribute('aria-label', pickerLabel);
   ui['review-reference-mapping'].hidden = !(referenceDraftPending || (ready && profileName));
   ui['clear-baseline'].hidden = !ready;
-  ui['compare-source'].textContent = referenceDraftPending ? `${referenceName} · Mapping needs attention` :
-    ready ? `Reference register: ${comparisonSource || 'Saved register'} · ${referenceCount()}${referenceRead ? ' · Read '+new Date(referenceRead.at).toLocaleString('en-GB') : ''}` : 'Load the register for this drawing set.';
+  if(ready) drawReferenceStatusMetrics(ui['compare-source'],{
+    heading:`Reference register: ${comparisonSource || 'Saved register'}`,detail:referenceRead?'Read '+new Date(referenceRead.at).toLocaleString('en-GB'):'',
+    rows:baseline,stats:referenceStats,
+  });
+  else ui['compare-source'].textContent=referenceDraftPending?`${referenceName} · Mapping needs attention`:'Load the register for this drawing set.';
   if (!ready) {
     comparisonSelected = '';
     comparisonFieldsMode = '';
@@ -4655,14 +4662,9 @@ ui['export-comparison-excel'].addEventListener('click', async () => {
   }
 });
 
-function referenceCount(rows = baseline, stats = referenceStats) {
-  const groups = groupReferenceRows(rows);
-  const duplicates = [...groups.values()].filter(group => group.length > 1);
-  const skippedRows = duplicates.reduce((count, group) => count + group.length, 0);
-  return [`${groups.size - duplicates.length} expected drawings`,
-    duplicates.length ? `${duplicates.length} duplicate number${duplicates.length === 1 ? '' : 's'} (${skippedRows} rows skipped)` : '0 duplicate numbers',
-    stats ? `${stats.blank} blank number${stats.blank === 1 ? '' : 's'} · ${stats.excluded} outside scope · ${stats.scanned} rows read` : '',
-  ].filter(Boolean).join(' · ');
+function showReferenceReady(heading,detail='') {
+  message(heading);
+  drawReferenceStatusMetrics(ui.status,{heading,detail,rows:baseline,stats:referenceStats});
 }
 
 function setComparisonReference(book, mapping, name) {
@@ -4682,9 +4684,13 @@ function setComparisonReference(book, mapping, name) {
 function drawReferenceStatus() {
   const mapping = rules.referenceMapping;
   ui['reference-comparison-mode'].value=rules.referenceComparisonMode ?? 'optional';
-  ui['reference-status'].textContent = referenceDraftPending ?
+  if(baseline&&!referenceDraftPending) drawReferenceStatusMetrics(ui['reference-status'],{
+    heading:`${comparisonSource || 'Saved reference register'} · Ready for Step 5`,
+    detail:referenceRead?'Read '+new Date(referenceRead.at).toLocaleString('en-GB'):'',
+    rows:baseline,stats:referenceStats,
+  });
+  else ui['reference-status'].textContent = referenceDraftPending ?
     `${referenceName} · ${referenceDraftError || 'Check the preview. DC Wizard will use this mapping when you continue.'}` :
-    baseline ? `${comparisonSource || 'Saved reference register'} · ${referenceCount()}${referenceRead ? ' · Read '+new Date(referenceRead.at).toLocaleString('en-GB') : ''} · Ready for Step 5` :
     mapping?.sourceFile ? `Mapped file: ${mapping.sourceFile} · Choose or reconnect a workbook to use the mapping.` :
     mapping ? 'Choose a workbook to use the saved mapping. The original file name was not recorded.' :
     'Choose a register to map the worksheet, headers and rows used for comparison.';
@@ -4713,7 +4719,8 @@ function drawReferencePreview() {
     const { rows, stats } = readMappedReference(referenceBook, mapping);
     const labels = checkableFields();
     const mapped = Object.entries(mapping.columns).map(([id, column]) => ({ id, label: labels.get(id) || column.label }));
-    const summary = cell('p', referenceCount(rows, stats), 'hint');
+    const summary = cell('p', '', 'hint');
+    drawReferenceStatusMetrics(summary,{rows,stats});
     const table = cell('table');
     const head = cell('tr');
     head.append(cell('th', 'Row'), ...mapped.map(field => cell('th', field.label)));
@@ -4880,8 +4887,8 @@ function applyReferenceDraft() {
 ui['apply-reference'].addEventListener('click', () => {
   const ready = applyReferenceDraft();
   refresh();
-  message(ready ? `Reference ready for Step 5 · ${referenceCount()} from “${referenceName}”. Save project to reuse the mapping.` :
-    referenceDraftError);
+  if(ready)showReferenceReady('Reference ready for Step 5',`From “${referenceName}”. Save project to reuse the mapping.`);
+  else message(referenceDraftError);
 });
 ui['reference-comparison-mode'].addEventListener('change',event=>{
   if (sharedActive()) return;
@@ -4914,7 +4921,7 @@ async function loadReferenceForComparison(file, source) {
       } else {
         closeReferenceEditor();
       }
-      message(`Comparison ready · ${referenceCount()}.`);
+      showReferenceReady('Comparison ready');
     } catch (error) {
       if (profileName) {
         setStep('verification');
@@ -5037,7 +5044,7 @@ async function downloadQaSnapshot(final = false, save, completion, duringProcess
   if (!duringProcessing) message('Preparing QA report…');
   const result = await exportQaReport({
     rows, rules, coverage, expectedMissing, priorMissing:globalScope ? missing : [],
-    profile:profileName, standards:standardsPin?{name:standardsPin.name,revision:standardsPin.revision,overrides:hasProjectOverrides(rules,standardsPin)}:null, exportedAt:new Date().toISOString(),
+    profile:profileName, submission:completion?.submissionDetails??submissionDetails, standards:standardsPin?{name:standardsPin.name,revision:standardsPin.revision,overrides:hasProjectOverrides(rules,standardsPin)}:null, exportedAt:new Date().toISOString(),
     getEvidence:checkEvidence, audit, auditKey:sharedSheetKey,
     comparison:currentRegisterComparison({rows,details:true,globalScope}),
   }, {
@@ -5070,7 +5077,7 @@ ui['export-qa-report'].addEventListener('click', () => {
   filename.value=sharedActive()?'draft-drawing-qa-report':'drawing-qa-report';
   const emailSection=el('details','','section-card');
   const recipient=el('input');recipient.id='qa-email-to';recipient.placeholder='Optional recipient email';recipient.type='email';recipient.maxLength=250;
-  const subject=el('input');subject.id='qa-email-subject';subject.value='Drawing QA report · '+(profileName||'Drawing submission');subject.maxLength=180;
+  const subject=el('input');subject.id='qa-email-subject';subject.value='Drawing QA report · '+(profileName||'Drawing submission')+(submissionDetails?' · '+submissionDetails.reference:'');subject.maxLength=180;
   const bodyText=el('textarea');bodyText.id='qa-email-body';bodyText.rows=4;bodyText.value='Please find attached the drawing QA report. Use the drawing register and Failed filter to review the outstanding drawing checks.';
   bodyText.maxLength=1500;
   emailSection.append(el('summary','Email draft (optional)'),field('To',recipient),field('Subject',subject),field('Message',bodyText),
@@ -5146,6 +5153,7 @@ function snapshot({ local = false } = {}) {
   if (!local) try { layouts = availableTemplates(); } catch { /* Saved layouts remain usable while the draft is being edited. */ }
   const session = saveSession({ inputs, rows:results.map(row=>reviewAvailable(row)?row:interruptedReExtraction(row)), rules, templates: layouts, baseline, expected });
   session.profileName = profileName;
+  if(submissionDetails)session.submissionDetails=submissionDetails;
   session.replacementHistory=replacementHistory;
   session.standardsProfile = standardsPin;
   session.projectPin = projectPin;
@@ -5186,7 +5194,7 @@ function snapshot({ local = false } = {}) {
 
 function hasLocalWorkspace() {
   const roster = reviewRoster();
-  return Boolean(inputs.length || results.length || documents.size || skippedLoads.size || excludedLoads.size ||
+  return Boolean(submissionDetails || inputs.length || results.length || documents.size || skippedLoads.size || excludedLoads.size ||
     expected.length || previousInputs.length || baseline !== null || referenceDraftPending ||
     setupDocument || templates.length || profileName || roster.members.length ||
     columnsEdited || checkDraft.length || packageDraft.length ||
@@ -5220,6 +5228,7 @@ async function restoreWorkspace(data) {
   layoutDraftKey=undefined;layoutDraftState='clean';
   localReviewer.reset();
   const saved = parseSession(data);
+  submissionDetails=saved.submissionDetails;
   const restoredStandards=data.standardsProfile ? parseStandardsProfile(data.standardsProfile) : null;
   const local = switchingWorkspace ? null : data.localDraft;
   const draftTemplate = local?.template ? parseTemplate(local.template, { draft: true }) : null;
@@ -5548,7 +5557,7 @@ async function persistCheckpoint() {
   lastCheckpointAt = Date.now();
   const version = checkpointVersion;
   try {
-    if (progressiveIntake || inputs.length || results.length || expected.length || previousInputs.length || skippedLoads.size || excludedLoads.size) await writeCheckpoint(snapshot());
+    if (submissionDetails || progressiveIntake || inputs.length || results.length || expected.length || previousInputs.length || skippedLoads.size || excludedLoads.size) await writeCheckpoint(snapshot());
     else await clearCheckpoint();
   } catch {
     if (!checkpointWarning && version === checkpointVersion) {
@@ -6032,7 +6041,7 @@ async function rememberProfile(profile, handle = profileHandle, previousName = p
 }
 
 let setupDrawingNotice = '';
-async function applyProfile(profile, confirmed = false, connection, {restoreDraft=true}={}) {
+async function applyProfile(profile, confirmed = false, connection, {restoreDraft=true,preserveSubmission=false}={}) {
   if (sharedActive()) { message('Leave shared review before replacing the project.'); return false; }
   const profileRules = parseRules(profile.rules,profile.templates);
   if (confirmed) try { verifySinglePageInputs(profileRules); }
@@ -6042,6 +6051,7 @@ async function applyProfile(profile, confirmed = false, connection, {restoreDraf
     return false;
   }
   if (!confirmed && (inputs.length||results.length)) await clearDrawingSet();
+  if(!preserveSubmission)submissionDetails=null;
   localReviewer.reset();
   if (!connection) resetProjectConnection();
   else {
@@ -7047,7 +7057,45 @@ function parseProjectPin(pin) {
   return pin && /^[a-f0-9-]{36}$/.test(pin.projectId) && /^[a-f0-9]{64}$/.test(pin.hash) &&
     Number.isSafeInteger(pin.version) && pin.version>0 && typeof pin.name==='string' ? toPin({...pin,profile:{name:pin.name}}) : undefined;
 }
+function paintSubmissionDetails(){
+  const panel=ui['submission-details-banner'],edit=ui['edit-submission-details'];
+  panel.hidden=projectStartup()||(!submissionDetails&&!['files','review','sheet','compare'].includes(step));
+  ui['submission-details-heading'].textContent=submissionDetails?'Current submission':'Submission details';
+  ui['submission-details-summary'].textContent=submissionDetails?(sharedActive()?'Shared submission · details are fixed in the published review.':'Details stay with this drawing set, including corrected drawings.'):'Set the milestone and issue reference before adding PDFs; optional for ad-hoc draft reviews.';
+  const items=submissionDetails?[['Reference',submissionDetails.reference],['Milestone',submissionDetails.milestone],['Package',submissionDetails.package||'Not specified'],['Purpose',submissionDetails.purpose]]:[];
+  const mount=ui['submission-details-values'],signature=JSON.stringify(items);
+  if(mount.dataset.signature!==signature){mount.dataset.signature=signature;mount.replaceChildren(...items.map(([label,value])=>{
+    const item=el('span','','submission-detail-item');item.append(el('strong',label),el('span',value));return item;
+  }));}
+  edit.hidden=sharedActive();edit.disabled=reviewBusy();
+  edit.textContent=submissionDetails?'Edit submission details':inputs.length?'Set submission details':'Start submission';
+}
+function askSubmissionDetails(previous=null,{fresh=false}={}){
+  return new Promise(resolve=>{
+    const {dialog,body,footer,status,show}=createManagementDialog(previous?'Edit submission details':'Start submission',
+      fresh?'Declare the milestone and purpose for the new drawing set. Existing drawings will be cleared only after confirming.':'Declare the milestone and purpose for this drawing set. These details do not change the standards profile or individual PDF checks.','submission-details-dialog');
+    const fields=[['reference','Submission reference','e.g. QA-02'],['milestone','Milestone','e.g. Stage 4'],['package','Package / discipline (optional)','e.g. Mechanical'],['purpose','Issue purpose','e.g. For Construction']];
+    const controls=Object.fromEntries(fields.map(([key,label,placeholder])=>{
+      const input=el('input');input.maxLength=100;input.placeholder=placeholder;input.value=previous?.[key]??'';input.id='submission-detail-'+key;input.addEventListener('input',()=>status.textContent='');
+      body.append(field(label,input));return [key,input];
+    }));
+    let answer=null;
+    footer.append(action('Cancel',()=>dialog.close()),action(previous?'Save submission details':fresh?'Start new submission':'Start submission',()=>{
+      try{answer=buildSubmissionDetails(Object.fromEntries(Object.entries(controls).map(([key,input])=>[key,input.value])),previous);dialog.close();}
+      catch(error){status.textContent=error.message;}
+    },'primary'));
+    dialog.addEventListener('cancel',e=>{e.preventDefault();dialog.close();});
+    dialog.addEventListener('close',()=>resolve(answer),{once:true});
+    show();controls.reference.focus();
+  });
+}
+ui['edit-submission-details'].onclick=async()=>{
+  if(reviewBusy()||sharedActive())return;
+  const details=await askSubmissionDetails(submissionDetails);
+  if(!details)return;submissionDetails=details;paintSubmissionDetails();scheduleCheckpoint();
+};
 function updateProjectControls() {
+  paintSubmissionDetails();
   drawStandardsStatus();
   const startup=projectStartup();
   ui['launch-resume'].hidden=!checkpoint;
@@ -7080,7 +7128,7 @@ async function clearDrawingSet() {
   byteCache.clear();
   await diskStage.clear();
   resetPdfParsers();
-  inputs=[]; results=[]; expected=[]; missing=[]; replacementHistory=[];
+  inputs=[]; results=[]; expected=[]; missing=[]; replacementHistory=[];submissionDetails=null;
   skippedLoads=new Map(); excludedLoads=new Map();
   selectedRow=selectedResult=currentCheck=undefined;
   bulkSelection.clear();
@@ -7154,7 +7202,7 @@ ui['check-project-version'].onclick=()=>actOnProject(async()=>{
   parsed.setupDrawing=await loadPublishedExample(project,latest.profile);
   parsed.setupDrawings=await loadPublishedLayoutExamples(project,latest.profile);
   if(latest.profile.legacyExample)parsed.legacySetupDrawing=await loadPublishedExample(project,{setupExample:latest.profile.legacyExample});
-  await applyProfile(parsed,true,{project,publication:latest});
+  await applyProfile(parsed,true,{project,publication:latest},{preserveSubmission:true});
   message('Now using project setup v'+latest.version+'. Reconnect the reference register if used and re-extract the PDFs.');
 });
 ui['publish-project-profile'].onclick=()=>actOnProject(async()=>{
@@ -7199,13 +7247,16 @@ ui['start-new-submission'].onclick=()=>actOnProject(async()=>{
   const latest=await latestPublication(connected);
   if (!latest || latest.projectId!==projectPin?.projectId) throw new Error('Could not verify the latest setup for this project.');
   if ((inputs.length||results.length) && !window.confirm('Start a new drawing set? Save a review backup first if you need the current set.')) return;
+  const details=await askSubmissionDetails(null,{fresh:true});
+  if(!details)return;
   const parsed=parseProjectProfile(latest.profile);
   parsed.setupDrawing=await loadPublishedExample(connected,latest.profile);
   parsed.setupDrawings=await loadPublishedLayoutExamples(connected,latest.profile);
   if(latest.profile.legacyExample)parsed.legacySetupDrawing=await loadPublishedExample(connected,{setupExample:latest.profile.legacyExample});
   await clearDrawingSet();
-  await applyProfile(parsed,true,{project:connected,publication:latest},{restoreDraft:false});
-  setStep('files');
+  if(!await applyProfile(parsed,true,{project:connected,publication:latest},{restoreDraft:false}))return;
+  submissionDetails=details;
+  setStep('files');paintSubmissionDetails();scheduleCheckpoint();
   message('New drawing set · project v'+latest.version+'. Add the submission PDFs and set expected filenames.');
 });
 
@@ -7238,6 +7289,7 @@ function openCompleteSubmission() {
   actor.disabled=sharedActive()||Boolean(actor.value);
   const label=el('input');label.maxLength=100;label.placeholder='e.g. Structures · Stage 4 · QA 02';
   const purpose=el('input');purpose.maxLength=100;purpose.placeholder='e.g. For coordination';
+  if(submissionDetails){label.value=submissionDetails.reference;purpose.value=submissionDetails.purpose;label.readOnly=purpose.readOnly=true;body.append(el('p','Milestone: '+submissionDetails.milestone+' · Package: '+(submissionDetails.package||'Not specified'),'hint'));}
   const local=el('input');local.type='file';local.accept='.xlsx,.csv';
   const showReasons=()=>{ const ul=el('ul');ul.append(...reasons.map(reason=>el('li',reason)));return ul; };
   body.append(el('p',projectPin.name+' · project v'+projectPin.version+' · '+results.length+' drawings','hint'));
@@ -7316,7 +7368,7 @@ function openCompleteSubmission() {
       if(currentRegister.unreadable) throw new Error('Some issue register records could not be read. Check the shared folder before completing.');
       const prior=new Map(latestDrawings(currentRegister.submissions).map(({drawing,submission})=>[drawing.key,submission.id]));
       const basis={projectId:pin.projectId,profileName:pin.name,profileVersion:pin.version,profileHash:pin.hash,
-        ...(standardsPin?{standardsProfile:standardsPin}:{}),name:label.value.trim(),purpose:purpose.value.trim(),drawings:submissionDrawings(results),
+        ...(standardsPin?{standardsProfile:standardsPin}:{}),...(submissionDetails?{submissionDetails}:{}),name:label.value.trim(),purpose:purpose.value.trim(),drawings:submissionDrawings(results),
         rules,layouts:templates,expected:[...expected].sort(),reference,
         sharedReview:sharedActive()?{id:sharedReview.state.pack.id,version:sharedReview.state.pack.version}:null,
         ...(replacementHistory.length?{replacementHistory}:{})};
@@ -7335,7 +7387,7 @@ function openCompleteSubmission() {
         if (compare.mode==='required' && referenceInput?.web) await verifyReference();
         if (completionReasons().length) throw new Error('Drawing set is no longer ready. Nothing was completed.');
         saved=await saveSubmission(project,{basis,identity,actor:actor.value.trim(),html});
-      },{id:submissionId.slice(0,12),actor:actor.value.trim(),exceptionCount:basis.drawings.reduce((sum,d)=>sum+d.exceptions.length,0),approvedCount:basis.drawings.reduce((sum,d)=>sum+d.exceptions.filter(e=>e.outcome==='approve').length,0)});
+      },{id:submissionId.slice(0,12),actor:actor.value.trim(),submissionDetails:submissionDetails??{reference:label.value.trim(),purpose:purpose.value.trim()},exceptionCount:basis.drawings.reduce((sum,d)=>sum+d.exceptions.length,0),approvedCount:basis.drawings.reduce((sum,d)=>sum+d.exceptions.filter(e=>e.outcome==='approve').length,0)});
       dialog.close();
       message((saved.existing?'Already recorded':'QA complete')+' · '+basis.drawings.length+' drawings · '+saved.record.id.slice(0,12)+' · Not issued.');
     } catch (e) { if (e.name!=='AbortError') status.textContent=e.message; }
@@ -7353,7 +7405,7 @@ ui['open-issue-register'].onclick=()=>{
   if (!projectPin) {message('Open a published shared project to view its Issue Register.');return;}
   const {dialog,body,footer,status,show}=createManagementDialog('Drawing Issue Register',
     'QA-complete submissions only. These records do not confirm issue.','issue-register-dialog');
-  const search=el('input');search.type='search';search.placeholder='Search by drawing, revision or submission';
+  const search=el('input');search.type='search';search.placeholder='Search drawing, revision, submission, milestone or package';
   search.setAttribute('aria-label','Search Issue Register');
   let submissions=[], mode='latest', page=0;
   const grid=el('div','','management-table submission-register-table');
@@ -7367,25 +7419,25 @@ ui['open-issue-register'].onclick=()=>{
   });
   function render(){
     const term=canonical(search.value);
-    const match=(r,d)=>[r.name,r.purpose,r.actor,r.id,d?.number,d?.title,d?.revision].some(v=>canonical(v).includes(term));
+    const match=(r,d)=>[r.name,r.purpose,r.submissionDetails?.milestone,r.submissionDetails?.package,r.actor,r.id,d?.number,d?.title,d?.revision].some(v=>canonical(v).includes(term));
     const rows=mode==='latest'?latestDrawings(submissions).filter(({drawing,submission})=>match(submission,drawing)):
       submissions.filter(r=>match(r)||r.drawings.some(d=>match(r,d))).map(submission=>({submission}));
     latest.setAttribute('aria-pressed',String(mode==='latest'));
     history.setAttribute('aria-pressed',String(mode==='history'));
     const table=el('table'), head=el('thead'), headings=el('tr'), rowBody=el('tbody');
-    headings.append(...(mode==='latest'?['Drawing','Revision','Submission','QA completed','Report']:['Submission','Purpose','Drawings','QA completed','Report']).map(v=>el('th',v)));
+    headings.append(...(mode==='latest'?['Drawing','Revision','Submission','QA completed','Report']:['Submission','Milestone','Package','Purpose','Drawings','QA completed','Report']).map(v=>el('th',v)));
     head.append(headings);table.append(head,rowBody);
     for(const {drawing,submission:r} of rows.slice(page*50,(page+1)*50)){
       const tr=el('tr'), td=el('td');
       const count=(drawing?[drawing]:r.drawings).reduce((sum,d)=>sum+(d.exceptions?.length??0),0);
       const date=new Date(r.completedAt).toLocaleString('en-GB')+' · '+r.actor+(count?' · '+count+' recorded exception'+(count===1?'':'s'):'');
-      if(drawing) tr.append(el('td',drawing.number+' · '+drawing.title),el('td',drawing.revision||'—'),el('td',r.name),el('td',date),td);
+      if(drawing) tr.append(el('td',drawing.number+' · '+drawing.title),el('td',drawing.revision||'—'),el('td',[r.name,r.submissionDetails?.milestone,r.submissionDetails?.package].filter(Boolean).join(' · ')),el('td',date),td);
       else {
         const details=el('details');details.append(el('summary',r.drawings.length+' drawings'));
         const list=el('ul');
         details.addEventListener('toggle',()=>{if(details.open&&!list.childElementCount)list.append(...r.drawings.map(d=>el('li',d.number+' · '+(d.revision||'—')+(d.previousSubmission?' · Supersedes '+d.previousSubmission.slice(0,12):''))));});
         details.append(list);const drawingCell=el('td');drawingCell.append(details);
-        tr.append(el('td',r.name+' · project v'+r.profileVersion+(r.standardsProfile?' · '+r.standardsProfile.name+' v'+r.standardsProfile.revision:'')+' · '+r.id.slice(0,12)),el('td',r.purpose),drawingCell,el('td',date),td);
+        tr.append(el('td',r.name+' · project v'+r.profileVersion+(r.standardsProfile?' · '+r.standardsProfile.name+' v'+r.standardsProfile.revision:'')+' · '+r.id.slice(0,12)),el('td',r.submissionDetails?.milestone||'—'),el('td',r.submissionDetails?.package||'—'),el('td',r.purpose),drawingCell,el('td',date),td);
       }
       td.append(reportButton(r));rowBody.append(tr);
     }

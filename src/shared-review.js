@@ -1,3 +1,4 @@
+import {parseSubmissionDetails} from './submission-details.js';
 import {deriveReplacementSnapshot} from './drawing-replacements.js';
 import { canLead, canReview, equalReviewerPermissions, leadRole, reviewerRole, validateTeam } from './team-model.js';
 const format = 1;
@@ -22,6 +23,7 @@ function validSnapshot(snapshot) {
   if (!object(snapshot) || snapshot.type !== 'hdr-doc-control-session' || snapshot.version !== 1 ||
       !Array.isArray(snapshot.rows) || !Array.isArray(snapshot.inputs) || !Array.isArray(snapshot.templates) ||
       !snapshot.rows.length) throw new Error('Extract at least one drawing before sharing a drawing set.');
+  parseSubmissionDetails(snapshot.submissionDetails);
   const inputs = new Map();
   for (const input of snapshot.inputs) {
     if (!limit(input?.key, 8000) || !input.key || !Number.isSafeInteger(input.pages) || input.pages < 1 ||

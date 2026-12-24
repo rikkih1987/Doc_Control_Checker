@@ -55,7 +55,7 @@ export function installPreviousSubmissionCompare({ui,getState,loadRecords,onTabC
       if(!records.some(record=>record.id===selectedId))selectedId='';
       loaded=true;notice=records.length?'':'No completed submissions are available in this project yet.';
       select.replaceChildren(new Option('Choose a completed submission',''),...records.map(record=>new Option(
-        record.name+' · '+new Date(record.completedAt).toLocaleString('en-GB')+' · '+countLabel(record.drawings.length)+' drawings · '+record.id.slice(0,8),record.id)));
+        [record.name,record.submissionDetails?.milestone,record.submissionDetails?.package].filter(Boolean).join(' · ')+' · '+new Date(record.completedAt).toLocaleString('en-GB')+' · '+countLabel(record.drawings.length)+' drawings · '+record.id.slice(0,8),record.id)));
       select.value=selectedId;
     }catch(error){if(request===epoch){notice=error?.name==='AbortError'?'Project folder not connected.':error.message;records=[];selectedId='';loaded=false;select.replaceChildren(new Option('Choose a completed submission',''));}}
     finally{if(request===epoch){loading=false;draw();}}

@@ -438,3 +438,17 @@
 
 .results .review-bulk > button { font-size:.75rem; padding:.32rem .47rem; white-space:nowrap; }
 .results .review-bulk #review-selection-note { flex:1 1 100%; }
+
+/* Compact, accessible register read counts: each count wraps as a whole tile. */
+.reference-status-heading,.reference-status-meta{display:block;line-height:1.45;overflow-wrap:anywhere}
+.reference-status-heading{font-weight:650;color:#16433e}
+.reference-status-meta{font-size:.77rem}
+.reference-status-metrics{display:flex;align-items:stretch;flex-wrap:wrap;gap:.35rem;margin:.28rem 0;max-width:100%}
+.reference-status-metric{display:grid;grid-template-columns:auto;align-content:start;min-width:5.8rem;max-width:100%;padding:.3rem .55rem;border:1px solid #dce5e1;border-radius:6px;background:#f3f6f5;color:#344a45;line-height:1.2}
+.reference-status-metric[data-tone=ready]{background:#e7f4ed;border-color:#b7d8c5;color:#165336}
+.reference-status-metric[data-tone=warning]{background:#fff4dc;border-color:#e8c27c;color:#7a4a02}
+.reference-status-number{font-size:1.12rem;font-weight:700;font-variant-numeric:tabular-nums}
+.reference-status-label{font-size:.76rem;font-weight:550}
+.reference-status-detail{font-size:.71rem;line-height:1.3}
+#compare-source,#reference-status{min-width:0}
+#compare-reference-view>.panel-header>div:first-child:has(.reference-status-metrics){min-width:0;flex:1}

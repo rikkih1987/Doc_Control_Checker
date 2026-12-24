@@ -102,6 +102,9 @@
         <div class="actions"><button id="restore-checkpoint" type="button">Resume last review</button>
           <button id="clear-checkpoint" class="destructive-action" type="button">Discard checkpoint</button></div>
       </div>
+      <section id="submission-details-banner" class="submission-details-banner" aria-label="Current submission" hidden>
+        <div><strong id="submission-details-heading">Submission details</strong><p id="submission-details-summary" class="hint"></p><div id="submission-details-values"></div></div><button id="edit-submission-details" type="button">Start submission</button>
+      </section>
       <div class="feedback">
         <p id="status" class="status" role="status" aria-live="polite">Choose or create a project.</p>
         <progress id="progress" aria-label="Extraction progress" hidden></progress>

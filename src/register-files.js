@@ -1,3 +1,4 @@
+import { parseSubmissionDetails } from './submission-details.js';
 import { parseManualOcrVerification } from './ocr-review.js';
 import { validatePackageDiscoveries } from './drawing-packages.js';
 import { combinePackageNames, manualPackageLimit } from './drawing-manager-model.js';
@@ -384,7 +385,7 @@ export function parseSession(data) {
     sourceRow: Number.isSafeInteger(row?.sourceRow) && row.sourceRow > 0 ? row.sourceRow : undefined,
   })).filter(row => row.number) : null;
   const templates = data.templates.map(parseTemplate);
-  return { inputs: [...inputs.values()], rows, rules: parseRules(data.rules, templates), templates, baseline,
+  return { inputs: [...inputs.values()], rows, submissionDetails:parseSubmissionDetails(data.submissionDetails), rules: parseRules(data.rules, templates), templates, baseline,
     comparisonMapping: parseReferenceMapping(data.comparisonMapping),
     expected: expectedPdfNames(Array.isArray(data.expected) ? data.expected.join('\n') : '') };
 }
