@@ -30,12 +30,12 @@ Tell DC Wizard where the information sits on a typical drawing.
 Keep all layouts in the same project. Each layout has its own example PDF and field positions.
 
 1. Select **+ Add layout**. Name it, select a sample PDF and choose **Add & map fields**.
-2. Map and test the fields, then **Save layout**. Repeat for each different size or title block.
-3. Select the standard layout and **Set as default**. For other layouts of the same size, add a recognition rule. Save the project.
+2. Map and test fields, then **Save layout**. Every saved layout and PDF is remembered on this computer.
+3. Set the default and identify specialists. Use **Save project file** (or **Publish project** for shared).
 
 {img add-layout|1 Name it. 2 Choose the PDF. 3 Add & map fields.}
 
-{pair layout-selector explicit-default-layout|Select saved layouts to reopen their mapped fields. The Default badge identifies the fallback.}
+{pair layout-selector explicit-default-layout|Save project file updates the single portable file. Select a card to edit that layout.}
 
 > **Example:** A1 Default, A1 Civils and A0 Default can all belong to one project. Do not stretch an A1 mapping to fit a differently arranged A0 sheet.
 

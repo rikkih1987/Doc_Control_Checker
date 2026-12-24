@@ -61,7 +61,7 @@ import { summariseSubmissionComparison } from './submission-comparison.js';
 import { installPreviousSubmissionCompare } from './previous-submission-controls.js';
 import { drawSavedReferenceMapping, referenceColumnLetter as columnLetter } from './saved-reference-mapping.js';
 import { expectedPdfNames, indexPreviousPack, issueReadiness, packCoverage, titleBlockBounds } from './issue-pack.js';
-import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles, updateTeamDirectory, readStandardsProfiles, updateStandardsProfiles } from './checkpoint.js';
+import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles, readLayoutDraft, writeLayoutDraft, clearLayoutDraft, updateTeamDirectory, readStandardsProfiles, updateStandardsProfiles } from './checkpoint.js';
 import { colours, fieldColour, isCustomField, readModes, titleBlockField } from './layout-fields.js';
 
 import { blockingIssues, decisionFor, issueKey, openIssues, saveDecision } from './review-decisions.js';
@@ -91,6 +91,8 @@ let templateSource = '';
 let templates = [];
 let layoutSetups = new Map();
 let legacySetupDrawing;
+let layoutDraftKey, layoutDraftState = 'clean';
+let layoutSaveSequence=Promise.resolve();
 let rules = parseRules(defaultRules);
 let baseline = null;
 let comparisonViewed = false, referenceOutdated = false, comparisonCache;
@@ -497,6 +499,7 @@ function updateControls() {
   ui['single-page-pdf-note'].hidden = !requiresSinglePage(rules);
   ui['reset-failed-intake'].disabled = busy;
   ui['expected-pdfs-summary'].textContent = expected.length ? `${expected.length} PDF ${expected.length === 1 ? 'filename' : 'filenames'} on the intake checklist.` : 'No expected filenames added.';
+  drawLayoutSaveState();
   ui['save-template'].disabled=ui['save-template-bottom'].disabled=ui['export-template'].disabled=busy||!mapped||sharedActive();
   ui['add-layout'].disabled=busy||sharedActive();
   ui['saved-templates'].disabled=busy||sharedActive();
@@ -553,7 +556,7 @@ function drawSetup(background = false) {
   ui['reuse-legacy-setup'].hidden=!legacySetupDrawing;
   ui['reuse-legacy-setup'].disabled=busy||sharedActive();
   ui['setup-pdf-status'].textContent = setupDocument
-    ? `${setupDocument.file.name} · saved with this layout when you save the project`
+    ? `${setupDocument.file.name} · example PDF for this layout`
     : (layoutSetups.get(template.name)?.example ? 'Published setup PDF unavailable. Reconnect or choose it again.' : 'No setup PDF for this layout.');
   const recognitionCount=template.recognition?.length ?? 0;
   ui['layout-recognition-status'].textContent=template.defaultLayout
@@ -1667,13 +1670,84 @@ function storeSettings() {
   }
 }
 
+async function layoutDraftIdentity(profile, pin) {
+  if (pin) return 'published:'+pin.projectId+':'+pin.hash;
+  const parsed = parseProjectProfile({...profile,type:projectType,version:1});
+  return 'local:'+await digest(JSON.stringify(parsed));
+}
+
+function drawLayoutSaveState() {
+  const status=ui['layout-save-status'];
+  if (!status) return;
+  const shared=Boolean(projectPin);
+  status.dataset.state=layoutDraftState;
+  status.textContent=!profileName?'Choose a project to save layouts.':layoutDraftState==='saving'?'Saving all layouts on this computer…':
+    layoutDraftState==='error'?'Local save unavailable. Save the project '+(shared?'by publishing.':'file before closing.') :
+    layoutDraftState==='local'?(shared?'Saved on this computer · Publish to save these layout changes centrally.':'Saved on this computer · Save project file to share or move all layouts.'):
+    shared?'Layouts saved in the published project.':'Saved project file contains all saved layouts.';
+  ui['save-all-layouts'].textContent=shared?'Publish project':'Save project file';
+  ui['save-all-layouts'].disabled=busy||sharedActive()||!profileName||isActiveProfileArchived();
+}
+
+function saveLayoutDraft() {
+  if (sharedActive()) return Promise.resolve(false);
+  if (!layoutDraftKey) {layoutDraftState='error';drawLayoutSaveState();return Promise.resolve(false);}
+  const key=layoutDraftKey;
+  // Save the committed layout list, not another layout's unfinished draft.
+  const saved={templates:structuredClone(templates),setupDrawings:layoutSetupEntries(layoutSetups,templates),
+    legacySetupDrawing, selected:templateSource.startsWith('saved:')?templateSource.slice(6):''};
+  layoutDraftState='saving';drawLayoutSaveState();
+  const job=layoutSaveSequence.catch(()=>{}).then(async()=>{
+    try {
+      await writeLayoutDraft(key,saved);
+      if(layoutDraftKey===key){layoutDraftState='local';drawLayoutSaveState();}
+      return true;
+    }catch{
+      if(layoutDraftKey===key){layoutDraftState='error';drawLayoutSaveState();}
+      return false;
+    }
+  });
+  layoutSaveSequence=job;
+  return job;
+}
+
+async function restoreSavedLayoutDraft(profile, pin, {restore=true}={}) {
+  await layoutSaveSequence.catch(()=>{});
+  layoutDraftKey=await layoutDraftIdentity(profile,pin);
+  layoutDraftState='clean';
+  if(!restore)return profile;
+  try {
+    const draft=await readLayoutDraft(layoutDraftKey);
+    if(!draft||!Array.isArray(draft.templates))return profile;
+    // Shared drafts are local to an exact published version. Do not adopt
+    // unpublished settings in another review without the reviewer's choice.
+    if(pin&&!window.confirm('This computer has saved, unpublished layouts for this project version. Restore them for editing? Cancel opens the published version.'))return profile;
+    const parsed=parseProjectProfile({...profile,type:projectType,version:1,templates:draft.templates,
+      setupDrawings:draft.setupDrawings,legacySetupDrawing:draft.legacySetupDrawing,
+      draftLayout:undefined,setupDrawing:undefined});
+    layoutDraftState='local';
+    return {...profile,...parsed,selectedLayout:draft.selected};
+  }catch{layoutDraftState='error';return profile;}
+}
+
+async function markLayoutsPublished(profile,pin) {
+  const oldKey=layoutDraftKey;
+  await layoutSaveSequence.catch(()=>{});
+  layoutDraftKey=await layoutDraftIdentity(profile,pin);
+  if(oldKey)await clearLayoutDraft(oldKey).catch(()=>{});
+  layoutDraftState='clean';drawLayoutSaveState();
+}
+
+ui['save-all-layouts'].addEventListener('click',()=>ui[projectPin?'publish-project-profile':'save-profile'].click());
+
 function rememberTemplate(saved, replaceName = saved.name) {
   const index = templates.findIndex(item => item.name === replaceName);
   if (index >= 0) templates[index] = saved;
   else templates.push(saved);
   updateLayoutSetup(layoutSetups,replaceName,saved.name,serialiseProfileDrawing(setupDocument,setupPage));
   loadTemplate(saved);
-  return storeSettings();
+  storeSettings();
+  return saveLayoutDraft();
 }
 
 // Add a separate layout in the same project, with a representative PDF and
@@ -1701,7 +1775,7 @@ function openAddLayout() {
         if(!saved||JSON.stringify(saved)!==JSON.stringify(current)){
           if(!window.confirm('Save the current mapped layout before adding another? Cancel keeps the current layout unchanged.'))return;
           if(canonical(current.name)===canonical(label)){status.textContent='Choose a different name from the current layout.';return;}
-          rememberTemplate(current,saved?.name??current.name);
+          await rememberTemplate(current,saved?.name??current.name);
         }
       }
       stashActiveLayoutSetup();
@@ -1761,7 +1835,7 @@ async function selectLayout(selection) {
       const saved=templateSource.startsWith('saved:')?templates.find(item=>item.name===template.name):null;
       if(!saved||JSON.stringify(saved)!==JSON.stringify(draft)){
         if(!window.confirm('Save the current mapped layout before switching? Cancel keeps editing it.')){updateTemplateList();return;}
-        rememberTemplate(draft,saved?.name??draft.name);
+        await rememberTemplate(draft,saved?.name??draft.name);
       }
     }
     stashActiveLayoutSetup();
@@ -1781,7 +1855,7 @@ async function selectLayout(selection) {
   finally{busy=false;drawSetup();updateTemplateList();scheduleCheckpoint();}
 }
 ui['saved-templates'].addEventListener('change',event=>void selectLayout(event.target.value));
-ui['set-default-layout'].addEventListener('click',()=>{
+ui['set-default-layout'].addEventListener('click',async()=>{
   if(busy||sharedActive()||!templateSource.startsWith('saved:'))return;
   try{
     const draft=checkedDraft({allowDefaultConflict:true});
@@ -1789,7 +1863,7 @@ ui['set-default-layout'].addEventListener('click',()=>{
     if(draft.defaultLayout){
       if(!window.confirm('Clear the explicit default for “'+draft.name+'”? A unique rule-free layout may still be used automatically.'))return;
       delete draft.defaultLayout;
-      rememberTemplate(draft,original);scheduleCheckpoint();
+      await rememberTemplate(draft,original);scheduleCheckpoint();
       message('Explicit default cleared. Save the project to keep changes.');return;
     }
     if((draft.criteria??[]).some(criterion=>criterion.purpose!=='verify'))
@@ -1802,7 +1876,7 @@ ui['set-default-layout'].addEventListener('click',()=>{
       'Other same-size layouts need their own identifiers. The default is only used after specialists are ruled out.'))return;
     delete draft.recognition;draft.defaultLayout=true;
     for(const other of conflicts)delete other.defaultLayout;
-    rememberTemplate(parseTemplate(draft),original);
+    await rememberTemplate(parseTemplate(draft),original);
     scheduleCheckpoint();
     message('Default layout set. Identify all compatible specialists, run Project preflight and save the project.'+(results.length?' Re-extract loaded sheets to apply the new recognition.':''));
   }catch(error){message(error.message);}
@@ -1816,7 +1890,7 @@ ui['delete-template'].addEventListener('click', async () => {
     layoutSetups.delete(name);
     loadTemplate(templates[0]??newProjectTemplate());
     await restoreProfileDrawing(layoutSetups.get(template.name)?.drawing);
-    storeSettings();scheduleCheckpoint();
+    storeSettings();await saveLayoutDraft();scheduleCheckpoint();
   }finally{busy=false;drawSetup();updateTemplateList();}
 });
 ui['use-sheet-size'].addEventListener('click', async () => {
@@ -1835,13 +1909,16 @@ ui['use-sheet-size'].addEventListener('click', async () => {
 });
 ui['sheet-format'].addEventListener('change', () => { ui['setup-test'].hidden = true; scheduleCheckpoint(); });
 ui['clear-sheet-size'].addEventListener('click', () => { template.size = null; drawSetup(); });
-ui['save-template'].addEventListener('click', () => {
+ui['save-template'].addEventListener('click', async () => {
+  if(busy)return;
+  busy=true;updateControls();
   try {
     const saved = checkedDraft();
-    const persistent = rememberTemplate(saved, templateSource.startsWith('saved:') ? template.name : saved.name);
+    const persistent = await rememberTemplate(saved, templateSource.startsWith('saved:') ? template.name : saved.name);
     scheduleCheckpoint();
-    message(persistent ? `Saved “${saved.name}”. Save project to retain its setup PDF.` : 'The layout is available in this workspace. Use Save project to retain its setup PDF.');
+    message(persistent ? `Saved “${saved.name}” and all ${templates.length} layouts on this computer. ${projectPin?'Publish to update the shared project.':'Save project file to make them portable.'}` : 'Local layout save unavailable. Save or publish the project before closing.');
   } catch (error) { message(error.message); }
+  finally{busy=false;drawSetup();updateControls();}
 });
 ui['export-template'].addEventListener('click', async () => {
   try { message((await saveJson(currentTemplate(), 'template')).message); }
@@ -1892,6 +1969,7 @@ onFile('setup-pdf', async file => {
   try {
     await replaceSetupDrawing({ file, data: await encodeSetupDrawing(file), page: 1 });
     stashActiveLayoutSetup();
+    if(templateSource.startsWith('saved:'))await saveLayoutDraft();
     updateTemplateList();scheduleCheckpoint();
     message('Setup drawing loaded for this layout. Save project to keep it.');
   } catch (error) {
@@ -1909,7 +1987,7 @@ ui['reuse-legacy-setup'].addEventListener('click',async()=>{
   try{
     const drawing=readProfileDrawing(legacySetupDrawing);
     await replaceSetupDrawing(drawing);
-    legacySetupDrawing=undefined;stashActiveLayoutSetup();updateTemplateList();scheduleCheckpoint();
+    legacySetupDrawing=undefined;stashActiveLayoutSetup();await saveLayoutDraft();updateTemplateList();scheduleCheckpoint();
   }catch(error){message(error.message);}
   finally{busy=false;drawSetup();}
 });
@@ -1919,7 +1997,7 @@ ui['remove-setup-pdf'].addEventListener('click', async () => {
   updateControls();
   try {
     await replaceSetupDrawing(null);
-    if(templateSource.startsWith('saved:'))layoutSetups.delete(template.name);
+    if(templateSource.startsWith('saved:')){layoutSetups.delete(template.name);await saveLayoutDraft();}
     updateTemplateList();scheduleCheckpoint();
     message('Setup PDF removed from this layout only. Save the project to keep the change.');
   } finally {
@@ -1940,7 +2018,7 @@ onFile('import-template', async file => {
   try {
     const prior=existing?layoutSetups.get(existing.name):undefined;
     await restoreProfileDrawing(prior?.drawing);
-    rememberTemplate(parsed,existing?.name??parsed.name);
+    await rememberTemplate(parsed,existing?.name??parsed.name);
     message(`Loaded “${parsed.name}”.`);
   }finally{busy=false;drawSetup();updateTemplateList();scheduleCheckpoint();}
 });
@@ -4901,6 +4979,7 @@ ui['save-session'].addEventListener('click', () => {
 });
 
 async function restoreWorkspace(data) {
+  layoutDraftKey=undefined;layoutDraftState='clean';
   localReviewer.reset();
   const saved = parseSession(data);
   const restoredStandards=data.standardsProfile ? parseStandardsProfile(data.standardsProfile) : null;
@@ -5715,7 +5794,7 @@ async function rememberProfile(profile, handle = profileHandle, previousName = p
 }
 
 let setupDrawingNotice = '';
-async function applyProfile(profile, confirmed = false, connection) {
+async function applyProfile(profile, confirmed = false, connection, {restoreDraft=true}={}) {
   if (sharedActive()) { message('Leave shared review before replacing the project.'); return false; }
   const profileRules = parseRules(profile.rules,profile.templates);
   if (confirmed) try { verifySinglePageInputs(profileRules); }
@@ -5732,6 +5811,7 @@ async function applyProfile(profile, confirmed = false, connection) {
     observedPublication=publication;
     projectPin=toPin(publication);
     }
+  profile = await restoreSavedLayoutDraft(profile,projectPin,{restore:restoreDraft});
   enterWorkspace();
   results = [];
   packageRunNeeded = false;
@@ -5741,7 +5821,7 @@ async function applyProfile(profile, confirmed = false, connection) {
   quick = false;
   bulkSelection.clear();
   templates = structuredClone(profile.templates);
-  rules = profileRules;
+  rules = parseRules(profile.rules,profile.templates);
   clearPreviousPack();
   previousSubmissionCompare.reset();
   baseline = null;
@@ -5772,8 +5852,9 @@ async function applyProfile(profile, confirmed = false, connection) {
       layoutSetups.set(templates[0].name,{drawing:profile.setupDrawing});
     if(profile.setupDrawing && !profile.draftLayout && templates.length>1)
       legacySetupDrawing=profile.setupDrawing; // Never guess which older layout owned the single example.
-    loadTemplate(profile.draftLayout ?? templates[0] ?? newProjectTemplate());
+    loadTemplate(profile.draftLayout ?? templates.find(item=>item.name===profile.selectedLayout) ?? templates[0] ?? newProjectTemplate());
     setupDrawingNotice=await restoreProfileDrawing(templateSource.startsWith('saved:')?layoutSetups.get(template.name)?.drawing:profile.setupDrawing);
+    if(layoutDraftState==='local')setupDrawingNotice+=' Restored saved local layouts. '+(projectPin?'Publish the project to share them.':'Save project file to update the portable project.');
     if(legacySetupDrawing)setupDrawingNotice+=' Older project contains an unassigned setup PDF. Choose the correct layout’s example PDF.';
   } finally {
     busy = wasBusy;
@@ -5869,6 +5950,7 @@ async function saveActiveProfile(name = profileName) {
     storeSettings();
     scheduleCheckpoint();
     try {
+      await markLayoutsPublished(profile);
       await rememberProfile(profile, saved.handle, previousName);
       message(saved.message + mappingNote);
     } catch {
@@ -6830,12 +6912,14 @@ ui['publish-project-profile'].onclick=()=>actOnProject(async()=>{
   const savedLayout=Object.keys(template.boxes).length?layouts.find(item=>item.name===checkedDraft().name):undefined;
   templates=layouts; layoutSetups=layoutSetupMap(activeSetups,layouts); rules=applied;
   if(savedLayout)loadTemplate(savedLayout);
+  await markLayoutsPublished(profile,projectPin);
   try { await rememberProfile({...profile,projectRoot:root,projectPin},undefined); } catch { /* Shared publication is already verified. */ }
   updateTemplateList();scheduleCheckpoint();
   message('Published project setup v'+next.version+' to '+root.name+'.');
 });
 ui['start-new-submission'].onclick=()=>actOnProject(async()=>{
   if (sharedActive()) throw new Error('Leave shared review before starting a new submission.');
+  if(layoutDraftState==='local'&&!window.confirm('This project has unpublished layout edits saved on this computer. Start with the published layouts instead? Cancel to publish your changes first.'))return;
   const connected=project ?? await openProject(await chooseProjectRoot());
   const latest=await latestPublication(connected);
   if (!latest || latest.projectId!==projectPin?.projectId) throw new Error('Could not verify the latest setup for this project.');
@@ -6845,7 +6929,7 @@ ui['start-new-submission'].onclick=()=>actOnProject(async()=>{
   parsed.setupDrawings=await loadPublishedLayoutExamples(connected,latest.profile);
   if(latest.profile.legacyExample)parsed.legacySetupDrawing=await loadPublishedExample(connected,{setupExample:latest.profile.legacyExample});
   await clearDrawingSet();
-  await applyProfile(parsed,true,{project:connected,publication:latest});
+  await applyProfile(parsed,true,{project:connected,publication:latest},{restoreDraft:false});
   setStep('files');
   message('New drawing set · project v'+latest.version+'. Add the submission PDFs and set expected filenames.');
 });

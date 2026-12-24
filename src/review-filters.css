@@ -304,3 +304,8 @@
 .inspector .inspection-finding-actor { font-size:.68rem; }
 #check-review.check-rejected { background:#fff0f2; border-left:3px solid #ba4254; }
 #check-review .check-rejection-detail { color:#902937; font-size:.82rem; font-weight:650; }
+
+.layout-save-banner { display:flex; align-items:center; justify-content:space-between; gap:.4rem; padding:.35rem .45rem; margin:.3rem 0; border:1px solid #b9dec9; background:#eef8f1; border-radius:.35rem; }
+.layout-save-banner p { margin:0; font-size:.72rem; }
+.layout-save-banner:has([data-state=local]),.layout-save-banner:has([data-state=error]) { background:#fff3d3; border-color:#dfc17e; }
+.layout-save-banner button { flex:0 0 auto; font-size:.72rem; padding:.3rem .42rem; }

@@ -25,6 +25,12 @@ export const clearCheckpoint = () => operation('readwrite', store => store.delet
 
 export const readProfiles = () => operation('readonly', store => store.get('profiles'));
 export const writeProfiles = profiles => operation('readwrite', store => store.put(profiles, 'profiles'));
+// Saved layout work is independent of submission backups. The key identifies
+// the exact local project version or published shared version, not merely its name.
+export const readLayoutDraft = key => operation('readonly', store => store.get('layout-draft:'+key));
+export const writeLayoutDraft = (key,draft) => operation('readwrite', store => store.put(draft,'layout-draft:'+key));
+export const clearLayoutDraft = key => operation('readwrite', store => store.delete('layout-draft:'+key));
+
 
 export const readTeamDirectory = () => operation('readonly', store => store.get('team-directory'));
 export async function updateTeamDirectory(update) {

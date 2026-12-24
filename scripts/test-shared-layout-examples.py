@@ -68,11 +68,28 @@ with sync_playwright() as p:
  expect(page.locator('#setup-pdf-status')).to_contain_text('civil.pdf')
  page.locator('#publish-project-profile').click()
  expect(page.locator('#status')).to_contain_text('Published project setup v1')
+ # Saved local shared-project edits survive reopening the exact publication,
+ # but the network publication remains unchanged until Publish is clicked.
+ page.locator('#set-default-layout').click()
+ expect(page.locator('#layout-save-status')).to_contain_text('Saved on this computer')
+ assert len([k for k in fs if '/Project Profile/profile-' in k])==1
+ page.close()
+ page=app();page.locator('#launch-shared').click()
+ expect(page.locator('#layout-save-status')).to_contain_text('Saved on this computer')
+ expect(page.locator('#set-default-layout')).to_have_text('Clear default')
+ expect(page.locator('#saved-layout-list')).to_contain_text('MEP A1')
+ assert len([k for k in fs if '/Project Profile/profile-' in k])==1
+ page.locator('#save-all-layouts').click()
+ expect(page.locator('#status')).to_contain_text('Published project setup v2')
+ page.close();page=app();page.locator('#launch-shared').click()
+ expect(page.locator('#profile-file')).to_contain_text('v2')
+ expect(page.locator('#set-default-layout')).to_have_text('Clear default')
+ expect(page.locator('#layout-save-status')).to_contain_text('published project')
  # Missing example appears unavailable; other layout remains usable.
  civil=next(x['example'] for x in saved['setupExamples'] if x['layout']=='Civil A0')
  fs.pop('/Example Drawings/'+civil['file'])
  page=app();page.locator('#launch-shared').click()
- expect(page.locator('#profile-file')).to_contain_text('v1',timeout=30000)
+ expect(page.locator('#profile-file')).to_contain_text('v2',timeout=30000)
  expect(page.locator('#setup-pdf-status')).to_contain_text('unavailable')
  page.locator('#saved-layout-list').get_by_role('button',name='Edit layout MEP A1',exact=True).click()
  expect(page.locator('#setup-pdf-status')).to_contain_text('mep.pdf')
