@@ -1,4 +1,4 @@
-import { blockingIssues } from './review-decisions.js';
+import { blockingIssues, openIssues } from './review-decisions.js';
 import { canonical, fields, valueOf } from './checks.js';
 
 export function expectedPdfNames(text) {
@@ -35,9 +35,11 @@ export function issueReadiness(inputs, rows, connected, expected, skippedLoads =
   const unassigned = rows.filter(row => !row.template || (row.templateWarning &&
     blockingIssues(row).some(issue => issue.text === row.templateWarning))).length;
   const blocked = rows.filter(row => blockingIssues(row).length).length;
+  // Optional explicit sheet acknowledgements are audit metadata, never the QA verdict.
   const unreviewed = rows.filter(row => !row.confirmed).length;
-  return { missingPdfs, disconnected, pending, unassigned, blocked, unreviewed, coverage,
-    ready: !coverage.incomplete && !missingPdfs.length && !disconnected && !pending && !unassigned && !blocked && !unreviewed };
+  const warnings = rows.filter(row => !blockingIssues(row).length && openIssues(row).length).length;
+  return { missingPdfs, disconnected, pending, unassigned, blocked, warnings, unreviewed, coverage,
+    ready: !coverage.incomplete && !missingPdfs.length && !disconnected && !pending && !unassigned && !blocked && !warnings };
 }
 
 export function indexPreviousPack(rows, unreadableFiles = 0) {

@@ -163,7 +163,7 @@ export function makeQaReport({ rows, rules, coverage, expectedMissing = [], expe
       priorMissing:priorMissing.map(row => ({number:string(row.number),title:string(row.title)})),
     },
     shared:coverage.sharedExport ? {
-      final:Boolean(coverage.sharedExport.final), submission:Boolean(coverage.sharedExport.submission), status:string(coverage.sharedExport.status),
+      final:Boolean(coverage.sharedExport.final), submission:Boolean(coverage.sharedExport.submission), mode:string(coverage.sharedExport.mode), status:string(coverage.sharedExport.status),
       synced:safeTime(coverage.sharedExport.synced),actor:string(coverage.sharedExport.actor),pack:string(coverage.sharedExport.pack),
     } : null,
     rows:models, checks, images:[], audit:packAudit,

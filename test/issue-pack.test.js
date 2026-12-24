@@ -55,3 +55,12 @@ test('the duplicate check and reference comparison agree on spacing and hidden c
     assert.deepEqual(compareAgainstReference([row, candidate], baseline.slice(0, 1)).drawings.map(item => item.kind), ['review', 'review']);
   }
 });
+
+test('passed drawings are ready without a manual acknowledgement; warnings stay unresolved',()=>{
+  const clean={...row,confirmed:null,issues:[]};
+  assert.equal(issueReadiness([pdf],[clean],connected,[]).ready,true);
+  assert.equal(issueReadiness([pdf],[clean],connected,[]).unreviewed,1);
+  const warning={...clean,issues:[{field:'number',text:'Check read',blocking:false}]};
+  assert.equal(issueReadiness([pdf],[warning],connected,[]).warnings,1);
+  assert.equal(issueReadiness([pdf],[warning],connected,[]).ready,false);
+});

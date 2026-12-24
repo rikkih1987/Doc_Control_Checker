@@ -5,7 +5,7 @@ import {replacementMatches,replacementRecord,deriveReplacementSnapshot,rawDrawin
 import {writeSharedReplacements,writeSharedProjectLink} from './shared-review.js';
 import { openStandardsManager } from './standards-controls.js';
 import { addStandardsVersion, adoptStandards, hasProjectOverrides, latestStandards, mappedFieldPurpose, parseStandardsProfile, standardsFields, standardsRules, standardsUsage, projectType } from './standards-profile.js';
-import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, loadPublishedLayoutExamples, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings, submissionExceptions } from './project-register.js';
+import { digest, findPublication, latestDrawings, latestPublication, listSubmissions, loadPublishedExample, loadPublishedLayoutExamples, openProject, publishProfile, readSubmissionReport, savePublishedExample, saveSubmission, submissionBlockers, submissionDrawings, submissionExceptions, submissionIdentityFindings } from './project-register.js';
 import { drawingNumberKey } from './drawing-identity.js';
 import { recogniseLayout, layoutSizeCompatible, layoutDefaultKind, defaultLayoutConflicts } from './layout-recognition.js';
 import { AUTOMATIC_LAYOUT, manualLayoutAssignment, resolveManualLayout } from './manual-layout.js';
@@ -891,7 +891,7 @@ function drawDrawingProgress(force = false) {
     if (row.ocrError) ocrFailed++;
     if (!row.error&&!rowAwaitingOcr(row)&&Array.isArray(row.issues)) evaluated++;
     if (isFlagged(row)) openChecks++;
-    if (!row.confirmed) needsReview++;
+    if (openIssues(row).length) needsReview++;
     if (blockingIssues(row).length) blockedSheets++;
   }
   const pending = Math.max(0,pages-rows.length+partial);
@@ -908,7 +908,7 @@ function drawDrawingProgress(force = false) {
   const incompleteCheck = row => rules.drawingChecks.find((check,index) =>
     check.kind !== 'revisionSequence' && reviewCheckBlocker(check,row,index));
   const requiredIncomplete = !progressRun && !pending && ruleCount && rows.some(row => !row.error && incompleteCheck(row));
-  const canComplete = Boolean(projectPin && !shared && !busy && rows.length && !pending && !failed &&
+  const canComplete = Boolean(!shared && !busy && rows.length && !pending && !failed &&
     !skippedLoads.size && !needsReview && !blockedSheets && !requiredIncomplete && readyToCompleteDrawingSet());
   const reconnectSkips = recentReconnectSkips?.inputs === inputs ? recentReconnectSkips.files : null;
   const specs = processingStages({
@@ -3834,7 +3834,7 @@ function drawRegister() {
   ui['review-drawing-export'].disabled = busy || !allMatching.length || (sharedActive() && !sharedReview.actor);
   const flagged = visibleRows.filter(isFlagged).length;
   const reviewed = visibleRows.filter(row => row.confirmed).length;
-  for (const [id, text] of [['all', `All ${visibleRows.length}`], ['flagged', `Needs review ${flagged}`], ['reviewed', `Reviewed ${reviewed}`]]) {
+  for (const [id, text] of [['all', `All ${visibleRows.length}`], ['flagged', `Needs review ${flagged}`], ['reviewed', `Acknowledged ${reviewed}`]]) {
     const control = ui[`filter-${id}`];
     control.textContent = text;
     control.setAttribute('aria-pressed', String(filter === id));
@@ -4068,6 +4068,7 @@ function showEvidence(row, id) {
 function drawInspector() {
   const row = selectedRow;
   if (!row) return;
+  const identityAttention=submissionIdentityFindings(results).find(item=>item.row===row);
   ui['inspection-title'].textContent='Sheet review';
   const qa=drawingQaStatus(row);reviewBadge(ui['inspection-qa'],qa.kind,qa.label);
   const body = ui['inspection-body'];
@@ -4080,7 +4081,7 @@ function drawInspector() {
       await sharedReview.write(sharedConfirmation(row, !row.confirmed));
     } else {if(!requireReviewer())return;row.confirmed = row.confirmed ? null : { at: new Date().toISOString(), issueKey: row.issueKey, actor:selectedReviewer() };}
     refresh();
-  }, { class: 'primary', 'data-help': 'Mark this drawing reviewed or reopen it. This does not approve individual issues.' });
+  }, { class: 'primary', 'data-help': 'Optional sheet acknowledgement, not required for completion. This does not approve individual issues.' });
   const next = button('Next flagged', () => {
     const {rows,index}=sheetPosition();
     const flagged=[...rows.slice(index+1),...rows.slice(0,index)].find(candidate=>isFlagged(candidate));
@@ -4166,7 +4167,8 @@ function drawInspector() {
     source.disabled = reviewBusy() || !connected || !row.template?.boxes?.[id];
     const original = cell('p', '', 'hint');
     const fieldState=fieldReviewStatus(row,id,rules.drawingChecks);
-    const manual=(fieldState.kind!=='pass'||fieldReviewIssues(row,id,rules.drawingChecks).length)?waitingOcrAction(row,id,true):null;
+    const identityNeedsCheck=id==='number'&&identityAttention;
+    const manual=(fieldState.kind!=='pass'||fieldReviewIssues(row,id,rules.drawingChecks).length||identityNeedsCheck)?waitingOcrAction(row,id,true):null;
     const verified=currentManualOcrVerification(row,id);
     const verificationNote=verified ? cell('p',`Manually verified by ${verified.actor} · ${new Date(verified.at).toLocaleString('en-GB')}`,'hint') : null;
     const suggestion = button('', () => applyEdit(suggested));
@@ -4197,6 +4199,7 @@ function drawInspector() {
     input.addEventListener('input', () => applyEdit(input.value));
     updateEvidence();
     section.append(fieldHeading, caption, source, original, suggestion);
+    if(identityNeedsCheck)section.append(cell('p','The Issue Register needs one unique real number for each drawing. Verify the printed number; if the PDF is wrong, upload a corrected copy.','hint'));
     if (manual) section.append(manual);
     if (verificationNote) section.append(verificationNote);
     elements.push(section);
@@ -5111,7 +5114,7 @@ async function downloadQaSnapshot(final = false, save, completion, duringProcess
   }
   const coverage = exportCoverage(scopedExportCoverage(currentCoverage(),globalScope),final);
   if (completion) coverage.sharedExport = { ...coverage.sharedExport,
-    final:true, submission:true, status:completion.approvedCount?'QA complete · approved exceptions recorded · not proof of issue':completion.exceptionCount?'QA complete · recorded exceptions · not proof of issue':'QA complete · not proof of issue', pack:completion.id, actor:completion.actor };
+    final:true, submission:true, mode:sharedActive()?'shared':'solo', status:completion.approvedCount?'QA complete · approved exceptions recorded · not proof of issue':completion.exceptionCount?'QA complete · recorded exceptions · not proof of issue':'QA complete · not proof of issue', pack:completion.id, actor:completion.actor };
   const expectedMissing = globalScope ? currentReadiness().missingPdfs : [];
   if (!duringProcessing) message('Preparing QA report…');
   const result = await exportQaReport({
@@ -5455,16 +5458,15 @@ function drawReviewSignoff(visibleRows,status) {
   if (!soloOrReviewer) {
     title.textContent='Draft review';
     reason.textContent='Choose your reviewer name to complete the submission.';
-  } else if (!projectPin) {
+  } else if (!projectPin && sharedActive()) {
     title.textContent='Draft only';
-    reason.textContent=progressRun?busyLabel:sharedActive()?
-      (sharedReview.state.projectLinkConflict?'Conflicting project links need resolving before completion.':'Link this existing shared review to a published project folder to record completion centrally. No re-extraction is needed.'):'Open a published shared project to record a completed submission.';
+    reason.textContent=progressRun?busyLabel:(sharedReview.state.projectLinkConflict?'Conflicting project links need resolving before completion.':'Link this existing shared review to a published project folder to record completion centrally. No re-extraction is needed.');
   } else {
     const knownBlocker=progressRun?busyLabel:blocked?`Resolve ${blocked} drawing(s) with blocking checks.`:
       pending?`Finish extracting ${pending} drawing(s).`:'';
     const outstanding=knownBlocker || completionReasons(status,compare)[0];
-    title.textContent=outstanding?'Submission not ready':'Ready to verify submission';
-    reason.textContent=outstanding || 'Complete submission checks the latest required records before saving.';
+    title.textContent=outstanding?'Submission not ready':projectPin?'Ready to complete submission':'Ready to link and complete';
+    reason.textContent=outstanding || (projectPin?'Complete submission records the final reviewer sign-off; passed drawings need no separate review acknowledgement.':'Complete submission lets you choose a project folder and save the final QA. Your review stays solo; no PDF re-extraction or sharing is required.');
   }
   // Opening the readiness dialogue is safe even when saving the submission is blocked.
   const control=ui['complete-submission'];
@@ -5498,7 +5500,7 @@ function drawReadiness(status = currentReadiness()) {
   if (status.pending) checks.push(`Sheets awaiting extraction · ${status.pending}`);
   if (status.unassigned) checks.push(`Sheets with no confirmed layout match · ${status.unassigned}`);
   if (status.blocked) checks.push(`Sheets with blocking checks · ${status.blocked}`);
-  if (status.unreviewed) checks.push(`Sheets awaiting review · ${status.unreviewed}`);
+  if (status.warnings) checks.push(`Sheets with unresolved warnings · ${status.warnings}`);
   const list = cell('ul');
   list.append(...checks.map(check => cell('li', check)));
   list.hidden = !checks.length;
@@ -5508,7 +5510,9 @@ function drawReadiness(status = currentReadiness()) {
   if(status.unreviewed&&!busy&&(!shared||sharedReview.canManage)){
     const eligible=results.filter(row=>!row.confirmed&&!rowAwaitingOcr(row)&&!openIssues(row).length&&
       row.template&&documents.has(row.input.key)&&sharedWriteAllowed(row)&&drawingQaStatus(row).kind==='pass');
-    if(eligible.length)contents.append(button('Mark '+eligible.length.toLocaleString('en-GB')+' eligible drawing(s) reviewed',async()=>{
+    if(eligible.length){
+      const optional=cell('details');
+      optional.append(cell('summary','Optional sheet-by-sheet acknowledgement'),cell('p','Automatically passed checks and recorded exceptions are ready without this action. Use it only to record an additional explicit sheet review.','hint'),button('Mark '+eligible.length.toLocaleString('en-GB')+' eligible drawing(s) reviewed',async()=>{
       if(busy||sharedReview?.working)return;
       const current=eligible.filter(row=>results.includes(row)&&!row.confirmed&&!rowAwaitingOcr(row)&&
         !openIssues(row).length&&row.template&&documents.has(row.input.key)&&sharedWriteAllowed(row)&&drawingQaStatus(row).kind==='pass');
@@ -5522,6 +5526,8 @@ function drawReadiness(status = currentReadiness()) {
       }
       refresh();message(current.length+' eligible drawing(s) marked reviewed.');
     },{class:'selection-action'}));
+      contents.append(optional);
+    }
   }
   if (shared) {
     contents.append(cell('p', 'Final export verifies the current shared snapshot. Names are self-declared; follow your usual issue authorisation process.', 'hint'));
@@ -7395,9 +7401,9 @@ function updateProjectControls() {
   ui['publish-project-profile'].disabled=busy || sharedActive() || !profileName;
   ui['connect-project-folder'].disabled=busy || sharedActive();
   ui['open-issue-register'].disabled=busy;
-  ui['complete-submission'].disabled=!projectPin || busy || draftQaExporting || verifyingFinal || (sharedActive() && !sharedReview.canManage);
+  ui['complete-submission'].disabled=busy || draftQaExporting || verifyingFinal || (sharedActive() && (!projectPin||!sharedReview.canManage));
   if (!startup && projectPin) ui['profile-file'].textContent=
-    'Shared project · '+projectPin.name+' · v'+projectPin.version+
+    (sharedActive()?'Shared project · ':'Published project · ')+projectPin.name+' · v'+projectPin.version+
     (!project ? ' · Reconnect to verify latest' : observedPublication?.hash!==projectPin.hash ?
       ' · Newer project setup available; this review remains pinned' : ' · Latest at last check');
 }
@@ -7548,65 +7554,84 @@ ui['start-new-submission'].onclick=()=>actOnProject(async()=>{
   message('New drawing set · project v'+latest.version+'. Add the submission PDFs and set expected filenames.');
 });
 
-function verifyReviewProjectSetup(candidate){
+function verifyReviewProjectSetup(candidate,reviewLayouts=templates){
       const originalRules=parseRules(candidate.rules,candidate.templates);
       const scopeRules=value=>JSON.stringify([value.drawingChecks,value.drawingPackages,value.filename,value.referenceComparisonMode,
         value.referenceComparisonMode==='required'?comparisonMappingKey(value.referenceMapping):null]);
       const sortedLayouts=value=>JSON.stringify(value.map(parseTemplate).sort((a,b)=>a.name.localeCompare(b.name)));
       // Layout names and the applied rules must match the pinned publication, not an unsaved setup.
       const originalStandards=candidate.standardsProfile?parseStandardsProfile(candidate.standardsProfile):null;
-      if (JSON.stringify(originalStandards)!==JSON.stringify(standardsPin) || scopeRules(originalRules)!==scopeRules(rules) || sortedLayouts(candidate.templates)!==sortedLayouts(templates))
+      if (JSON.stringify(originalStandards)!==JSON.stringify(standardsPin) || scopeRules(originalRules)!==scopeRules(rules) || sortedLayouts(candidate.templates)!==sortedLayouts(reviewLayouts))
         throw new Error('Applied rules, mappings or layouts differ from the pinned project setup. Publish the edits and start a drawing set on that version.');
       const publishedLayouts=new Map(candidate.templates.map(l=>[l.name,sortedLayouts([l])]));
       if (results.some(row=>!row.template || publishedLayouts.get(row.template.name)!==sortedLayouts([row.template])))
         throw new Error('Some drawings were read with a different layout. Re-extract them with the published setup.');
 }
-// Associate the current live shared drawing set without changing its immutable
-// pack, extracted rows, approvals, assignment events or correction history.
-ui['link-review-project'].onclick=()=>actOnProject(async()=>{
-  if(!sharedActive()||!sharedReview.canManage||projectPin)throw new Error('Open an unlinked shared review and choose your reviewer name.');
-  if(sharedReview.state.projectLinkConflict)throw new Error('Resolve the conflicting project links first.');
+// Associate the current drawing set without clearing extracted rows or decisions.
+async function linkCurrentReviewToProject() {
+  if(projectPin)return true;
+  const shared=sharedActive();
+  if(shared&&!sharedReview.canManage)throw new Error('Choose your reviewer name before linking this review.');
+  if(shared&&sharedReview.state.projectLinkConflict)throw new Error('Resolve the conflicting project links first.');
+  if(!profileName)throw new Error('Choose a project name before recording this submission.');
+  const layouts=shared?templates:availableTemplates();
+  if(!layouts.length||!rules.drawingChecks.length)throw new Error('Save at least one mapped layout and apply a drawing check before linking.');
+  if(!shared)ensureDrawingChecksApplied(readRuleForm());
   const root=await chooseProjectRoot('readwrite');
   await ensureProjectWritable(root);
   let target, latest;
   try{target=await openProject(root);latest=await latestPublication(target);}
   catch(error){
     if(error.name!=='NotFoundError')throw error;
-    // Check any existing setup before creating project subfolders.
+    // Check existing setup before creating project subfolders.
     try{const profiles=await root.getDirectoryHandle('Project Profile');latest=await latestPublication({profiles});}
     catch(error){if(error.name!=='NotFoundError')throw error;}
   }
+  const activeSetups=projectLayoutSetups(layouts);
+  const mode=shared?'shared':'solo';
   if(latest){
     if(canonical(latest.profile.name)!==canonical(profileName))throw new Error('That folder belongs to “'+latest.profile.name+'”, not “'+profileName+'”. Choose the correct project folder.');
-    verifyReviewProjectSetup(latest.profile);
-    if(!window.confirm('Link this shared drawing set to “'+latest.profile.name+'” published setup v'+latest.version+'? All drawings, decisions and assignments remain unchanged.'))return;
+    verifyReviewProjectSetup(latest.profile,layouts);
+    if(!window.confirm('Link this '+mode+' drawing set to “'+latest.profile.name+'” published setup v'+latest.version+'? All drawings and decisions remain unchanged.'))return false;
     target??=await openProject(root,true);
   }else{
-    if(!window.confirm('Publish the current review’s project setup for “'+profileName+'” in '+root.name+' and link this shared review? The original drawing set and decisions will not change.'))return;
+    if(!window.confirm('Save the project setup for “'+profileName+'” in '+root.name+' and link this '+mode+' review? Anyone with folder access can see the setup and saved QA records. The drawing set and decisions will not change.'+(shared?'':' This does not share the live review.')))return false;
     target??=await openProject(root,true);
     const setups=[];
-    for(const entry of projectLayoutSetups(templates))if(entry.drawing){
-      const example=await savePublishedExample(target,entry.drawing);
+    for(const entry of activeSetups){
+      const example=entry.drawing?await savePublishedExample(target,entry.drawing):undefined;
       if(example)setups.push({layout:entry.layout,example});
     }
-    const profile={type:projectType,version:1,name:profileName,standardsProfile:standardsPin,templates,rules,
-      reviewRoster:{members:sharedReview.state.team.filter(person=>person.active)},setupExamples:setups,referenceLink:safeReferenceLink()};
-    verifyReviewProjectSetup(profile);
+    const profile={type:projectType,version:1,name:profileName,standardsProfile:standardsPin,templates:layouts,rules,
+      reviewRoster:shared?{members:sharedReview.state.team.filter(person=>person.active)}:reviewRoster(),
+      setupExamples:setups,referenceLink:safeReferenceLink()};
+    verifyReviewProjectSetup(profile,layouts);
     latest=await publishProfile(target,profile,null);
   }
   const pin=toPin(latest);
-  if(!await sharedReview.sync({verify:true}))throw new Error('Could not verify the shared review before linking. Refresh and try again.');
-  if(!sharedReview.canManage)throw new Error('Choose an active reviewer before linking.');
-  verifyReviewProjectSetup(latest.profile);
-  const source=sharedReview.state;
-  await writeSharedProjectLink(source.folder,source.pack,sharedReview.actor,pin);
-  if(!await sharedReview.sync({verify:true})||sharedReview.state.projectLinkConflict||projectPin?.hash!==pin.hash)
-    throw new Error('The link was written but could not be verified. Refresh before completing.');
+  if(shared){
+    if(!await sharedReview.sync({verify:true}))throw new Error('Could not verify the shared review before linking. Refresh and try again.');
+    if(!sharedReview.canManage)throw new Error('Choose an active reviewer before linking.');
+    verifyReviewProjectSetup(latest.profile,layouts);
+    const source=sharedReview.state;
+    await writeSharedProjectLink(source.folder,source.pack,sharedReview.actor,pin);
+    if(!await sharedReview.sync({verify:true})||sharedReview.state.projectLinkConflict||projectPin?.hash!==pin.hash)
+      throw new Error('The link was written but could not be verified. Refresh before completing.');
+  }else{
+    // Pin the exact published setup and retain the current solo workspace.
+    verifyReviewProjectSetup(latest.profile,layouts);
+    projectPin=pin;templates=layouts;layoutSetups=layoutSetupMap(activeSetups,layouts);
+    await markLayoutsPublished(latest.profile,pin).catch(()=>{layoutDraftState='error';drawLayoutSaveState();});
+    try{await rememberProfile({...latest.profile,projectRoot:root,projectPin:pin},undefined);}catch{/* The verified central publication remains available. */}
+    storeSettings();scheduleCheckpoint();updateTemplateList();
+  }
   project=target;publication=observedPublication=latest;
   await rememberSharedWorkspace({kind:'project',id:pin.projectId,name:pin.name,projectPin:pin,folder:root});
   updateProjectControls();
-  message('Shared review linked to '+pin.name+' · project v'+pin.version+'. Existing extraction, approvals and assignments retained.');
-});
+  message((shared?'Shared review':'Solo review')+' linked to '+pin.name+' · project v'+pin.version+'. Existing extraction, approvals and assignments retained.');
+  return true;
+}
+ui['link-review-project'].onclick=()=>actOnProject(linkCurrentReviewToProject);
 function completionReasons(readiness=currentReadiness(), compare=currentRegisterComparison()) {
   const reasons=submissionBlockers({rows:results,rules,readiness,expected,
     excludedCount:excludedLoads.size});
@@ -7615,18 +7640,29 @@ function completionReasons(readiness=currentReadiness(), compare=currentRegister
   if (packageRunNeeded) reasons.unshift('Refresh the drawing packages after applying the latest rules.');
   if (sharedActive()) {
     const blocker=finalRegisterBlocker();
-    if (blocker) reasons.unshift(blocker);
+    if (blocker && (blocker!=='Resolve the outstanding drawing set readiness items first.' || !reasons.length)) reasons.unshift(blocker);
   } else {
     try { ensureDrawingChecksApplied(readRuleForm()); }
     catch (err) { reasons.unshift(err.message); }
   }
   return reasons;
 }
+const localLegacyCompletionDrafts=new Map();
+function legacySharedCompletionDraft() {
+  const pack=sharedActive()?sharedReview.state?.pack:null;
+  if(!pack||submissionDetails)return null;
+  // A replacement can advance a pack version without creating a new submission.
+  const key='dcw-completion-draft:'+pack.id;
+  const fallback=localLegacyCompletionDrafts.get(key)??{key};
+  try{const data=JSON.parse(localStorage.getItem(key)||'null');
+    return data&&typeof data.reference==='string'&&typeof data.purpose==='string'?{key,reference:data.reference.slice(0,100),purpose:data.purpose.slice(0,100)}:fallback;
+  }catch{return fallback;}
+}
 function openCompleteSubmission() {
   if(rosterDraft.members.length&&!requireReviewer())return;
   if (busy || draftQaExporting || verifyingFinal || (sharedActive()&&!sharedReview.canManage)) return;
-  if (!projectPin) {
-    message('Open a published shared project before completing a submission. Use Export QA report for an unregistered draft.');
+  if (!projectPin && sharedActive()) {
+    message('Link this existing shared review to its project folder before completing.');
     return;
   }
   const {dialog,body,footer,status,show,close}=createManagementDialog('Complete submission',
@@ -7636,15 +7672,69 @@ function openCompleteSubmission() {
   actor.disabled=sharedActive()||Boolean(actor.value);
   const label=el('input');label.maxLength=100;label.placeholder='e.g. Structures · Stage 4 · QA 02';
   const purpose=el('input');purpose.maxLength=100;purpose.placeholder='e.g. For coordination';
-  if(submissionDetails){label.value=submissionDetails.reference;purpose.value=submissionDetails.purpose;label.readOnly=purpose.readOnly=true;
+  const legacyDraft=legacySharedCompletionDraft();
+  if(legacyDraft){label.value=legacyDraft.reference??'';purpose.value=legacyDraft.purpose??'';}
+  if(submissionDetails){label.value=submissionDetails.reference;purpose.value=submissionDetails.purpose;label.readOnly=purpose.readOnly=sharedActive();
     const legacy=submissionDetails.milestone!==submissionDetails.reference?submissionDetails.milestone:'';
     if(legacy||submissionDetails.package)body.append(el('p',[legacy?'Previous milestone: '+legacy:'',submissionDetails.package?'Package: '+submissionDetails.package:''].filter(Boolean).join(' · '),'hint'));}
   label.required=true;
+  function rememberDetails(){
+    if(!label.value.trim())return true;
+    if(sharedActive()){
+      if(legacyDraft){
+        const draft={key:legacyDraft.key,reference:label.value.trim(),purpose:purpose.value.trim()};
+        localLegacyCompletionDrafts.set(legacyDraft.key,draft);
+        try{localStorage.setItem(legacyDraft.key,JSON.stringify(draft));}catch{/* Retain it in this browser session if storage is disabled. */}
+      }
+      return true;
+    }
+    try{
+      if(!submissionDetails||submissionDetails.reference!==label.value.trim()||submissionDetails.purpose!==purpose.value.trim()){
+        submissionDetails=buildSubmissionDetails({reference:label.value,purpose:purpose.value,package:submissionDetails?.package??''},submissionDetails);
+        paintSubmissionDetails();scheduleCheckpoint();
+      }
+      return true;
+    }catch(error){status.textContent=error.message;return false;}
+  }
+  const back=()=>{if(!busy&&rememberDetails())dialog.close();};
   const local=el('input');local.type='file';local.accept='.xlsx,.csv';
   const showReasons=()=>{ const ul=el('ul');ul.append(...reasons.map(reason=>el('li',reason)));return ul; };
-  body.append(el('p',projectPin.name+' · project v'+projectPin.version+' · '+results.length+' drawings','hint'));
+  body.append(el('p',(projectPin?projectPin.name+' · project v'+projectPin.version:profileName+' · Choose a folder when saving')+' · '+results.length+' drawings','hint'));
+  if(!projectPin)body.append(el('p','Choose a dedicated local or network project folder when saving. Existing matching setup is reused, or the current setup is saved in a new project folder. This review stays solo; nothing is shared as a live review.','hint'));
+  body.append(el('p','Passing checks and accepted exceptions are ready automatically. Saving records your final sign-off of the whole submission; it does not claim every sheet was manually reviewed.','hint'));
   if(!expected.length)body.append(el('p','Expected PDF list not supplied (optional). Completion covers the loaded drawing set; completeness against an independent list has not been checked.','hint'));
   if (reasons.length) body.append(el('p','Resolve these items before completing:'),showReasons());
+  const identityFindings=submissionIdentityFindings(results);
+  if(identityFindings.length){
+    const details=el('details','','section-card');details.open=true;
+    details.append(el('summary','Drawing identities to resolve · '+identityFindings.length),
+      el('p','Each number must identify exactly one real drawing. Open its PDF to verify or correct the extracted number; if the PDF itself is wrong, upload the corrected drawing. Do not invent a number to complete QA. If the same drawing was accidentally included twice, remove the unintended copy from the drawing set.','hint'));
+    const list=el('div','','management-table');
+    const table=el('table'),head=el('thead'),heading=el('tr'),bodyRows=el('tbody');
+    heading.append(...['Drawing number','Finding','Source PDF / page','Action'].map(text=>el('th',text)));head.append(heading);table.append(head,bodyRows);
+    for(const finding of identityFindings){
+      const tr=el('tr'),td=el('td');
+      tr.append(el('td',finding.number||'(blank)'),el('td',finding.kind==='duplicate'?'Duplicate · '+finding.count+' sheets':finding.kind==='uncertain'?'Conflicting read':'Blank drawing number'),el('td',(finding.row.input.path||finding.row.input.name)+' · Page '+finding.row.number),td);
+      const open=action('Open sheet',()=>{
+        if(busy||!results.includes(finding.row)||!rememberDetails())return;
+        dialog.close();
+        if(sharedActive()&&sharedReview.onlyMine)sharedReview.setOnlyMine(false);
+        selectedRow=finding.row;setStep('sheet');pickRow(finding.row,'number');
+      });
+      open.setAttribute('aria-label','Open '+finding.row.input.name+' page '+finding.row.number+' drawing number');
+      td.append(open);
+      if(!sharedActive()&&finding.kind==='duplicate'&&finding.row.input.pages===1){
+        const remove=action('Remove PDF…',async()=>{
+          if(busy||!results.includes(finding.row)||!rememberDetails())return;
+          const count=await removeDocuments(new Set([finding.row.input.key]));
+          if(count){dialog.close();message('Unintended duplicate removed from the drawing set. Reopen Complete submission to continue.');}
+        });
+        remove.classList.add('destructive-action');td.append(remove);
+      }
+      bodyRows.append(tr);
+    }
+    list.append(table);details.append(list);body.append(details);
+  }
   const accepted=results.flatMap(row=>submissionExceptions(row).map(exception=>({row,exception})));
   if(accepted.length) {
     const details=el('details','','section-card');
@@ -7664,8 +7754,10 @@ function openCompleteSubmission() {
     if (busy) return;
     if (!actor.value.trim()||!label.value.trim()) {status.textContent='Enter a milestone / submission ref and reviewer.';return;}
     if(!sharedActive()&&!selectedReviewer()&&!localReviewer.declare(actor.value,rosterDraft)){status.textContent='Use a valid reviewer name.';return;}
+    if(!rememberDetails())return;
     busy=true; body.inert=true; close.disabled=complete.disabled=true; refresh();
     try {
+      if(!projectPin&&!await linkCurrentReviewToProject()){status.textContent='Project folder was not linked. Nothing was completed.';return;}
       const connected=project ?? await openProject(await chooseProjectRoot('readwrite'));
       await ensureProjectWritable(connected.root);
       const latest=await latestPublication(connected);
@@ -7714,7 +7806,7 @@ function openCompleteSubmission() {
         sharedReview:sharedActive()?{id:sharedReview.state.pack.id,version:sharedReview.state.pack.version}:null,
         ...(replacementHistory.length?{replacementHistory}:{})};
       // Identify the review basis independently of retry time and the rendering of its HTML evidence.
-      const identity={...basis,drawings:basis.drawings.map(({exceptions,...drawing})=>drawing),reference:reference?{digest:refDigest,mapping:reference.mapping,outcomes:reference.outcomes}:null,
+      const identity={...basis,drawings:basis.drawings.map(({exceptions,qaDisposition,reviewAcknowledgement,...drawing})=>drawing),reference:reference?{digest:refDigest,mapping:reference.mapping,outcomes:reference.outcomes}:null,
         findings:await digest(JSON.stringify(results.map(r=>[r.input.hash,r.number,r.issues,r.decisions,r.values])))};
       let saved;
       const submissionId=await digest(JSON.stringify(identity));
@@ -7731,19 +7823,19 @@ function openCompleteSubmission() {
       },{id:submissionId.slice(0,12),actor:actor.value.trim(),submissionDetails:submissionDetails??{reference:label.value.trim(),purpose:purpose.value.trim()},exceptionCount:basis.drawings.reduce((sum,d)=>sum+d.exceptions.length,0),approvedCount:basis.drawings.reduce((sum,d)=>sum+d.exceptions.filter(e=>e.outcome==='approve').length,0)});
       dialog.close();
       message((saved.existing?'Already recorded':'QA complete')+' · '+basis.drawings.length+' drawings · '+saved.record.id.slice(0,12)+' · Not issued.');
-    } catch (e) { if (e.name!=='AbortError') status.textContent=e.message; }
+    } catch (e) { status.textContent=e.name==='AbortError'?'Folder selection cancelled. Nothing was completed.':e.message; }
     finally { busy=false; body.inert=false; close.disabled=complete.disabled=false; ui.progress.hidden=true; refresh(); updateControls(); }
   },'primary');
   complete.disabled=Boolean(reasons.length);
-  if (reasons.length) footer.append(action('Back to review',()=>dialog.close())); else footer.append(complete);
-  dialog.addEventListener('cancel',e=>{e.preventDefault();if(!busy)dialog.close();});
+  if (reasons.length) footer.append(action('Back to review',back)); else footer.append(complete);
+  dialog.addEventListener('cancel',e=>{e.preventDefault();back();});
   show();
 }
 ui['complete-submission'].onclick=openCompleteSubmission;
 
 ui['open-issue-register'].onclick=()=>{
   if (busy) return;
-  if (!projectPin) {message('Open a published shared project to view its Issue Register.');return;}
+  if (!projectPin) {message('Open or link a published project folder to view its Issue Register.');return;}
   const {dialog,body,footer,status,show}=createManagementDialog('Drawing Issue Register',
     'QA-complete submissions only. These records do not confirm issue.','issue-register-dialog');
   const search=el('input');search.type='search';search.placeholder='Search drawing, revision, submission, milestone or package';

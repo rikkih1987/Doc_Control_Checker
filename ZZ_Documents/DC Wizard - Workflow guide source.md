@@ -308,13 +308,13 @@ Keep project setup and completed records in a central master folder.
 > **Reference register:** stays where it is (file or supported live link). If the central folder is unavailable, the latest version cannot be verified. Do not proceed as if a cached setup were current.
 
 # Complete a submission
-Create a permanent QA record after all mandatory checks are resolved. For an unlinked shared review choose **Link / publish project**; the drawings and decisions stay intact.
+Record QA completion for a solo or shared review. You do not need to publish a shared review; choose a project folder if the review is not yet linked.
 
-1. Check readiness: all loaded PDFs connected, checks run, blocking findings resolved and review confirmations complete. Use **Mark eligible drawings reviewed** for a confirmed batch. An expected list is optional; without it, QA covers the loaded drawings only.
-2. If register Compare is required, verify the current reference file or live link and resolve differences. Optional Compare is recorded but does not block.
-3. In Review → **Submission & exports**, select **Complete submission**. Your milestone / submission ref and any optional package or purpose are carried forward. Confirm the reviewer, then **Save QA completion**. Retry if interrupted.
+1. With the PDFs connected, resolve open checks and verify unread fields. Passed drawings and accepted exceptions are automatically ready; no separate Mark reviewed step. If numbers are blank or duplicated, identify the affected sheets and correct them.
+2. Expected PDFs and register Compare are optional unless configured as required. For required Compare, verify the current register and resolve differences.
+3. In Review → **Submission & exports**, choose **Complete submission**. Use the saved milestone / submission ref, or enter it once. Confirm your name and **Save QA completion** to record the submission, without re-extraction.
 
-{img complete-submission-exceptions|The dialogue lists accepted exceptions and the reviewer. Optional comparison differences do not block completion. Unnamed local decisions are attested by that person.}
+{img complete-submission-exceptions|The dialogue lists any remaining blockers and accepted exceptions. Optional comparison differences do not block. Completion records the reviewer without fabricating prior manual checks.}
 
 {status Approved exception counts|green|Rejected / unverified|red}
 
@@ -323,7 +323,7 @@ Create a permanent QA record after all mandatory checks are resolved. For an unl
 # Drawing Issue Register
 Find the latest checked revision and the history of each completed submission.
 
-1. Open **Issue Register** from the shared project.
+1. Open **Issue Register** from the connected project folder.
 2. Choose **Latest by drawing** or **Submission history**. Search by submission reference, milestone or package; expand history to see the original drawing set.
 3. Select **Download final QA report** for its evidence and decisions. Refresh to read the latest records.
 

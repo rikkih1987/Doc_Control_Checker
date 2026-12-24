@@ -2,7 +2,7 @@ import { drawingNumberKey } from './drawing-identity.js';
 import { capturedSubmissionFields } from './previous-submission-comparison.js';
 import { currentManualOcrVerification, manualOcrVerifications, uncertainReading } from './ocr-review.js';
 import { reviewCheckBlocker } from './field-review-status.js';
-import { decisionFor, blockingIssues } from './review-decisions.js';
+import { decisionFor, blockingIssues, openIssues } from './review-decisions.js';
 import { canonical, valueOf } from './checks.js';
 
 export const projectFolders = {profiles:'Project Profile', examples:'Example Drawings', records:'Issue Register', reports:'HTML Reports'};
@@ -74,6 +74,18 @@ export async function publishProfile(project,profile,previous) {
   if (saved?.hash!==hash) throw new Error('The publication could not be confirmed as current.');
   return saved;
 }
+export function submissionIdentityFindings(rows) {
+  const groups=new Map(),findings=[];
+  for(const row of rows){
+    const number=valueOf(row,'number'),key=drawingNumberKey(number);
+    if(uncertainReading(row,'number')){findings.push({row,number,key,kind:'uncertain'});continue;}
+    if(!key){findings.push({row,number,key,kind:'blank'});continue;}
+    const group=groups.get(key)??[];group.push(row);groups.set(key,group);
+  }
+  for(const [key,group] of groups)if(group.length>1)for(const row of group)
+    findings.push({row,number:valueOf(row,'number'),key,kind:'duplicate',count:group.length});
+  return findings;
+}
 export function submissionBlockers({rows,rules,readiness,expected,excludedCount,referencePending,hasReference,referenceRequired}) {
   const reasons=[];
   if (!rows.length) reasons.push('Add and check the submission PDFs.');
@@ -83,17 +95,23 @@ export function submissionBlockers({rows,rules,readiness,expected,excludedCount,
   if (excludedCount) reasons.push('Resolve or remove explicit exclusions before completing this submission.');
   if (readiness.disconnected) reasons.push(readiness.disconnected+' PDF(s) need reconnecting.');
   if (readiness.coverage.failed || readiness.pending || readiness.unassigned) reasons.push('Finish extraction and resolve skipped or unmapped drawings.');
-  if (readiness.unreviewed) reasons.push(readiness.unreviewed+' drawing(s) have not been reviewed.');
+  // The completion reviewer signs off the submission as a whole. A clean sheet
+  // does not need a redundant manual acknowledgement.
   if (!rules.drawingChecks.length) reasons.push('Apply at least one drawing check.');
   // Preserve approved findings as exceptions, but never count an ignored
   // blocking finding, a rejection, or an unverified required check as passed.
   const unresolved=rows.filter(row=>blockingIssues(row).length || (row.issues??[]).some(issue=>issue.blocking!==false && decisionFor(row,issue)?.outcome!=='approve')).length;
   if (unresolved || readiness.blocked) reasons.push(Math.max(unresolved,readiness.blocked??0)+' drawing(s) have an unresolved blocking finding or a rejected warning. Review the evidence and approve an exception or correct and recheck.');
+  const outstandingWarnings=rows.filter(row=>!blockingIssues(row).length && openIssues(row).length).length;
+  if(outstandingWarnings) reasons.push(outstandingWarnings+' drawing(s) have unresolved warnings. Review, approve or explicitly ignore those warnings before completing.');
   if (rows.some(row=>!Array.isArray(row.issues)||rules.drawingChecks.some((check,index)=>check.kind !== 'revisionSequence' && reviewCheckBlocker(check,row,index,{approvedOnly:true})))) reasons.push('One or more configured checks were not run or verified.');
   if (rows.some(row=>uncertainReading(row,'number')||uncertainReading(row,'revision'))) reasons.push('Verify conflicting drawing numbers and revisions from the PDF.');
-  const keys=rows.map(row=>drawingNumberKey(valueOf(row,'number')));
+  const identity=submissionIdentityFindings(rows);
   if (rows.some(row=>!valueOf(row,'revision'))) reasons.push('Every drawing needs a verified revision.');
-  if (keys.some(k=>!k) || new Set(keys).size!==keys.length) reasons.push('Every drawing needs a unique drawing number.');
+  const blanks=identity.filter(item=>item.kind==='blank').length;
+  const duplicated=identity.filter(item=>item.kind==='duplicate');
+  if(blanks)reasons.push(blanks+' drawing(s) have a blank drawing number. Verify the real number against the PDF.');
+  if(duplicated.length)reasons.push(duplicated.length+' drawing(s) share '+new Set(duplicated.map(item=>item.key)).size+' duplicate drawing number(s). A central issue register requires unique drawing identities.');
   if (rows.some(row=>!hashPattern.test(row.input?.hash??''))) reasons.push('Reconnect the original PDFs to verify their identity.');
   if (referencePending || (referenceRequired && !hasReference)) reasons.push('Load the mapped reference register and finish Compare first.');
   return reasons;
@@ -113,7 +131,9 @@ export function submissionExceptions(row) {
 export function submissionDrawings(rows) {
   return rows.map(row=>({key:drawingNumberKey(valueOf(row,'number')),number:valueOf(row,'number'),
     title:valueOf(row,'title'),revision:valueOf(row,'revision'),filename:row.input.name,page:row.number,
-    hash:row.input.hash,packages:row.packages??[],fieldValues:capturedSubmissionFields(row),exceptions:submissionExceptions(row),manualReads:[
+    hash:row.input.hash,packages:row.packages??[],fieldValues:capturedSubmissionFields(row),exceptions:submissionExceptions(row),
+    qaDisposition:submissionExceptions(row).length?'accepted-exceptions':'passed-configured-checks',
+    ...(row.confirmed?{reviewAcknowledgement:{reviewer:row.confirmed.actor??'',at:row.confirmed.at??''}}:{}),manualReads:[
       ...Object.entries(row.values??{}).flatMap(([field,v])=>{
         if(v?.override===undefined||currentManualOcrVerification(row,field))return [];
         return [{field,original:v.value,confirmed:v.override}];

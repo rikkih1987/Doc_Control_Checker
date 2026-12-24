@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {digest, findPublication, latestDrawings, latestPublication, listSubmissions, openProject, publishProfile, readSubmissionReport, saveSubmission, submissionBlockers, submissionDrawings} from '../src/project-register.js';
+import {digest, findPublication, latestDrawings, latestPublication, listSubmissions, openProject, publishProfile, readSubmissionReport, saveSubmission, submissionBlockers, submissionDrawings,submissionIdentityFindings} from '../src/project-register.js';
 
 import {saveDecision,issueKey} from '../src/review-decisions.js';
 
@@ -86,7 +86,11 @@ test('explicitly approved exceptions count, but ignored blocking, rejected, unve
   assert.deepEqual(submissionBlockers(opts),[]);
   assert.deepEqual(submissionBlockers({...opts,expected:[]}),[]);
   assert.ok(submissionBlockers({...opts,expected:['S02.pdf'],readiness:{...opts.readiness,missingPdfs:['S02.pdf']}}).some(s=>s.includes('expected PDF(s) missing')));
-  assert.ok(submissionBlockers({...opts,expected:[],readiness:{...opts.readiness,unreviewed:1}}).some(s=>s.includes('not been reviewed')));
+  assert.deepEqual(submissionBlockers({...opts,expected:[],readiness:{...opts.readiness,unreviewed:1}}),[]);
+  delete row.confirmed;
+  assert.deepEqual(submissionBlockers(opts),[]);
+  assert.equal(submissionDrawings([row])[0].qaDisposition,'passed-configured-checks');
+  assert.equal(submissionDrawings([row])[0].reviewAcknowledgement,undefined);
   const finding={field:'filename',text:'Filename did not meet the pattern',group:'Filename',blocking:true,qaCheck:0};
   row.issues=[finding];
   assert.ok(submissionBlockers(opts).some(s=>s.includes('blocking finding')));
@@ -97,6 +101,7 @@ test('explicitly approved exceptions count, but ignored blocking, rejected, unve
   saveDecision(row,finding,'approve','Confirmed intentional exception');
   row.decisions[issueKey(row,finding)].actor='Named reviewer';
   assert.deepEqual(submissionBlockers(opts),[]);
+  assert.equal(submissionDrawings([row])[0].qaDisposition,'accepted-exceptions');
   const record=submissionDrawings([row])[0].exceptions[0];
   assert.equal(record.finding,finding.text);
   assert.equal(record.severity,'blocking');
@@ -153,4 +158,17 @@ test('multiple published setup PDFs keep distinct names, bytes and pages; missin
   assert.equal(missing[0].drawing,undefined);
   assert.deepEqual(missing[0].example,setupExamples[0].example);
   assert.deepEqual(missing[1].drawing,b);
+});
+
+test('exact identity diagnostics distinguish blanks, duplicate normalized numbers and explicit warning disposition',async()=>{
+  const create=(number,name)=>({input:{name,hash:'a'.repeat(64),pages:1},number:1,values:{number:{value:number},revision:{value:'P01'}},issues:[]});
+  const rows=[create('S-01','first.pdf'),create('S - 01','second.pdf'),create('','unknown.pdf')];
+  const found=submissionIdentityFindings(rows);
+  assert.deepEqual(found.map(({row,kind})=>[row.input.name,kind]),[['unknown.pdf','blank'],['first.pdf','duplicate'],['second.pdf','duplicate']]);
+  const opts={rows,rules:{drawingChecks:[{kind:'exists',field:'filename'}]},expected:[],readiness:{missingPdfs:[],coverage:{failed:0}},excludedCount:0};
+  const reasons=submissionBlockers(opts);assert.ok(reasons.some(s=>s.includes('1 drawing(s) have a blank')));assert.ok(reasons.some(s=>s.includes('2 drawing(s) share 1 duplicate')));
+  const one=create('S-02','one.pdf'),warning={field:'filename',text:'Warning',blocking:false,qaCheck:0};one.issues=[warning];
+  assert.ok(submissionBlockers({...opts,rows:[one]}).some(s=>s.includes('unresolved warnings')));
+  saveDecision(one,warning,'ignore','Explicit non-blocking warning disposition');
+  assert.deepEqual(submissionBlockers({...opts,rows:[one]}),[]);
 });

@@ -92,7 +92,7 @@
     report.audit.map(item=>'<li>'+[date(item.at),item.actor,item.kind,item.reason].filter(Boolean).map(e).join(' · ')+'</li>').join('')+'</ul></details>');
   $('coverage-content').innerHTML=coverageDetails.join('');
   if(report.shared)$('report-footer').textContent=[report.shared.status,(report.shared.submission?'Submission ':'Shared pack ')+report.shared.pack,
-    report.shared.synced?'Snapshot: '+date(report.shared.synced):report.shared.submission?'':'Sync not confirmed',report.shared.actor?'Exported by '+report.shared.actor:'','This report is not formal issue authorisation.'].filter(Boolean).join(' · ');
+    report.shared.synced?'Snapshot: '+date(report.shared.synced):report.shared.submission?'':'Sync not confirmed',report.shared.actor?(report.shared.submission?'Completed by ':'Exported by ')+report.shared.actor:'',report.shared.submission&&report.shared.mode?report.shared.mode==='solo'?'Solo review':'Shared review':'','This report is not formal issue authorisation.'].filter(Boolean).join(' · ');
 
   const tokens=report.rows.map(row=>norm([row.number,row.title,row.filename,...row.packageNames,...row.issues.flatMap(issue=>[issue.title,issue.reason,issue.expected,issue.observed])].join(' ')));
   const sortOrder=['fail','unchecked','warning','exception','pass','na'];
@@ -125,7 +125,8 @@
     const summary=(selectedPass ? (checkTitle||'Selected check')+' · Passed' : issue?.title) || (row.status==='pass'?'All drawing checks passed':'There is no completed QA result');
     let body=rowPill(row)+'<h3>'+e(summary)+'</h3><div class="identity"><strong>'+e(row.number || 'No drawing number')+'</strong> · '+e(row.title || row.filename)+'</div>';
     body+='<p class="subtle">'+[row.filename,'Page '+row.page,row.layout,...row.packageNames].filter(Boolean).map(e).join(' · ')+'</p>';
-    if(row.reviewed)body+='<p class="subtle">Reviewed · '+[row.reviewed.actor,date(row.reviewed.at)].filter(Boolean).map(e).join(' · ')+'</p>';
+    if(row.reviewed)body+='<p class="subtle">Explicit sheet acknowledgement · '+[row.reviewed.actor,date(row.reviewed.at)].filter(Boolean).map(e).join(' · ')+'</p>';
+    else if(completed&&acceptedPass(row))body+='<p class="subtle">'+e(row.status==='exception'?'Applicable checks passed with recorded exceptions.':'Applicable checks passed.')+' Submission sign-off by '+e(report.shared.actor)+'; no separate manual sheet acknowledgement recorded.</p>';
     if(checkItem)body+='<details class="audit" open><summary>Full rule · '+e(shortType(checkItem))+'</summary><p class="rule-full">'+e(checkItem.requirement)+'</p></details>';
     if(selectedPass)body+='<p class="subtle">The selected check passed. The drawing’s overall result is shown above.</p>';
     if(row.issues.length)body+=row.issues.map(item=>finding(row,item,item===issue)).join('');

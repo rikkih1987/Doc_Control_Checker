@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkOptions, checkRegister, parseDrawingCheck, parseRevisionHistory, parseRules } from '../src/checks.js';
 import { checkEvaluationBlocker, evaluateDraftCheck } from '../src/check-builder-model.js';
+import { saveDecision } from '../src/review-decisions.js';
 import { submissionBlockers } from '../src/project-register.js';
 import { makeQaReport } from '../src/qa-report-model.js';
 import { revisionFormatResult, revisionSequenceResult } from '../src/revision-rules.js';
@@ -49,6 +50,8 @@ test('makes a gap a nonblocking warning and uses integer ordinals inside the sam
   const row=drawing('0.3','Pre-IFC');
   checkRegister([row],rules,[{number:'A-001',revision:'0.1'}]);
   assert.deepEqual(row.issues.map(({blocking,expected,qaCheck})=>[blocking,expected,qaCheck]), [[false,'0.2',1]]);
+  assert.ok(blockers([row]).some(reason=>reason.includes('unresolved warnings')));
+  saveDecision(row,row.issues[0],'ignore','Sequence gap expected in this submission');
   assert.deepEqual(blockers([row]),[]);
   assert.equal(revisionSequenceResult('0.10','0.9').issue,undefined);
   assert.equal(revisionSequenceResult('0.11','0.9').expected,'0.10');
