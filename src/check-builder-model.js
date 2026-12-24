@@ -1,5 +1,5 @@
 import { checkConfiguredDrawings, checkKinds, drawingCheckReadState, drawingRevisionSequence, fields, filenameComposition, parseDrawingCheck, reviewFields, ruleFieldKey, valueOf } from './checks.js';
-import { revisionFormats } from './revision-rules.js';
+import { configuredRevisionFormats } from './revision-rules.js';
 import { presenceFields } from './presence-fields.js';
 
 export const newDrawingCheck = () => ({ field: '', kind: 'required', values: [], segments: [] });
@@ -17,7 +17,7 @@ export function checkFormatPreview(segments = []) {
   }).join('');
 }
 export function checkRuleSummary(check) {
-  if (check.kind === 'revisionFormat') return check.revisionFormat.mode === 'fixed' ? revisionFormats[check.revisionFormat.format].label + ' revision format' : 'Revision format by milestone or status';
+  if (check.kind === 'revisionFormat') return check.revisionFormat.mode === 'fixed' ? configuredRevisionFormats(check.revisionFormat)[check.revisionFormat.format].label + ' revision format' : 'Revision format by milestone or status';
   if (check.kind === 'revisionSequence') return 'No skipped revisions (warning only)';
   if (check.kind === 'allowed') return `One of ${check.values.join(', ')}`;
   if (check.kind === 'filenameComposition') return check.filenameParts.map(({field, separator}) =>
@@ -43,7 +43,7 @@ export function checkEvaluationBlocker(check, row) {
   if (row.error && !filenameProperty) return 'Extraction failed. Retry this sheet in Review.';
   const readState = drawingCheckReadState(check,row);
   if (readState) return readState.reason;
-  if (check.kind === 'revisionSequence') return drawingRevisionSequence(row).reason ?? '';
+  if (check.kind === 'revisionSequence') return drawingRevisionSequence(row,row.previous,check).reason ?? '';
   if (check.kind.startsWith('filename')) {
     if (row.input.pages !== 1) return 'This check only applies to single-sheet PDFs.';
     if (check.kind === 'filenameComposition') {

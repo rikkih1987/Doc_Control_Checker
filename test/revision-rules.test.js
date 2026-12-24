@@ -76,3 +76,34 @@ test('reads bare RL and supports both history orders without guessing when lates
   assert.equal(report.rows[0].cells[1],'unchecked');
   assert.equal(report.rows[0].status,'pass');
 });
+
+test('custom named formats support milestone mapping, fixed masks and exact literal separators', () => {
+  const customFormats={'custom-1':{name:'Preliminary',mask:'P##'},'custom-2':{name:'Construction',mask:'C##'},'custom-3':{name:'Letters',mask:'@'},'custom-4':{name:'Compound',mask:'P##.##'}};
+  const config={mode:'field',source:'status',customFormats,stages:{'custom-1':['S0','S1'],'custom-2':['A1'],'custom-3':['Draft'],'custom-4':['Review']}};
+  const check=parseDrawingCheck({...format,revisionFormat:config});
+  for(const [v,stage,pass] of [['P01','S0',true],['P1','S0',false],['C01','S0',false],['C01','A1',true],['A','Draft',true],['AA','Draft',false],['P01.02','Review',true],['P01X02','Review',false],['P01','unknown',false]]) {
+    assert.equal(!revisionFormatResult(check.revisionFormat,v,stage).issue,pass);
+  }
+  assert.deepEqual(parseDrawingCheck(JSON.parse(JSON.stringify(check))),check);
+  assert.throws(()=>parseDrawingCheck({...format,revisionFormat:{...config,stages:{'custom-1':['S0'],'custom-2':['s0']}}}),/more than one/);
+  assert.throws(()=>parseDrawingCheck({...format,revisionFormat:{...config,customFormats:{'custom-1':{name:'Invalid',mask:'P(.*)'}}}}),/valid mask/);
+  assert.equal(revisionFormatResult(parseDrawingCheck({...format,revisionFormat:{mode:'fixed',format:'custom-1',customFormats}}).revisionFormat,'P03').issue,'');
+});
+
+test('custom sequence check preserves padding and skips incomparable revision series', () => {
+  const customFormats={'custom-1':{name:'Preliminary',mask:'P##'},'custom-2':{name:'Letters',mask:'@'},'custom-3':{name:'Compound',mask:'P##.##'},'custom-4':{name:'Variable',mask:'C{N}'}};
+  const selected=id=>({mode:'fixed',format:id,customFormats});
+  assert.equal(revisionSequenceResult('P03','P01',selected('custom-1')).expected,'P02');
+  assert.ok(revisionSequenceResult('P03','C01',selected('custom-1')).reason);
+  assert.equal(revisionSequenceResult('D','B',selected('custom-2')).expected,'C');
+  assert.equal(revisionSequenceResult('C12','C9',selected('custom-4')).expected,'C10');
+  assert.ok(revisionSequenceResult('P01.03','P01.01',selected('custom-3')).reason);
+  const customSeq=parseDrawingCheck({...seq,revisionFormat:selected('custom-1')});
+  const row=drawing('P03','S0',{revision:'P03',previousRevision:'P01'});
+  const rules=parseRules({drawingChecks:[customSeq]});
+  checkRegister([row],rules);
+  assert.equal(row.issues[0].expected,'P02');
+  assert.equal(row.issues[0].blocking,false);
+  assert.equal(evaluateDraftCheck(customSeq,[row]).failed.length,1);
+  assert.equal(checkEvaluationBlocker(customSeq,row),'');
+});

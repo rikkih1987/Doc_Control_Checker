@@ -84,7 +84,7 @@ export function parseDrawingCheck(check) {
   }
   const segments = kind === 'segments' ? parseNumberSegments(check.segments) : [];
   if (kind === 'segments' && !segments.length) throw new Error('Add at least one segment to build the format.');
-  if (kind === 'revisionFormat') return { field, kind, values, segments, revisionFormat:parseRevisionFormat(check.revisionFormat, isRuleField) };
+  if (kind === 'revisionFormat' || kind === 'revisionSequence' && check.revisionFormat) return { field, kind, values, segments, revisionFormat:parseRevisionFormat(check.revisionFormat, isRuleField) };
   if (kind === 'filenameComposition') {
     if (!Array.isArray(check.filenameParts) || check.filenameParts.length < 2 || check.filenameParts.length > 12) {
       throw new Error('Choose between 2 and 12 drawing fields for the filename.');
@@ -259,10 +259,12 @@ export function filenameComposition(row, check) {
   };
 }
 
-export function drawingRevisionSequence(row, previous = row.previous) {
+export function drawingRevisionSequence(row, previous = row.previous, check) {
   const current = valueOf(row, 'revision'), history = row.history;
   const previousRevision = previous?.revision || (canonical(history?.revision) === canonical(current) ? history?.previousRevision : '');
-  return revisionSequenceResult(current, previousRevision);
+  const config=check?.revisionFormat;
+  const stage=config?.mode==='field'?reviewFields(row.template).find(field=>ruleFieldKey(field)===config.source):null;
+  return revisionSequenceResult(current, previousRevision, config, stage?valueOf(row,stage.id):undefined);
 }
 
 const drawingCheckSources = ['filenameNumber', 'filenameRevision', 'filenameComposition'];
@@ -314,7 +316,7 @@ export function checkConfiguredDrawings(rows, rules, { only, annotate = false, p
         const format = check.kind === 'revisionFormat';
         const previous = previousByNumber ? previousByNumber.get(canonical(valueOf(row, 'number'))) ?? null : row.previous;
         const result = format ? revisionFormatResult(check.revisionFormat, value, sources.get(check.revisionFormat.source)?.value) :
-          drawingRevisionSequence(row, previous);
+          drawingRevisionSequence(row, previous, check);
         return result.issue ? [stamp({ field:id, group, text:result.issue, blocking:format, observed:value, expected:result.expected })] : [];
       }
       let failure = '';

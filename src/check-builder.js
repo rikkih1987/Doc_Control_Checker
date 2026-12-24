@@ -286,23 +286,55 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
   function renderRevisionFormat() {
     const panel = cell('div', '', 'stack');
     const config = draft.revisionFormat ??= { mode:'field', source:'status', stages:{} };
+    const customFormats = config.customFormats ?? {};
+    const styles = () => ({...revisionFormats,...Object.fromEntries(Object.entries(customFormats).map(([id,style])=>[id,{label:style.name || 'New format',example:style.mask || 'Enter mask'}]))});
     const heading = cell('label', 'How to choose the revision format', 'stack');
     const mode = document.createElement('select');
     mode.add(new Option('Use a mapped milestone or issue status', 'field'));
     mode.add(new Option('Use one format for every drawing in this profile', 'fixed'));
     mode.value = config.mode;
     mode.addEventListener('change', () => {
-      draft.revisionFormat = mode.value === 'fixed' ? { mode:'fixed', format:'decimal' } :
-        { mode:'field', source:'status', stages:{} };
+      config.mode = mode.value;
+      config.format ??= 'decimal'; config.source ??= 'status'; config.stages ??= {};
       stale(); drawEditor();
       byId('inputs').querySelector('[data-revision-mode]')?.focus();
     });
     mode.dataset.revisionMode = '';
     heading.append(mode); panel.append(heading);
+    const custom = cell('details','','revision-format-builder');
+    custom.open = Object.keys(customFormats).length > 0;
+    custom.append(cell('summary','Build custom revision formats'),cell('p',
+      'Name a format and enter its mask. # = digit, @ = letter, ? = either; {N} = positive number without leading zeros; {A} = one or more letters. Other characters stay fixed. P## accepts P01 and P12; @ accepts A–Z; P{N} accepts P1 and P123. P##.## checks both parts but has no single sequence.', 'hint'));
+    const refreshLabels = () => {
+      for (const [id,style] of Object.entries(styles())) {
+        const option = panel.querySelector('option[data-format-id="'+id+'"]');
+        if (option) option.textContent = style.label + ' (' + style.example + ')';
+        const stage = panel.querySelector('[data-stage-id="'+id+'"]');
+        if (stage) { stage.querySelector('span').textContent=style.label+' stage values'; stage.querySelector('small').textContent='Allows '+style.example; }
+      }
+    };
+    for (const [id,style] of Object.entries(customFormats)) {
+      const row=cell('div','','revision-format-row');
+      for (const [property,caption,placeholder] of [['name','Format name','e.g. Preliminary'],['mask','Format mask','e.g. P##']]) {
+        const label=cell('label',caption,'stack'), input=document.createElement('input');
+        input.value=style[property]; input.placeholder=placeholder; input.maxLength=property==='name'?80:60;
+        input.addEventListener('input',()=>{style[property]=input.value;refreshLabels();stale();});
+        label.append(input); row.append(label);
+      }
+      row.append(button('Remove format',()=>{delete customFormats[id];delete config.stages?.[id];if(config.format===id)config.format='decimal';stale();drawEditor();}));
+      custom.append(row);
+    }
+    const add=button('+ Add revision format',()=>{
+      let n=1;while(Object.hasOwn(customFormats,'custom-'+n))n++;
+      const id='custom-'+n;config.customFormats=customFormats;customFormats[id]={name:'Custom '+n,mask:'P##'};
+      if(config.mode==='fixed')config.format=id;
+      stale();drawEditor();
+    });
+    add.disabled=Object.keys(customFormats).length>=50;custom.append(add);panel.append(custom);
     if (config.mode === 'fixed') {
       const label = cell('label', 'Revision format to require', 'stack');
       const input = document.createElement('select');
-      for (const [id, style] of Object.entries(revisionFormats)) input.add(new Option(style.label + ' (' + style.example + ')', id));
+      for (const [id, style] of Object.entries(styles())) {const option=new Option(style.label + ' (' + style.example + ')', id);option.dataset.formatId=id;input.add(option);}
       input.value = config.format;
       input.addEventListener('change', () => { config.format = input.value; stale(); });
       label.append(input); panel.append(label);
@@ -318,8 +350,8 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
       label.append(source); panel.append(label,
         cell('p', 'Enter the exact values printed on your drawings, separated by commas. A blank or unrecognised stage is flagged, not guessed.', 'hint'));
       config.stages ??= {};
-      for (const [id, style] of Object.entries(revisionFormats)) {
-        const label = cell('label', style.label + ' stage values', 'stack');
+      for (const [id, style] of Object.entries(styles())) {
+        const label = cell('label', '', 'stack'); label.dataset.stageId=id; label.append(cell('span',style.label+' stage values'));
         const input = document.createElement('input');
         input.value = (config.stages[id] ?? []).join(', ');
         input.placeholder = id === 'whole' ? 'e.g. Final IFC, As built' : 'e.g. ' + style.label;
@@ -327,7 +359,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
         label.append(input, cell('small', 'Allows ' + style.example, 'hint')); panel.append(label);
       }
     }
-    panel.append(cell('p', 'No leading zeros in the sequence: 0.01, 01 and RL01 fail. Use a separate sequence check to flag gaps.', 'hint'));
+    panel.append(cell('p', 'The three built-in presets reject leading zeros; custom # masks allow them. Use a separate sequence check to flag gaps.', 'hint'));
     return panel;
   }
 
@@ -340,19 +372,19 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     };
     const current = addSample('Sample revision');
     const sequence = draft.kind === 'revisionSequence';
-    const context = sequence ? addSample('Previous revision') :
-      draft.revisionFormat.mode === 'field' ? addSample('Sample milestone or status') : null;
+    const context = sequence ? addSample('Previous revision') : null;
+    const stage = draft.revisionFormat?.mode === 'field' ? addSample('Sample milestone or status') : null;
     const run = () => {
       try {
         const rule = parseDrawingCheck(draft);
-        const result = sequence ? revisionSequenceResult(current.value, context.value) :
-          revisionFormatResult(rule.revisionFormat, current.value, context?.value);
+        const result = sequence ? revisionSequenceResult(current.value, context.value, rule.revisionFormat, stage?.value) :
+          revisionFormatResult(rule.revisionFormat, current.value, stage?.value);
         byId('feedback').textContent = result.reason ? 'Not checked. ' + result.reason :
           result.issue ? (sequence ? 'Warning. ' : 'Fail. ') + result.issue : 'Pass.';
         if (!result.reason) sessionTest ||= 'Sample tested';
       } catch (err) { byId('feedback').textContent = err.message; }
     };
-    for (const input of [current, context].filter(Boolean)) {
+    for (const input of [current, context, stage].filter(Boolean)) {
       input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); run(); } });
     }
     controls.push(button('Run sample test', run));
@@ -369,7 +401,18 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     if (draft.kind === 'filenameComposition') parts.push(renderFilenameComposition());
     if (draft.kind === 'titlePattern') parts.push(renderTitlePattern());
     if (draft.kind === 'revisionFormat') parts.push(renderRevisionFormat());
-    if (draft.kind === 'revisionSequence') parts.push(cell('p', 'Compares against the matching drawing from the previous drawing set, or the previous row in mapped revision history if the latest row agrees with the title block. A gap within the same format warns; it does not block. If no comparison is possible, the check is not evaluated.', 'hint'));
+    if (draft.kind === 'revisionSequence') { parts.push(cell('p', 'Compares against the matching drawing from the previous drawing set, or the previous row in mapped revision history if the latest row agrees with the title block. A gap within the same format warns; it does not block. If no comparison is possible, the check is not evaluated.', 'hint'));
+      const selection=cell('label','Sequence format','stack'), mode=document.createElement('select');
+      mode.add(new Option('Automatic (built-in formats)','auto'));mode.add(new Option('Choose or build a format','configured'));
+      mode.value=draft.revisionFormat?'configured':'auto';
+      mode.addEventListener('change',()=>{if(mode.value==='auto')delete draft.revisionFormat;else draft.revisionFormat={mode:'fixed',format:'decimal'};stale();drawEditor();});
+      selection.append(mode);parts.push(selection);
+      const existing=getChecks().filter(check=>check.kind==='revisionFormat');
+      if(existing.length){const copy=cell('label','Reuse an existing revision format check','stack'),options=document.createElement('select');
+        options.add(new Option('Choose a check to copy',''));existing.forEach((check,i)=>options.add(new Option(checkRuleSummary(check),String(i))));
+        options.addEventListener('change',()=>{if(options.value!==''){draft.revisionFormat=structuredClone(existing[Number(options.value)].revisionFormat);stale();drawEditor();}});copy.append(options);parts.push(copy);}
+      if(draft.revisionFormat)parts.push(renderRevisionFormat(),cell('p','The sequence uses this saved format. If you change the separate format check later, copy it again here. Multiple changing parts or mixed letters/digits are format-only.', 'hint'));
+    }
     const setup = standardsMode ? '' : drawingCheckSetup(draft, getLayouts());
     if (setup) {
       const hint = cell('div', '', 'check-mapping-note');
@@ -497,6 +540,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
     if (draft.kind === 'titlePattern' || event.target.value === 'titlePattern') {
       draft.values = []; delete draft.titleEndingRequired;
     }
+    if (draft.kind !== event.target.value) delete draft.revisionFormat;
     draft.kind = event.target.value; stale(); drawEditor();
   });
   byId('form').addEventListener('submit', event => {
@@ -507,7 +551,7 @@ export function makeDrawingCheckBuilder({ ui, cell, button, getChecks, getFields
       if (rule.kind === 'filenameComposition' && rule.filenameParts.some(part => !labels().has(part.field))) {
         throw new Error('Choose drawing fields that are available in this profile.');
       }
-      if (rule.kind === 'revisionFormat' && rule.revisionFormat.mode === 'field' && !labels().has(rule.revisionFormat.source)) {
+      if (rule.revisionFormat?.mode === 'field' && !labels().has(rule.revisionFormat.source)) {
         throw new Error('Choose a mapped milestone or issue-status field that is available in this profile.');
       }
       if (!labels().has(rule.field)) throw new Error('Choose a field that is available in this profile.');

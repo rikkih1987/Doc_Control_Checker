@@ -888,3 +888,11 @@ body:has(#drawing-run-checklist:not([hidden])) .feedback #progress:not([hidden])
 .retry-timeout-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem .65rem;margin:.6rem 0}
 .retry-timeout-grid input[type=number]{width:100%;min-width:0}
 @media(max-width:500px){.retry-timeout-grid{grid-template-columns:1fr}}
+
+.revision-format-builder { border:1px solid #afc8be; border-radius:6px; padding:.55rem; background:#f6faf8; }
+.revision-format-builder summary { font-weight:650; cursor:pointer; color:#16433e; font-size:.85rem; }
+.revision-format-builder > p { margin:.35rem 0; }
+.revision-format-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:.35rem; align-items:end; padding:.45rem 0; border-top:1px solid var(--border); }
+.revision-format-row label { margin:0; }
+.revision-format-row button { white-space:nowrap; }
+@media(max-width:650px) { .revision-format-row { grid-template-columns:1fr 1fr; } .revision-format-row button { grid-column:1/-1; justify-self:start; } }

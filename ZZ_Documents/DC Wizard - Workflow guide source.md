@@ -84,14 +84,14 @@ Define what a correct drawing looks like.
 Check the required revision format, and optionally flag skipped revisions.
 
 1. **Add check → Revision → Revision format**. Choose a fixed format or select the mapped milestone/status field.
-2. Enter the exact stage values that select each format. Test valid and invalid revisions.
-3. Add **Warn if a revision was skipped** if required. Save the checks and apply the rules.
+2. Expand **Build custom revision formats** to name a mask: P## for P01, @ for A–Z or C{N} for C1 onwards. Map each to exact printed stage values when using a status field. Test valid and invalid revisions.
+3. Add **Warn if a revision was skipped** if required. Copy your configured revision format for a custom sequence. Save checks and apply rules.
 
 {cards Pre-Final IFC|0.1, 0.10|Final IFC|1, 10|Redline|RL, RL1}
 
-{img revision-format|The editor links the revision format to the printed stage or milestone.}
+{img revision-format|Create a named custom format and test it against the printed status.}
 
-> **Example:** Previous 0.1 → current 0.3 gives a sequence warning for 0.2. Without a reliable previous revision in the same format, the sequence check is not checked. Invalid formats block.
+> **Example:** P01 → P03 warns that P02 was skipped. Compound masks such as P##.## have no single sequence; without a reliable comparison the sequence is not checked. Invalid formats block.
 
 # PDF filename checks
 Check that the file's name agrees with information printed on that PDF.

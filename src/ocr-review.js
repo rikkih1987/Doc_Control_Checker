@@ -18,7 +18,7 @@ export function checkDependencies(check) {
   if (check.kind === 'filenameComposition') ids.push(...check.filenameParts.map(part => part.field));
   if (check.kind === 'filenameNumber' || check.kind === 'filenameRevision') ids.push('number');
   if (check.kind === 'filenameRevision' || check.kind === 'historyRevision') ids.push('revision');
-  if (check.kind === 'revisionFormat' && check.revisionFormat.mode === 'field') ids.push(check.revisionFormat.source);
+  if (check.revisionFormat?.mode === 'field') ids.push(check.revisionFormat.source);
   return ids;
 }
 

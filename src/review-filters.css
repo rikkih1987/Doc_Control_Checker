@@ -394,3 +394,9 @@
 #review-bulk-reviewer{margin-block:8px}
 .decision-reviewer:empty{display:none}
 .decision-save-error:not([hidden]){background:#fbe6e6;color:#942b35;padding:8px;border-radius:4px}
+
+/* Drawings register: same compact typography, spacing and controls as filters. */
+.results .review-drawing-toolbar { padding:.35rem .8rem; align-items:flex-end; gap:.35rem; }
+.results .review-drawing-toolbar label { display:grid; gap:.15rem; font-size:.73rem; color:#3b5753; min-width:0; }
+.results .review-drawing-toolbar select { width:10rem; max-width:100%; font-size:.8rem; padding:.38rem .55rem; }
+.results .review-drawing-toolbar summary { cursor:pointer; font-size:.8rem; border:1px solid #b7c5c5; border-radius:5px; padding:.38rem .55rem; background:white; }
