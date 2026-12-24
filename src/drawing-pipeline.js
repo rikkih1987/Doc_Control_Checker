@@ -26,10 +26,12 @@ function fifo() {
 }
 
 export function createDrawingPipeline({ signal, probe, recognise, complete, changed = () => {}, slowLimit = 1, textFirst = false }) {
-  const required = [fifo(),fifo()], optional = [fifo(),fifo()];
+  const required = [fifo(),fifo()], optional = [fifo(),fifo()], retries = [[fifo(),fifo()],[fifo(),fifo()]];
+  const tiers = [required,...retries,optional];
+  const queueFor = (job,isOptional) => isOptional ? optional : retries[job.retryPass-2] ?? required;
   const active = new Map(), waiters = new Set();
   const limit = slowLimit === 2 ? 2 : 1;
-  let probeCount = 0, activeRequired = 0, sequence = 0;
+  let probeCount = 0, sequence = 0;
   let fatal, hasFatal = false, accepting = true, predicate = null;
   const stopped = () => hasFatal || Boolean(signal?.aborted);
   const size = queue => queue[0].length + queue[1].length;
@@ -38,17 +40,17 @@ export function createDrawingPipeline({ signal, probe, recognise, complete, chan
     waiters.clear();
   };
   function status() {
-    changed({ text:probeCount, ocrActive:active.size, ocrWaiting:size(required) + size(optional), ...(textFirst?{textPhase:!accepting&&!probeCount?'complete':'active'}:{}) });
+    changed({ text:probeCount, ocrActive:active.size, ocrWaiting:tiers.reduce((n,q)=>n+size(q),0), retryWaiting:retries.reduce((n,q)=>n+size(q),0), retryActive:[...active.values()].filter(e=>!e.isOptional&&e.job.retryPass>=2).length, ...(textFirst?{textPhase:!accepting&&!probeCount?'complete':'active'}:{}) });
     wake();
   }
   function isPriority(job) {
     return predicate?.(job) === true;
   }
   function enqueue(job, isOptional) {
-    (isOptional ? optional : required)[isPriority(job) ? 0 : 1].push({job, isOptional, order:sequence++});
+    queueFor(job,isOptional)[isPriority(job) ? 0 : 1].push({job, isOptional, order:sequence++});
   }
   function clear() {
-    for (const queue of [...required,...optional]) queue.clear();
+    for (const queue of tiers.flat()) queue.clear();
   }
   function fail(error) {
     if (!hasFatal && !signal?.aborted) {
@@ -65,22 +67,28 @@ export function createDrawingPipeline({ signal, probe, recognise, complete, chan
       if (active.has(lane)) continue;
       // Do not spend an idle lane on grouping while any text probe can still
       // discover required OCR, or while title-block OCR is in flight.
-      const entry = required[0].take() ?? required[1].take() ??
-        (!accepting && !probeCount && !activeRequired ? optional[0].take() ?? optional[1].take() : undefined);
+      // Drain a complete attempt tier before beginning the next: a free
+      // lane must not retry while another first attempt is still running.
+      let entry;
+      for(const tier of tiers) {
+        if(tier!==required && (accepting || probeCount)) break;
+        entry=tier[0].take() ?? tier[1].take();
+        if(entry || [...active.values()].some(e=>queueFor(e.job,e.isOptional)===tier)) break;
+      }
       if (!entry) break;
       active.set(lane, entry);
-      if (!entry.isOptional) activeRequired++;
       void Promise.resolve().then(() => {
         if (!stopped()) return recognise(entry.job, lane);
       }).then(result => {
         if (result == null || stopped()) return;
-        if (typeof result === 'object' && Object.hasOwn(result, 'followUp')) {
+        if (typeof result === 'object' && Object.hasOwn(result, 'retry')) {
+          if(result.retry != null) enqueue(result.retry, false);
+        } else if (typeof result === 'object' && Object.hasOwn(result, 'followUp')) {
           if (result.row != null) complete(result.row);
           if (!stopped() && result.followUp != null) enqueue(result.followUp, true);
         } else complete(result);
       }).catch(fail).finally(() => {
         active.delete(lane);
-        if (!entry.isOptional) activeRequired--;
         pump();
       });
     }
@@ -89,7 +97,7 @@ export function createDrawingPipeline({ signal, probe, recognise, complete, chan
   function prioritize(match) {
     if (stopped()) return;
     predicate = typeof match === 'function' ? match : null;
-    for (const [high, normal] of [required,optional]) {
+    for (const [high, normal] of tiers) {
       const entries = [...high.drain(), ...normal.drain()].sort((a,b) => a.order-b.order);
       for (const entry of entries) (isPriority(entry.job) ? high : normal).push(entry);
     }
@@ -99,7 +107,7 @@ export function createDrawingPipeline({ signal, probe, recognise, complete, chan
   // null replacement removes the job, undefined leaves it unchanged.
   function replaceQueued(match, replace) {
     if (stopped() || typeof match !== 'function' || typeof replace !== 'function') return [];
-    const queues = [...required,...optional];
+    const queues = tiers.flat();
     const snapshot = () => queues.flatMap(queue => queue.pending()).sort((a,b) => a.order - b.order);
     const planned = new Map();
     for (const original of snapshot()) {
@@ -122,7 +130,7 @@ export function createDrawingPipeline({ signal, probe, recognise, complete, chan
     }
     if (!originals.length) return [];
     const destinations = staged.map(entry => [
-      (entry.isOptional ? optional : required)[isPriority(entry.job) ? 0 : 1], entry,
+      queueFor(entry.job,entry.isOptional)[isPriority(entry.job) ? 0 : 1], entry,
     ]);
     if (stopped()) return [];
     clear();
@@ -155,7 +163,7 @@ export function createDrawingPipeline({ signal, probe, recognise, complete, chan
       pump();
       // After abort/fatal, ignore late probe/worker results even if an
       // underlying operation never returns. The caller owns worker cleanup.
-      while (!stopped() && (probeCount || active.size || size(required) || size(optional))) {
+      while (!stopped() && (probeCount || active.size || tiers.some(q=>size(q)))) {
         await new Promise(resolve => { waiters.add(resolve); });
       }
       if (hasFatal) throw fatal;

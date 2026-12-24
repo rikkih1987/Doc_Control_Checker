@@ -39,6 +39,7 @@ import { applySharedReviewState, captureSharedBaseline } from './shared-review-p
 import { createReviewControls } from './review-controls.js';
 import { compareReviewText, matchesReviewFacets, matchesReviewKinds, matchesReviewSearch, reviewDrawingGroup, isQuickReviewCandidate } from './review-workbench.js';
 import { createBatchOcr, whileDrawingActive, withDrawingDeadline } from './drawing-deadline.js';
+import { retryTimeoutMs, installRetryTimeoutPreference } from './retry-timeouts.js';
 import { encodeSetupDrawing, readProfileDrawing, serialiseProfileDrawing } from './profile-drawing.js';
 import { layoutSetupMap, layoutSetupEntries, updateLayoutSetup } from './layout-setup-drawings.js';
 import { fetchReferenceFile, referenceAddress } from './reference-link.js';
@@ -194,8 +195,9 @@ let previewTimer;
 let results = [];
 let busy = false;
 let draftQaExporting = false;
+const retryTimeouts = installRetryTimeoutPreference(ui,{isBusy:()=>busy});
 const getOcrWorkers = installOcrWorkerPreference(ui['ocr-worker-count'],{isBusy:()=>busy});
-const getRenderReuse=installPerformanceChoice(ui['render-reuse'],'hdr.doc-control.render-reuse.v1',[0,1],1,{isBusy:()=>busy});
+const getRenderReuse=installPerformanceChoice(ui['render-reuse'],'hdr.doc-control.render-reuse.v1',[0,1,2],1,{isBusy:()=>busy});
 const getTextWorkers=installPerformanceChoice(ui['text-worker-count'],'hdr.doc-control.text-workers.v1',[2,4,6],6,{isBusy:()=>busy});
 const getCacheMb=installPerformanceChoice(ui['pdf-byte-cache'],'hdr.doc-control.byte-cache.v1',[0,256,512],256,{isBusy:()=>busy,onChange:mb=>byteCache.setLimit(mb*1024*1024)});
 const getPdfParsers=installPerformanceChoice(ui['pdf-parser-count'],'hdr.doc-control.pdf-parsers.v1',[1,2,3],3,{isBusy:()=>busy,onChange:setPdfParserCount});
@@ -220,7 +222,7 @@ drawDiskStage();
 let progressiveIntake, progressRun, recentReconnectSkips, recentIntake;
 let reconnectFromDashboard=false;
 let lastProgressPaint = -Infinity, lastProgressDetailPaint = -Infinity, progressPaintTimer;
-const newProgressRun = options => ({ targets:new Set(), pageStates:new Map(), extracted:0, extractFailures:0, ...options });
+const newProgressRun = options => ({ targets:new Set(), pageStates:new Map(), extracted:0, extractFailures:0, retryTimeouts:retryTimeouts(), ...options });
 const reviewBusy = () => busy && !progressiveIntake;
 const reviewAvailable = row => reviewFresh(row,progressiveIntake);
 let step = 'template';
@@ -838,7 +840,7 @@ function drawDrawingProgress(force = false) {
   }
   let textAttempted=rows.length;
   if(!allowed)for(const [key,state] of progressRun?.pageStates??[])
-    if(!visibleKeys.has(key)&&['waitingOcr','ocr'].includes(state))textAttempted++;
+    if(!visibleKeys.has(key)&&['waitingOcr','ocr','retry2','retry3','retrying2','retrying3'].includes(state))textAttempted++;
   const ruleCount = rules.drawingChecks.length;
   const incompleteCheck = row => rules.drawingChecks.find((check,index) =>
     check.kind !== 'revisionSequence' && reviewCheckBlocker(check,row,index));
@@ -853,7 +855,8 @@ function drawDrawingProgress(force = false) {
     rulesCount:ruleCount, shared, scopeLimited:Boolean(allowed),
   });
   const list=ui['drawing-run-stages'];
-  const signature=JSON.stringify([specs,canComplete,requiredIncomplete,pending,blockedSheets]);
+  const retryCount=allowed?0:(progressRun?.loadRetryWaiting??0)+(progressRun?.loadRetryActive??0)+(progressRun?.lanes?.retryWaiting??0)+(progressRun?.lanes?.retryActive??0);
+  const signature=JSON.stringify([specs,canComplete,requiredIncomplete,pending,blockedSheets,retryCount]);
   if(list.dataset.state!==signature){
     list.dataset.state=signature;
     list.replaceChildren(...specs.map(spec=>{
@@ -881,9 +884,10 @@ function drawDrawingProgress(force = false) {
       const status=cell('span',processingGlyphs[spec.state]+' '+spec.title+' · '+(processingPercent(spec)===null?'–':processingPercent(spec)+'%'),'drawing-run-chip');
       status.dataset.stage=spec.state;status.title=spec.detail;return status;
     }));
+    if(retryCount){const chip=cell('span','↻ '+retryCount+' automatic '+(retryCount===1?'retry':'retries')+' queued / active','drawing-run-chip');chip.dataset.stage='active';strip.append(chip);}
     let note=board.querySelector('.drawing-run-note');
     if(!note){note=cell('p','','drawing-run-note hint');list.after(note);}
-    note.textContent=progressRun?'Review available drawings while processing continues. Processed does not mean passed.':
+    note.textContent=progressRun?(retryCount?retryCount+' automatic '+(retryCount===1?'retry is':'retries are')+' queued or active. Review available drawings now.':'Review available drawings while processing continues. Processed does not mean passed.'):
       canComplete?'Ready to complete submission. Exporting a draft does not complete it.':'Check evaluation is not QA approval or submission sign-off. Resolve skips and outstanding findings before completing the submission.';
     ui['drawing-run-caption'].textContent=progressRun?'· In progress':failed||pending||openChecks||skippedLoads.size?'· Needs attention':'';
   }
@@ -1119,7 +1123,7 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
   recentReconnectSkips = undefined;
   const ocrWorkers = getOcrWorkers(), textWorkers=getTextWorkers(), existingPartial = new Map(), previews = new Set();
   const run = progressRun = newProgressRun({kind:'load',extract:Boolean(candidates),ocrWorkers,total:files.length,
-    checked:0,connected:0,duplicates:0,loadFailures:0,pendingFiles:new Map(files.map((file,i)=>[file,
+    checked:0,connected:0,duplicates:0,loadFailures:0,loadRetryWaiting:0,loadRetryActive:0,pendingFiles:new Map(files.map((file,i)=>[file,
       {id:`load:${i}:${sourceLabel(file)}`,name:sourceLabel(file),loaded:'waiting'}])), reconnectFailures:new Map()});
   progressiveIntake = candidates ? { pending: new Set(files), extracted: 0 } : undefined;
   const timings = runTimings = createDrawingTimings(candidates ? 'progressive' : 'connect', files.length, discovery);
@@ -1150,18 +1154,23 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
   for (const input of inputs) indexInput(input);
   message(`${files.length} PDFs received. Starting PDF reads…`);
   drawSetup();
-  const load = async file => {
+  // A timeout is provisional until the longer retry passes have exhausted.
+  const deferredLoads=[[],[],[]];
+  let loadAttempts=0,loadTimeouts=0;
+  const load = async (file, attempt=0) => {
     const path = sourcePath(file), label = sourceLabel(file);
     const pendingFile = run.pendingFiles.get(file);
-    if (pendingFile) pendingFile.loaded = 'active';
-    let opened;
+    if(attempt){run.loadRetryWaiting=Math.max(0,run.loadRetryWaiting-1);run.loadRetryActive++;}
+    loadAttempts++;
+    if (pendingFile) {pendingFile.loaded = 'active';pendingFile.retryPass=attempt?attempt+1:undefined;}
+    let opened, defer=false;
     try {
       if (!/\.pdf$/i.test(file.name)) throw new Error('The file is not a PDF.');
       opened = await timings.measure('pdfIntake', () => withDrawingDeadline(async signal => {
         const readable = typeof file.getFile === 'function' ? await timings.measure('fileHandle', () => file.getFile()) : file;
         signal.throwIfAborted();
         return { ...await openDrawingPdf(readable, {signal,stageOnConnect:true}), readable };
-      },undefined,{signal}));
+      },retryTimeoutMs(run.retryTimeouts,'load',attempt),{signal}));
       signal.throwIfAborted();
       const { pdf, hash, close, readable } = opened;
       if (!sharedActive()&&!reconnectOnly && requiresSinglePage(rules) && pdf.numPages !== 1) {
@@ -1201,30 +1210,41 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
       return reference.key;
     } catch (error) {
       if (signal.aborted) return false;
+      if(error.name==='TimeoutError'){
+        loadTimeouts++;
+        if(attempt<2){
+          defer=true;deferredLoads[attempt+1].push(file);run.loadRetryWaiting++;
+          if(pendingFile){pendingFile.loaded='waiting';pendingFile.retryPass=attempt+2;pendingFile.reason='Attempt '+(attempt+1)+' timed out. Automatic retry queued.';}
+          return true; // No connected drawing to extract yet.
+        }
+      }
       failures++;
-      if (sharedActive()||reconnectOnly) run.reconnectFailures.set(label,'This PDF could not be read or reconnected to the existing review.');
+      if (sharedActive()||reconnectOnly) run.reconnectFailures.set(label,error.name==='TimeoutError'?'Loading timed out after all three attempts. Reconnect this original PDF to retry.':'This PDF could not be read or reconnected to the existing review.');
       if (!sharedActive()&&!reconnectOnly) {
         excludedLoads.delete(label);
-        skippedLoads.set(label, ['TimeoutError','SinglePageRequired'].includes(error.name) || !/\.pdf$/i.test(file.name) ? error.message :
+        skippedLoads.set(label, error.name==='TimeoutError' ? 'Loading timed out after all three attempts. '+error.message : ['SinglePageRequired'].includes(error.name) || !/\.pdf$/i.test(file.name) ? error.message :
           error.name === 'PasswordException' ? 'This PDF requires a password.' :
           error.name === 'NotReadableError' || error.name === 'NotAllowedError' ? 'The browser could not read this file. Check it opens in File Explorer, then select it again in Choose PDFs.' : 'This PDF could not be opened.');
       }
       return true;
     } finally {
       if (opened) void opened.close().catch(() => {});
-      if (!signal.aborted) run.pendingFiles.delete(file);
-      if (!signal.aborted) progressiveIntake?.pending.delete(file);
+      if(attempt)run.loadRetryActive--;
+      if (!signal.aborted&&!defer) run.pendingFiles.delete(file);
+      if (!signal.aborted&&!defer) progressiveIntake?.pending.delete(file);
     }
   };
   try {
     // Let the browser paint the “received” message before opening any files.
     await new Promise(resolve => setTimeout(resolve,0));
-    let extractionState = { text:0, ocrActive:0, ocrWaiting:0 };
+    let extractionState = { text:0, ocrActive:0, ocrWaiting:0,retryActive:0,retryWaiting:0 };
     let checkedTotal = 0;
     let currentReaders = [];
     let unpublished = 0;
     let firstSuccess = false, lastPaint = -Infinity;
     const showProgress = (force = false) => {
+      checkedTotal=connected+duplicates+failures;
+      ui.progress.value=checkedTotal;
       Object.assign(run,{checked:checkedTotal,connected,duplicates,loadFailures:failures,lanes:extractionState,
         extracted:progressiveIntake?.extracted ?? 0,extractFailures:extractSkipped});
       drawDrawingProgress(force);
@@ -1236,7 +1256,8 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
       const {text, ocrActive, ocrWaiting, textPhase} = extractionState;
       const activeExtraction = candidates ? ' · '+(textPhase==='complete'?'Text pass complete':'PDF text first')+' · Text ' + text + ' active · OCR / graphics ' + ocrActive + ' active / ' + ocrWaiting + ' waiting' : '';
       const review = progressiveIntake ? ' · ' + progressiveIntake.extracted + ' sheets ready for Review' : '';
-      message((checkedTotal === files.length && candidates ? 'PDF loading finished · Extracting drawing data · ' : 'Loading PDFs · ') + checkedTotal + ' of ' + files.length + ' checked · ' + connected + ' connected · ' + failures + ' skipped · ' + elapsed + 's' + reading + activeExtraction + review);
+      const retries=run.loadRetryWaiting+run.loadRetryActive+(extractionState.retryWaiting??0)+(extractionState.retryActive??0);
+      message((checkedTotal === files.length && candidates ? 'PDF loading finished · Extracting drawing data · ' : 'Loading PDFs · ') + checkedTotal + ' of ' + files.length + ' checked · ' + connected + ' connected · ' + failures + ' skipped · ' + elapsed + 's' + reading + activeExtraction + (retries?' · '+retries+' retries pending or active':'') + review);
     };
     const publish = () => {
       clearTimeout(publishTimer);
@@ -1262,7 +1283,7 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
       else if (unpublished >= reviewPublishThreshold(files.length)) publish();
       else publishTimer ??= setTimeout(publish,850);
     };
-    if (candidates) pipeline = makeSheetPipeline(candidates,undefined,{signal,timings,complete,ocrWorkers,
+    const newPipeline = () => makeSheetPipeline(candidates,undefined,{signal,timings,complete,ocrWorkers,
       preview(row) {
         if (!previews.has(row)) { previews.add(row); results.push(row); }
         unpublished++;
@@ -1277,7 +1298,8 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
       extractionState = state;
       showProgress(phaseChanged);
     }});
-    const consume = pipeline ? async key => {
+    if(candidates)pipeline=newPipeline();
+    const consume = candidates ? async key => {
       if (typeof key !== 'string') return;
       const entry = documents.get(key);
       const {input} = entry;
@@ -1288,31 +1310,46 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
         done.add(number);
       }
     } : undefined;
-    const loadBatch = async (chunk, offset) => {
-      const unchecked = await runPdfIntake(chunk,{signal,load,consume,concurrency:textWorkers,update({checked,current}) {
-        ui.progress.value = checkedTotal = offset + checked;
+    const loadBatch = async (chunk, offset, attempt=0) => {
+      const unchecked = await runPdfIntake(chunk,{signal,load:file=>load(file,attempt),consume,concurrency:textWorkers,update({current}) {
         currentReaders = current;
-        showProgress(checkedTotal === files.length);
+        showProgress(connected+duplicates+failures === files.length);
       }});
       publish();
       return unchecked;
     };
-    const unfinished = candidates ? await runDrawingBatches(files,{signal,loadBatch}) : await loadBatch(files,0);
-    remaining = unfinished.length;
-    if (pipeline) {
+    const finishPipeline = async () => {
+      if(!pipeline)return;
       if (!signal.aborted) intakeStop('Stop drawing extraction');
       await pipeline.finish();
+      pipeline=undefined;
       publish();
+    };
+    // All normal files (and their extraction queues) finish first. Only then
+    // spend time opening the slow files with a larger deadline. A fresh
+    // extraction pipeline is needed for any PDFs connected by a retry.
+    if(candidates)await runDrawingBatches(files,{signal,loadBatch});else await loadBatch(files,0);
+    await finishPipeline();
+    for(let attempt=1;attempt<=2&&!signal.aborted;attempt++){
+      const deferred=deferredLoads[attempt];
+      if(!deferred.length)continue;
+      intakeStop('Stop automatic retries');
+      if(candidates)pipeline=newPipeline();
+      await runDrawingBatches(deferred,{signal,loadBatch:(chunk,offset)=>loadBatch(chunk,offset,attempt)});
+      await finishPipeline();
+      showProgress(true);
     }
+    const unfinished=[...run.pendingFiles.keys()];
+    remaining=unfinished.length;
     if (!sharedActive()&&!reconnectOnly) for (const file of unfinished) {
       const label = sourceLabel(file);
       if (!skippedLoads.has(label) && !excludedLoads.has(label)) skippedLoads.set(label,'Loading stopped before this PDF was checked. Select it again to retry.');
     }
   } catch (error) {
     unexpected = error;
-    if (progressiveIntake) {
-      remaining = progressiveIntake.pending.size;
-      for (const file of progressiveIntake.pending) {
+    remaining = run.pendingFiles.size;
+    if (!sharedActive()&&!reconnectOnly) {
+      for (const file of run.pendingFiles.keys()) {
         const label = sourceLabel(file);
         if (!skippedLoads.has(label) && !excludedLoads.has(label))
           skippedLoads.set(label,'Loading was interrupted before this PDF was checked. Select it again to retry.');
@@ -1333,7 +1370,7 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
     // The dashboard owns Add PDFs; no automatic PDF rendering after intake.
     timings.review(() => refresh(!finishedBatches,Boolean(finishedBatches)));
     if (finishedBatches?.extracted) timings.firstShown();
-    finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),renderReuse:Boolean(getRenderReuse()),cacheMb:getCacheMb(),ocrWorkers:candidates ? ocrWorkers : undefined,connected, loadSkipped:failures, processed, extractionSkipped:extractSkipped, packageScansSkipped:packageProblems.size, stopped:signal.aborted, interrupted:Boolean(unexpected)});
+    finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),renderReuse:Boolean(getRenderReuse()),renderReuseMode:getRenderReuse()===2?'titleblock-trial':getRenderReuse()?'nearby':'separate',cacheMb:getCacheMb(),ocrWorkers:candidates ? ocrWorkers : undefined,retryTimeouts:run.retryTimeouts,loadAttempts,loadTimeouts,connected, loadSkipped:failures, processed, extractionSkipped:extractSkipped, packageScansSkipped:packageProblems.size, stopped:signal.aborted, interrupted:Boolean(unexpected)});
     if (skippedLoads.size || extractSkipped) ui['skipped-drawings'].open = true;
     const outcome = reconnectOnly&&!sharedActive() ? `${connected} original PDFs reconnected.${failures ? ` ${failures} unmatched or unreadable files were not added.` : ''} Saved results were not extracted again.` : sharedActive() ? `${connected} published PDFs reconnected.${failures ? ` ${failures} unmatched or unreadable files were not added. Reconnect the original PDFs for this drawing set.` : ''}` :
       `${connected} PDF${connected === 1 ? '' : 's'} connected · ${failures} skipped this batch.`;
@@ -2385,9 +2422,9 @@ function ruleDraftStatus() {
 function drawProjectRulesButton(state = ruleDraftStatus()) {
   const control = ui['apply-project-rules'];
   control.disabled = busy || sharedActive() || !profileName || state === 'applied';
-  control.textContent = state === 'applied' ? 'Rules applied' : 'Apply project rules';
+  control.textContent = state === 'applied' ? 'Rules applied' : results.length ? 'Apply rules & recheck drawings' : 'Apply project rules';
   ui['project-rule-status'].textContent = state === 'applied' ? 'No unapplied changes. Use Save project to keep the project rules.' :
-    state === 'invalid' ? 'One or more rule settings need attention.' : 'Apply these changes before adding or extracting PDFs.';
+    state === 'invalid' ? 'One or more rule settings need attention.' : results.length ? 'Recheck the existing extracted data without reading the PDFs again. New mapped areas may need extraction.' : 'Apply these changes before adding or extracting PDFs.';
 }
 
 function showWorkflowBlocker(reason, { focus, alternate } = {}) {
@@ -2437,8 +2474,9 @@ ui['project-form'].addEventListener('submit', event => {
     if (!automaticRules(rules).length) { for (const row of results) { delete row.packageScanIssue; setAutomaticPackages(row,[],[]); } packageRunNeeded = false; }
     const persistent = storeSettings();
     refresh();
-    message(packageRunNeeded ? 'Project rules applied. Use Refresh package groups to update the drawings already extracted.' :
-      persistent ? 'Project rules applied. Use Save project in Project setup to update the saved project.' : 'Project rules applied. Save the project in Project setup or save a review backup to keep them.');
+    const rechecked=results.length ? ' Rules rechecked on '+results.length+' existing drawing'+(results.length===1?'':'s')+' using extracted data; no PDF extraction was rerun.' : '';
+    message('Project rules applied.'+rechecked+(packageRunNeeded ? ' Use Refresh package groups to update the drawings already extracted.' :
+      persistent ? ' Use Save project in Project setup to update the saved project.' : ' Save the project in Project setup or save a review backup to keep them.'));
   } catch (error) {
     showRuleBlocker(error, inputs.some(input => input.pages !== 1) && /single-sheet/u.test(error.message) ? {
       alternate: {label:'Manage connected PDFs', run() { setStep('files'); ui['open-drawing-manager'].click(); }},
@@ -2505,7 +2543,7 @@ async function readSheet(entry, target, candidates, chosen, getOcr, signal, opti
     if(!options.probe)renderScope=createSheetRenderScope(page,{enabled:Boolean(getRenderReuse()),timings:runTimings});
     const configureRegions=(layout,ids)=>renderScope?.configure(ids.map(id=>({
       box:layout.boxes[id],kind:presenceFields.some(field=>field.id===id)?'graphic':'ocr',
-    })));
+    })),getRenderReuse()===2?layout.boxes.titleBlock:null);
     if (options.seed) {
       const seed=options.seed;
       configureRegions(seed.template,seed.pendingOcr??[]);
@@ -2628,7 +2666,7 @@ function availableTemplates() {
 }
 
 async function readTimedSheet(entry, target, candidates, chosen, batch, options = {}) {
-  const { signal, probe = false, isolated = false, seed, priority } = typeof options === 'boolean' ? { isolated:options } : options;
+  const { signal, probe = false, isolated = false, seed, priority, timeoutMs } = typeof options === 'boolean' ? { isolated:options } : options;
   let usedOcr = false;
   try {
     if (!entry) throw new Error('The PDF is disconnected.');
@@ -2645,7 +2683,7 @@ async function readTimedSheet(entry, target, candidates, chosen, batch, options 
         inner.removeEventListener('abort', source.abort);
         void source.close().catch(() => {});
       }
-    },undefined,{signal});
+    },timeoutMs,{signal});
   } catch (error) {
     if (error === deferDrawingOcr) throw error;
     const timedOut = error.name === 'TimeoutError';
@@ -2657,7 +2695,7 @@ async function readTimedSheet(entry, target, candidates, chosen, batch, options 
       ...(manual?{layoutRecognition:manual.recognition,templateWarning:manual.warning}:{}),
       values: Object.fromEntries(Object.entries(target.values ?? {}).filter(([,value]) => value.override !== undefined)
         .map(([id,value]) => [id, {value:'',override:value.override,source:'Manual edit'}])),
-      error: timedOut ? 'Extraction skipped after 60 seconds. Retry skipped extraction to try again.' : 'Could not read this sheet.',
+      error: timedOut ? `Extraction timed out after ${(timeoutMs??60_000)/1000} seconds. Retry skipped extraction to try again.` : 'Could not read this sheet.',
       extractionTimedOut:timedOut,
     };
   }
@@ -2708,10 +2746,11 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
         recognize:(...args)=>timings.measure(label,()=>engine.recognize(...args))};
     }};
   };
-  const read=(job,probe,lane=0)=>timings.measure(probe?'textExtraction':'ocrExtraction',
+  const activeFieldReads=new Map();
+  const read=(job,probe,lane=0,attemptSignal=signal)=>timings.measure(probe?'textExtraction':'ocrExtraction',
     ()=>readTimedSheet(job.entry,job.target,candidates,chosen,worker(lane,'fieldRecognition'),{
-      probe,signal,seed:job.seed,priority:job.seed ? ocrFieldOrder(job.seed.template) : undefined,
-      isolated:!probe&&(job.target.extractionTimedOut||/after 60 seconds/.test(job.target.error??'')),
+      probe,signal:attemptSignal,timeoutMs:retryTimeoutMs(run?.retryTimeouts ?? retryTimeouts(),probe?'text':'ocr',(job.retryPass??1)-1),seed:job.seed,priority:job.seed ? ocrFieldOrder(job.seed.template) : undefined,
+      isolated:!probe&&(job.retryPass>=2||job.target.extractionTimedOut||/(?:Extraction (?:timed out|skipped) after \d+(?:\.\d+)? seconds|after 60 seconds)/.test(job.target.error??'')),
     }));
   async function classify(row,job,probe,lane=0) {
     if (!row.error&&(probe||!rowAwaitingOcr(row))&&rules.drawingPackages?.some(pkg=>!pkg.manualOnly)) {
@@ -2746,12 +2785,13 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
         return {next:{...job,seed:old}};
       }
       run?.pageStates.set(key,'text');
-      if (old.extractionTimedOut || /after 60 seconds/.test(old.error??'')) {
+      if (old.extractionTimedOut || /(?:Extraction (?:timed out|skipped) after \d+(?:\.\d+)? seconds|after 60 seconds)/.test(old.error??'')) {
         run?.pageStates.set(key,'waitingOcr'); return {next:job};
       }
       try {
         const row=await read(job,true);
         if (signal?.aborted || run !== progressRun) return {};
+        if (row.extractionTimedOut) { run?.pageStates.set(key,'retry2'); return {next:{...job,retryPass:2}}; }
         if (rowAwaitingOcr(row)) {
           const next={...job,seed:row};
           // Native package discovery belongs to the text pass too; any image
@@ -2784,9 +2824,35 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
         }
         return null;
       }
-      if (!job.seed || rowAwaitingOcr(job.seed)) run?.pageStates.set(progressPageKey(job.target.input,job.target.number),'ocr');
-      const reading=job.seed && !rowAwaitingOcr(job.seed) ? job.seed : await read(job,false,lane);
+      const key=progressPageKey(job.target.input,job.target.number);
+      if (!job.seed || rowAwaitingOcr(job.seed)) run?.pageStates.set(key,job.retryPass>=2?'retrying'+job.retryPass:'ocr');
+      let reading;
+      if(job.seed&&!rowAwaitingOcr(job.seed)) reading=job.seed;
+      else {
+        const controller=new AbortController();
+        const abort=()=>controller.abort(signal?.reason);
+        signal?.addEventListener('abort',abort,{once:true});
+        if(signal?.aborted)abort();
+        if(job.seed)activeFieldReads.set(job.seed,controller);
+        try { reading=await read(job,false,lane,controller.signal); }
+        catch(error) {
+          if(signal?.aborted||!job.seed||rowAwaitingOcr(job.seed))throw error;
+          reading=job.seed; // A reviewer finished the field(s) first.
+        } finally {
+          if(job.seed&&activeFieldReads.get(job.seed)===controller)activeFieldReads.delete(job.seed);
+          signal?.removeEventListener('abort',abort);
+        }
+      }
       if (signal?.aborted || run !== progressRun) return null;
+      if (reading.extractionTimedOut && (job.retryPass??1)<3 && (!job.seed||rowAwaitingOcr(job.seed))) {
+        const retryPass=(job.retryPass??1)+1;
+        run?.pageStates.set(key,'retry'+retryPass);
+        return {retry:{...job,retryPass}};
+      }
+      if(reading.extractionTimedOut&&(job.retryPass??1)>=3) {
+        const seconds=retryTimeoutMs(run?.retryTimeouts??retryTimeouts(),'ocr',2)/1000;
+        reading.error='Extraction skipped after the final automatic retry ('+seconds+' seconds). Use Retry skipped extraction if needed.';
+      }
       let row=reading;
       if (job.seed) { mergeOcrFields(job.seed,reading); row=job.seed; }
       const result=await finalizeFields(row,job);
@@ -2801,6 +2867,7 @@ function makeSheetPipeline(candidates, chosen, {signal,timings,complete,changed,
       if (!run.pageStates.has(key)) return;
       run.pageStates.delete(key);
       run.queued?.delete(key);
+      activeFieldReads.get(row)?.abort(new DOMException('Review completed manually','AbortError'));
       const needsGroups=rules.drawingPackages?.some(pkg=>!pkg.manualOnly);
       const changed=pipeline.replaceQueued(job=>job.seed===row&&!job.packageRow,job=>{
         if (!needsGroups || job.packageNativeDone) return null;
@@ -2915,14 +2982,14 @@ async function runExtraction(queue, candidates, chosen) {
       if (!previewShown || unpublished >= reviewPublishThreshold(queue.length)) { previewShown=true; publish(); }
       else publishTimer ??= setTimeout(publish,850);
     },
-    changed({text,ocrActive,ocrWaiting,textPhase}) {
+    changed({text,ocrActive,ocrWaiting,textPhase,retryWaiting,retryActive}) {
       const phaseChanged=run.lanes?.textPhase!==textPhase;
-      Object.assign(run,{extracted:processed-skipped,extractFailures:skipped,lanes:{text,ocrActive,ocrWaiting,textPhase}});
+      Object.assign(run,{extracted:processed-skipped,extractFailures:skipped,lanes:{text,ocrActive,ocrWaiting,textPhase,retryWaiting,retryActive}});
       drawDrawingProgress(phaseChanged);
       const now = performance.now();
       if (!phaseChanged && now - lastStatus < 120) return;
       lastStatus = now;
-      message((textPhase==='complete'?'Text pass complete · OCR / graphics':'Extracting PDF text first')+' · ' + processed + '/' + queue.length + ' completed · Text ' + text + ' active · OCR / graphics ' + ocrActive + ' active / ' + ocrWaiting + ' waiting');
+      message((textPhase==='complete'?'Text pass complete · OCR / graphics':'Extracting PDF text first')+' · ' + processed + '/' + queue.length + ' completed · Text ' + text + ' active · OCR / graphics ' + ocrActive + ' active / ' + ocrWaiting + ' waiting · Retries ' + retryActive + ' active / ' + retryWaiting + ' queued');
     },
     updated(row) {
       if (!row.packageScanIssue) packageProblems.delete(row);
@@ -2982,7 +3049,7 @@ async function runExtraction(queue, candidates, chosen) {
     if (step !== 'sheet' && step !== 'review' && !(step==='files'&&run.keepFiles)) setStep('review');
     else if (selectedRow && step === 'sheet') pickRow(selectedRow);
     if (processed > skipped) timings.firstShown();
-    finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),renderReuse:Boolean(getRenderReuse()),cacheMb:getCacheMb(),ocrWorkers,processed,extractionSkipped:skipped,packageScansSkipped:packageProblems.size,stopped:Boolean(signal?.aborted),interrupted:Boolean(issue)});
+    finishTimings(timings,{textWorkers,pdfParsers:getPdfParsers(),renderReuse:Boolean(getRenderReuse()),renderReuseMode:getRenderReuse()===2?'titleblock-trial':getRenderReuse()?'nearby':'separate',cacheMb:getCacheMb(),ocrWorkers,retryTimeouts:run.retryTimeouts,processed,extractionSkipped:skipped,packageScansSkipped:packageProblems.size,stopped:Boolean(signal?.aborted),interrupted:Boolean(issue)});
     if (skipped) ui['skipped-drawings'].open = true;
     message((processed-skipped) + ' sheets extracted · ' + skipped + ' skipped · ' + results.filter(isFlagged).length + ' need review.' +
       (signal?.aborted ? ' Stopped with ' + (queue.length-processed) + ' sheets still to extract.' : '') +
@@ -3214,7 +3281,10 @@ function reviewBadge(target,kind,label) {
   return target;
 }
 function drawingQaStatus(row) {
-  return drawingReviewStatus(row,rules.drawingChecks);
+  const status=drawingReviewStatus(row,rules.drawingChecks);
+  const state=progressRun?.pageStates.get(progressPageKey(row.input,row.number));
+  if(status.kind==='pending' && /^retry(?:ing)?[23]$/.test(state??''))return {...status,label:'Retry '+state.slice(-1)+' of 3 '+(state.startsWith('retrying')?'running':'queued')};
+  return status;
 }
 function decorateFieldStatus(element,row,id){
   const status=fieldReviewStatus(row,id,rules.drawingChecks);

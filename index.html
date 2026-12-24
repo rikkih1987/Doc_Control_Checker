@@ -187,10 +187,11 @@
               <label class="stack">OCR and graphical renders
                 <select id="render-reuse" aria-describedby="render-reuse-help">
                   <option value="1" selected>Reuse nearby crops (default)</option>
+                  <option value="2">Reuse mapped title block (trial)</option>
                   <option value="0">Render each crop separately (compatibility)</option>
                 </select>
               </label>
-              <p id="render-reuse-help" class="hint">Shares temporary, same-resolution image regions on each sheet. Original OCR settings are unchanged. Switch to separate renders to compare timings or investigate a reading.</p>
+              <p id="render-reuse-help" class="hint">The title block trial shares more same-resolution OCR crops within the mapped title block; large or outside regions use normal rendering. Graphic scale is unchanged. Use separate renders to investigate a reading.</p>
               <label class="stack">OCR workers
                 <select id="ocr-worker-count" aria-describedby="ocr-worker-help">
                   <option value="1" selected>1 worker (recommended)</option>
@@ -198,6 +199,19 @@
                 </select>
               </label>
               <p id="ocr-worker-help" class="hint">Only affects drawings that need OCR. Two workers may help with scanned sets but use more CPU and memory. This setting stays in this browser and applies from the next run.</p>
+              <details class="section-card" id="retry-timeout-settings">
+                <summary>Automatic retries (three passes)</summary>
+                <p class="hint">Finish normal drawings first; timeouts go to the end of the queue for two longer attempts. Only exhausted retries are skipped.</p>
+                <div class="retry-timeout-grid">
+                  <label class="stack">Fast PDF loading (seconds)<input id="retry-timeout-fastLoad" type="number" min="2" max="60" step="1" value="10"></label>
+                  <label class="stack">Fast native text (seconds)<input id="retry-timeout-fastText" type="number" min="2" max="60" step="1" value="10"></label>
+                  <label class="stack">Fast OCR / graphics (seconds)<input id="retry-timeout-fastOcr" type="number" min="2" max="60" step="1" value="15"></label>
+                  <label class="stack">Second attempt (seconds)<input id="retry-timeout-retry" type="number" min="10" max="180" step="1" value="60"></label>
+                  <label class="stack">Final attempt (seconds)<input id="retry-timeout-final" type="number" min="15" max="300" step="1" value="120"></label>
+                </div>
+                <div class="actions"><button type="button" class="primary" id="retry-timeout-apply">Apply timings</button><button type="button" id="retry-timeout-reset">Restore defaults</button></div>
+                <p id="retry-timeout-status" class="hint" role="status">Settings apply to the next run only.</p>
+              </details>
             </details>
 
             <div hidden><div id="drawing-intake-pickers">

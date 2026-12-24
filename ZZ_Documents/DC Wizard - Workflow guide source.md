@@ -76,7 +76,7 @@ Define what a correct drawing looks like.
 
 {img check-examples|Numbered segment cards show separate format rules and the separator before each subsequent segment. Help: masks and drawing codes explains the symbols.}
 
-{img rules-applied|Rules applied means the edited checks are active. Save the project to keep them.}
+{img rules-applied|Rules applied means the checks are active. After extraction, Apply rules & recheck drawings reuses existing data. Save the project to keep them.}
 
 > **Example:** If segment 1 is S, require 1000–2000 for segment 2 with an optional A suffix. A draft cannot infer every conditional rule from examples; verify it yourself.
 
@@ -135,11 +135,11 @@ Use one PDF per drawing. Use the PDF page count → Is a single-sheet PDF check 
 # Track drawing progress
 See what the tool has done and what still needs attention.
 
-1. Read the four progress rows: PDF loading, native text, OCR / graphics and drawing checks.
+1. Read the four progress rows. A timed-out file shows Retry queued/running, not Skipped.
 2. Filter **Needs action** or **Skipped**. Use **View full list** for reasons and **Preview** for PDF evidence.
 3. Select **Review loaded drawings**. Switch back to Add PDFs at any time while processing continues.
 
-{img intake-dashboard|Each row has its own icon, count and progress bar. Amber means attention is needed; blue means processing.}
+{img retry-queue|The normal drawings are already available while the difficult PDF is being retried. Blue means processing, amber means attention.}
 
 {img progress-details|Loaded, Extracted and Checked describe processing. QA result says whether it passed.}
 
@@ -151,14 +151,14 @@ Review native text results first; slower image-based work continues in the backg
 {flow PDF text first|Fast native readings|OCR and graphics|Only where needed|Complete|All required checks}
 
 1. Open Review as soon as results appear. Expand **Drawing progress** or return to Add PDFs. Use **Prioritise OCR** to move work up the queue.
-2. Under **Extraction performance**, start with the defaults: 6 text workers, 3 independent PDF parsers and 1 OCR worker. Try 2 OCR workers if helpful.
-3. For network files, try optional **Local disk staging**. Keep original PDFs accessible; clear staging when finished. Compare using **Download last run timings**. Staging is opt-in per session.
+2. Under **Extraction performance → Automatic retries**, the fast pass uses 10s loading/text and 15s OCR. Timeouts retry at 60s, then 120s.
+3. Start with 6 text workers, 3 PDF parsers and 1 OCR worker. Trial 2 OCR workers or **Reuse mapped title block** against the same drawings; compare **Download last run timings**.
 
-{img ocr-workers|Performance settings: reuse nearby renders unless testing individual crops. The screenshot shows the two-worker OCR trial.}
+{img retry-settings|Set timeout limits here. Changes apply to the next run. Restore defaults at any time.}
 
 {img ocr-live|The summary shows each stage; expand Drawing progress for live counts and bars.}
 
-> **Important:** Partial results are useful for review, not sign-off. Key plans and north arrows run after native text. If stopped, retry unfinished extraction; old results cannot be approved as current.
+> **Important:** Only exhausted timeouts are skipped; permanent read errors are not repeatedly retried. Partial results cannot be signed off. Local disk staging is optional; the title-block trial preserves OCR scale and graphic thresholds.
 
 # Verify a field manually
 Read the printed value yourself if OCR is waiting, uncertain or has conflicting readings.

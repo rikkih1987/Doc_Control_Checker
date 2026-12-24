@@ -76,10 +76,11 @@ export function drawingProgressItems({inputs, rows, documents, skippedLoads, exc
       const base = {id, name:input.path || input.name, page:input.pages > 1 ? page : undefined,
         loaded:connected ? 'done' : 'notRun'};
       if (active || (run?.extract && connected && (run.queued ? run.queued.has(id) : !row && run.targets.has(input.key)))) {
-        const current = active === 'text' || active === 'ocr';
+        const retryQueued=/^retry[23]$/.test(active??''),retryActive=/^retrying[23]$/.test(active??'');
+        const current = active === 'text' || active === 'ocr' || retryActive;
         items.push({...base,row,extraction:current ? 'active' : 'waiting',checked:row?.pendingOcr?.length ? 'waiting' : 'notRun',
-          result:active === 'ocr' ? 'OCR / graphical checks running' : active === 'text' ? 'Reading PDF text' : active === 'waitingOcr' ? 'Waiting for OCR / graphics' : 'Queued for extraction',
-          kind:'pending',reason:'The drawing checks will run after data extraction.'});
+          result:retryQueued ? 'Retry '+active.slice(-1)+' of 3 queued' : retryActive ? 'Retry '+active.slice(-1)+' of 3 running' : active === 'ocr' ? 'OCR / graphical checks running' : active === 'text' ? 'Reading PDF text' : active === 'waitingOcr' ? 'Waiting for OCR / graphics' : 'Queued for extraction',
+          kind:'pending',reason:retryQueued||retryActive?'A timed-out drawing is retried automatically with a longer allowance. Existing reliable readings remain reviewable.':'The drawing checks will run after data extraction.'});
       } else if (row?.pendingOcr?.length) {
         items.push({...base,row,extraction:row.ocrError?'failed':'waiting',checked:'waiting',kind:row.ocrError?'error':'pending',
           result:row.ocrError?'OCR needs retry':'Partial · waiting for OCR / graphics',reason:row.ocrError || 'Text is available to Review. Some fields or graphical checks are still awaiting processing.'});
@@ -130,7 +131,7 @@ export function drawingProgressItems({inputs, rows, documents, skippedLoads, exc
   }
   for (const item of run?.pendingFiles?.values() ?? []) {
     items.push({...item,extraction:'notRun',checked:'notRun',kind:item.loaded === 'skipped' ? 'error' : 'pending',
-      result:item.loaded === 'skipped' ? 'Not reconnected' : item.loaded === 'active' ? 'Opening PDF' : 'Queued to load'});
+      result:item.loaded === 'skipped' ? 'Not reconnected' : item.retryPass ? 'PDF retry '+item.retryPass+' of 3 '+(item.loaded==='active'?'running':'queued') : item.loaded === 'active' ? 'Opening PDF' : 'Queued to load'});
   }
   return items;
 }

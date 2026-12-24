@@ -25,7 +25,7 @@ test('removes completed queued jobs but never tests or replaces an assigned lane
   const completed=pipeline.replaceQueued(job => { handled.push(job.id); return job.id!=='other'; }, () => null);
   assert.deepEqual(handled,['verified','other']);
   assert.deepEqual(completed,[{id:'verified'}]);
-  assert.deepEqual(stats.at(-1),{text:0,ocrActive:1,ocrWaiting:1});
+  assert.deepEqual(stats.at(-1),{text:0,ocrActive:1,ocrWaiting:1,retryWaiting:0,retryActive:0});
   const finished=pipeline.finish();
   gate.release(); await finished;
   assert.deepEqual(calls,['active','other']);
@@ -68,7 +68,7 @@ test('can remove the last waiting optional job while finish is waiting on a text
   const inFlight=pipeline.submit({id:'incomplete',pending:true});
   const finished=pipeline.finish();
   assert.equal(pipeline.replaceQueued(job => job.optional, () => null).length,1);
-  assert.deepEqual(stats.at(-1),{text:1,ocrActive:0,ocrWaiting:0});
+  assert.deepEqual(stats.at(-1),{text:1,ocrActive:0,ocrWaiting:0,retryWaiting:0,retryActive:0});
   text.release(); await inFlight; await finished;
   assert.deepEqual(calls,[]);
 });

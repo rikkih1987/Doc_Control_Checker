@@ -19,6 +19,7 @@ const node=(tag,text='',cls='')=>{const e=document.createElement(tag);e.textCont
 function badge(text,tone='gray') {const e=node('span',text,'intake-status');e.dataset.tone=tone;return e;}
 export function intakeConnection(item) {
   if(String(item.id??'').startsWith('excluded:'))return ['Excluded','gray'];
+  if(item.retryPass&&['waiting','active'].includes(item.loaded))return [item.result??'Retry queued','blue'];
   return item.loaded==='done'?['Connected','green']:item.loaded==='skipped'?['Skipped','red']:
     item.loaded==='active'?['Opening PDF','blue']:item.loaded==='waiting'?['Queued','blue']:
       item.row?['Needs reconnect','amber']:['Not connected','gray'];
@@ -36,6 +37,7 @@ export function createIntakeDashboard(ui,{drawingNumber,onPreview}) {
   const render=(metrics=true)=>{
     const {items,files,connected,extracted,partial,ready,skipped,run,shared,canPreview,scopeLimited}=state;
     if(metrics){
+      const retryCount=(run?.loadRetryWaiting??0)+(run?.loadRetryActive??0)+(run?.lanes?.retryWaiting??0)+(run?.lanes?.retryActive??0);
       const values=run?.extract?
         [[connected,'PDFs connected','green'],[extracted,'Fully extracted sheets','blue'],[partial,'Sheets with pending OCR / graphics','amber'],[ready,'Extracted + connected sheets','green']]:
         [[connected,'PDFs connected','green'],[Math.max(0,files-connected),'PDFs to reconnect','amber'],[skipped,'Skipped (PDFs or sheets)','red'],[extracted,'Fully extracted sheets','blue']];
@@ -44,7 +46,7 @@ export function createIntakeDashboard(ui,{drawingNumber,onPreview}) {
         e.append(node('strong',number(value)),node('span',label));return e;
       }));
       const status=ui['intake-dashboard-state'];
-      status.textContent=run?'Processing':skipped||files>connected?'Needs attention':files?'Drawing set loaded':'Ready to add PDFs';
+      status.textContent=run?(retryCount?'Processing · '+number(retryCount)+' retrying/queued':'Processing'):skipped||files>connected?'Needs attention':files?'Drawing set loaded':'Ready to add PDFs';
       status.dataset.tone=run?'blue':skipped||files>connected?'amber':files?'green':'gray';
       ui['intake-dashboard-hint'].textContent=(scopeLimited?'Assigned drawing scope. ':'')+
         (files>connected?'Reconnect original PDFs to inspect evidence or make new decisions. Saved extraction is retained. ':

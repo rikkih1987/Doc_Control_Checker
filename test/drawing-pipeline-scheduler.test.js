@@ -20,7 +20,7 @@ test('uses stable reusable lane IDs and starts prioritised queued jobs without i
   pipeline.prioritize(job => job === 3);
   await flush();
   assert.deepEqual(started,[[0,0],[1,1]]);
-  assert.deepEqual(changes.at(-1),{text:0,ocrActive:2,ocrWaiting:2});
+  assert.deepEqual(changes.at(-1),{text:0,ocrActive:2,ocrWaiting:2,retryWaiting:0,retryActive:0});
   held[1].release();
   await flush();
   assert.deepEqual(started,[[0,0],[1,1],[3,1]]);
@@ -29,7 +29,7 @@ test('uses stable reusable lane IDs and starts prioritised queued jobs without i
   assert.deepEqual(started,[[0,0],[1,1],[3,1],[2,0]]);
   held[3].release(); held[2].release();
   await pipeline.finish();
-  assert.deepEqual(changes.at(-1),{text:0,ocrActive:0,ocrWaiting:0});
+  assert.deepEqual(changes.at(-1),{text:0,ocrActive:0,ocrWaiting:0,retryWaiting:0,retryActive:0});
 });
 
 test('optional OCR waits for finish, outstanding probes and every required OCR lane', async () => {

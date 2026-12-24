@@ -11,6 +11,7 @@ export function processingStages({run,lastLoad,files,connected,pages,rows,failed
   const skipped=intake?.loadFailures??loadSkips;
   const loadState=loading?'active':loadTotal===0?'waiting':loadChecked<loadTotal?'failed':
     skipped?'attention':connected<files?'attention':'done';
+  const retryLoadNote=run?.loadRetryWaiting||run?.loadRetryActive?` · Retry: ${n(run.loadRetryActive)} active / ${n(run.loadRetryWaiting)} queued`:'';
   const loadingNote=intake?`${n(intake.connected)} connected · ${n(intake.duplicates)} already connected · ${n(skipped)} skipped`:
     `${n(connected)} connected · ${n(files-connected)} to reconnect · ${n(loadSkips)} skipped`;
   const live=Boolean(run?.extract), lanes=run?.lanes??{};
@@ -27,9 +28,9 @@ export function processingStages({run,lastLoad,files,connected,pages,rows,failed
   const known=loading?' · total grows as PDFs connect':'';
   const saved=shared?' · saved shared extraction':'';
   return [
-    stage('load','PDF loading',loadState,loadingNote,loadChecked,loadTotal,'files'),
+    stage('load','PDF loading',loadState,loadingNote+retryLoadNote,loadChecked,loadTotal,'files'),
     stage('text','Native text extraction',textState,`${n(textDone)} text passes attempted${lanes.text?' · '+n(lanes.text)+' active':''}${failed?' · '+n(failed)+' unreadable':''}${known}${saved}`,textDone,pages,'sheets'),
-    stage('ocr','OCR / graphics',ocrState,`${n(ocrDone)} resolved or not needed${live?' · '+n(ocrActive)+' active · '+n(ocrWaiting)+' waiting':''}${ocrFailed?' · '+n(ocrFailed)+' need retry':''}${known}`,ocrDone,pages,'sheets'),
+    stage('ocr','OCR / graphics',ocrState,`${n(ocrDone)} resolved or not needed${live?' · '+n(ocrActive)+' active · '+n(ocrWaiting)+' waiting':''}${ocrFailed?' · '+n(ocrFailed)+' need retry':''}${lanes.retryWaiting||lanes.retryActive?' · Retry: '+n(lanes.retryActive)+' active / '+n(lanes.retryWaiting)+' queued':''}${known}`,ocrDone,pages,'sheets'),
     stage('checks','Drawing checks',checkState,rulesCount?`${n(evaluated)} fully extracted and evaluated · ${n(openChecks)} with open findings${live?' · provisional until processing finishes':''}`:'No drawing checks configured',rulesCount?evaluated:0,pages,'sheets'),
   ];
 }

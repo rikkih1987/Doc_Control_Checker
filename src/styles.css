@@ -883,3 +883,8 @@ body:has(#drawing-run-checklist:not([hidden])) .feedback #progress:not([hidden])
 #review-in-progress .drawing-run-checklist summary{font-size:.82rem}
 #review-in-progress .review-processing-copy .review-badge{display:none}
 #review-in-progress .review-processing-copy{font-size:.74rem}
+
+/* Per-browser retry preference. The current run holds a snapshot. */
+.retry-timeout-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem .65rem;margin:.6rem 0}
+.retry-timeout-grid input[type=number]{width:100%;min-width:0}
+@media(max-width:500px){.retry-timeout-grid{grid-template-columns:1fr}}

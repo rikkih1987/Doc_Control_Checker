@@ -330,7 +330,7 @@ def run():
   click('Edit drawing package Structures')
   look.select_option('custom')
   click('Save package',package)
-  click('Apply project rules')
+  click('Apply rules & recheck drawings')
   click('Refresh package groups')
   expect(page.get_by_text('Package groups refreshed. Review decisions unchanged.',exact=True)).to_be_visible(timeout=25000)
   page.locator('#step-files').click()

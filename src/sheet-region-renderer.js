@@ -28,7 +28,13 @@ export function graphicRegionScale(page,box) {
   return 320/Math.max(view.width*box.width,view.height*box.height);
 }
 
-export function planSheetRegionGroups(page, requests) {
+function contains(bounds,box) {
+  return bounds && [bounds.x,bounds.y,bounds.width,bounds.height].every(Number.isFinite) &&
+    bounds.width>0 && bounds.height>0 && box.x>=bounds.x-1e-8 && box.y>=bounds.y-1e-8 &&
+    right(box)<=right(bounds)+1e-8 && bottom(box)<=bottom(bounds)+1e-8;
+}
+
+export function planSheetRegionGroups(page, requests, titleBlock=null) {
   const groups=[];
   for (const {box,kind} of requests) {
     if(!box || ![box.x,box.y,box.width,box.height].every(Number.isFinite) || box.width<=0 || box.height<=0) continue;
@@ -41,7 +47,11 @@ export function planSheetRegionGroups(page, requests) {
       const merged=union(group.box,box);
       const {width,height}=dims(page.getViewport({scale:group.scale}),merged,1);
       return width<=MAX_EDGE && height<=MAX_EDGE && width*height<=REGION_PIXEL_CAP &&
-        area(merged)<=6*(group.area+area(box));
+        (area(merged)<=6*(group.area+area(box)) ||
+          // Sparse OCR regions in the explicitly mapped title block can share
+          // a bounded, same-resolution atlas. Graphics retain their ordinary
+          // grouping and pixel scale. Never expand to the entire title block.
+          (kind==='ocr' && contains(titleBlock,merged)));
     });
     if(candidate) {
       candidate.box=union(candidate.box,box);candidate.keys.add(boxKey(box));candidate.area+=area(box);
@@ -75,10 +85,10 @@ export function createSheetRegionRenderer(page, {
   }
   return {
     measure,
-    configure(requests) {
+    configure(requests,titleBlock=null) {
       if(released)return;
       clear();
-      if(enabled)groups=planSheetRegionGroups(page,requests);
+      if(enabled)groups=planSheetRegionGroups(page,requests,titleBlock);
     },
     release() {released=true;clear();},
     async render(canvas,box,scale,signal,kind='ocr') {

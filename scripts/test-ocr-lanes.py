@@ -22,7 +22,7 @@ stall = """(timeout => {
 })"""
 
 def run(page, folder, package=False):
-    page.add_init_script(f'{stall}({8000 if package else 60000})')
+    page.add_init_script(f'{stall}({12000 if package else 15000})')
     profile = b.profile
     if package:
         profile = {**b.profile, 'rules':{**b.profile['rules'], 'drawingPackages':[
@@ -37,21 +37,18 @@ def run(page, folder, package=False):
     expect(page.locator('#results-summary')).to_contain_text('106 sheets',timeout=8000)
     if not package:
         # A known layout now publishes even the all-raster sheet for manual verification.
-        expect(page.locator('#drawing-run-checklist')).to_contain_text('105 sheets extracted')
+        expect(page.locator('#drawing-run-checklist')).to_contain_text('105 fully extracted and evaluated')
     expect(page.locator('#review-in-progress')).to_be_visible()
     expect(page.locator('#export-csv')).to_be_disabled()
     expect(page.locator('#review-in-progress')).to_be_hidden(timeout=25000)
     if not package:
-        expect(page.locator('#skipped-drawings-list')).to_contain_text('00-scan.pdf')
-        expect(page.locator('#retry-skipped-extraction')).to_be_visible()
-        page.locator('#retry-skipped-extraction').click()
         expect(page.locator('#retry-skipped-extraction')).to_be_hidden(timeout=25000)
         expect(page.locator('#results-summary')).to_contain_text('106 sheets')
         page.get_by_role('button',name='All drawings',exact=True).click()
         page.locator('#review-search').fill('A-00000')
         expect(page.locator('#result-rows')).to_contain_text('A-00000')
     else:
-        # The package deadline remains 12 seconds, independently of the injected OCR timeout.
+        # Package reading remains a separate deadline and manual retry path.
         issues=page.locator('#package-scan-issues')
         expect(issues).to_contain_text('1 package scans to retry')
         issues.locator('summary').click()

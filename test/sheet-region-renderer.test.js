@@ -72,3 +72,23 @@ test('cancelled atlas aborts without a second render and releases its canvas',as
   assert.equal(f.renders.length,1);assert.equal(f.atlases[0].width,0);
   r.release();
 });
+test('title block permits sparse same-scale OCR crops without expanding to full title block',async()=>{
+  const f=fixture(),a=box(.11,.1,.12,.01),b=box(.11,.36,.12,.01);
+  const titleBlock=box(.1,.05,.2,.85),requests=[{box:a,kind:'ocr'},{box:b,kind:'ocr'}];
+  assert.equal(planSheetRegionGroups(f.page,requests).length,2);
+  assert.equal(planSheetRegionGroups(f.page,requests,titleBlock).length,1);
+  const r=f.renderer();r.configure(requests,titleBlock);
+  await r.render(f.destination(),a,ocrRegionScale(f.page,a));await r.render(f.destination(),b,ocrRegionScale(f.page,b));
+  assert.equal(f.renders.length,1);
+  assert.ok(f.renders[0].height<700*5*titleBlock.height);
+  r.release();
+});
+test('title block never bypasses per-region cap, out-of-box checks or graphic grouping restrictions',()=>{
+  const {page}=fixture(),a=box(.11,.1,.12,.01),b=box(.11,.9,.12,.01);
+  const titleBlock=box(.1,.05,.2,.5);
+  const requests=(first,second,kind='ocr')=>[{box:first,kind},{box:second,kind}];
+  assert.equal(planSheetRegionGroups(page,requests(a,b),titleBlock).length,2);
+  assert.equal(planSheetRegionGroups(page,requests(a,b,'graphic'),box(0,0,1,1)).length,2);
+  // Even two in-title-block regions cannot exceed the per-render memory cap.
+  assert.equal(planSheetRegionGroups(page,requests(box(.01,.01,.99,.01),box(.01,.98,.99,.01)),box(0,0,1,1)).length,2);
+});
