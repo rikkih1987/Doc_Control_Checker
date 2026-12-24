@@ -87,7 +87,9 @@ with sync_playwright() as p:
         shots=Path(os.environ['DCW_GUIDE_WORK'])/'img'
         shots.mkdir(parents=True,exist_ok=True)
         pills.screenshot(path=shots/'review-status.jpg',type='jpeg',quality=83)
+        page.locator('#review-submission-tab').click()
         page.locator('.review-signoff').screenshot(path=shots/'review-signoff.jpg',type='jpeg',quality=83)
+        page.locator('#review-drawings-tab').click()
     expect(blocking).to_have_attribute('aria-pressed','true')
     expect(grid).to_have_count(1) # OR, not AND
     blocking.click()

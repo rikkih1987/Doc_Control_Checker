@@ -74,6 +74,7 @@ with TemporaryDirectory() as folder,sync_playwright() as p:
     dlg.get_by_role('button',name='Done',exact=True).click()
     app.locator('#scan').click()
     expect(app.locator('#results-summary')).to_contain_text('2 sheets',timeout=30000)
+    app.locator('#review-submission-tab').click()
     report=open_report(ctx,download(app,app.locator('#export-qa-report'),folder))
     expect(report.locator('#metric-failed')).to_have_text('1')
     expect(report.locator('#metric-passed')).to_have_text('1')

@@ -77,3 +77,11 @@ test('Quick review freezes a unique queue in view order, across pages, never bro
   assert.deepEqual(pick([rows[2200], rows[2201]]), { selected: true, items: [] });
   assert.deepEqual(pick(rows.slice(0, 150)), { selected: false, items: rows.slice(0, 150) });
 });
+
+test('Rejected filters select explicit human decisions without removing them from Blocking',()=>{
+  const open=make(10),rejected={...make(11),state:'reject',severity:'blocking'},warning={...make(12),severity:'warning'};
+  const rows=[open,rejected,warning];
+  assert.deepEqual(filterReviewIssues(rows,{state:'attention',severity:'rejected'}),[rejected]);
+  assert.deepEqual(filterReviewIssues(rows,{state:'attention',severity:'blocking'}),[open,rejected]);
+  assert.deepEqual(filterReviewIssues(rows,{state:'attention',severity:'warning,rejected'}),[rejected,warning]);
+});

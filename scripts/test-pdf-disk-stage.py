@@ -59,6 +59,7 @@ with TemporaryDirectory() as temp,sync_playwright() as p:
     timing=b.timings(page,folder)
     assert timing['stages']['pdfBytes']['count']>=1,timing
     assert timing['stages']['pdfDiskStageHit']['count']>=1,timing
+    page.locator('#review-submission-tab').click()
     with page.expect_download() as event:page.locator('#export-csv').click()
     with Path(event.value.path()).open(encoding='utf-8-sig') as fh:values=sorted(row['Drawing number'] for row in csv.DictReader(fh))
     assert values==[f'A-{i:05}' for i in range(15)]

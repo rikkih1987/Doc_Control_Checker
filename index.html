@@ -417,16 +417,26 @@
             <button type="button" class="primary run-button" id="next-files" hidden>Continue to Add PDFs</button>
           </section>
         </aside>
-        <section class="panel results" aria-labelledby="results-title" hidden>
+        <section id="review-workspace-header" class="panel review-workspace-header" aria-labelledby="results-title" hidden>
           <div class="panel-header">
             <div><h2 id="results-title">Review</h2><p class="review-purpose">Check drawings against project rules</p><p class="hint" id="results-summary"></p></div>
-            <div class="actions"><button type="button" id="review-progress-history" hidden>Drawing progress</button><button id="manage-exports" type="button">Manage exports</button><button id="export-csv" type="button">Export data CSV</button></div>
+            <div class="actions"><button type="button" id="review-progress-history" hidden>Drawing progress</button></div>
           </div>
           <div id="shared-review-tools"></div>
           <div id="review-in-progress" class="review-processing" hidden>
             <div class="review-processing-copy" role="status"><span class="review-badge" data-kind="pending">↻ Processing</span> <span id="review-processing-detail">Review available drawings now. Results are provisional while processing continues.</span></div>
             <div class="actions"><button type="button" id="review-progress-open">Drawing progress</button><button type="button" id="review-prioritise-ocr" hidden>Prioritise OCR</button></div>
           </div>
+        </section>
+        <nav id="review-workspace-tabs" class="review-workspace-tabs" aria-label="Review views" hidden>
+          <button type="button" id="review-drawings-tab" aria-pressed="false" aria-controls="review-drawings-pane"><span>Drawings</span><small>Register</small></button>
+          <button type="button" id="review-issues-tab" aria-pressed="true" aria-controls="review-issues-pane"><span>Issues by drawing</span><small>Findings and decisions</small></button>
+          <button type="button" id="quick-review" aria-pressed="false" aria-controls="review-quick-pane">Quick review</button>
+          <button type="button" id="review-sheet-tab" aria-pressed="false" aria-controls="inspector"><span>Sheet review</span><small>PDF and field checks</small></button>
+          <button type="button" id="review-submission-tab" aria-pressed="false" aria-controls="review-submission-pane"><span>Submission &amp; exports</span><small>Readiness and reports</small></button>
+        </nav>
+        <section class="panel results" aria-labelledby="results-title" hidden>
+          <div id="review-list-tools">
           <div id="review-layout-attention" class="register-note" hidden>
             <strong id="review-layout-attention-title"></strong>
             <p class="hint">Choose the correct layout, select the drawings and use Assign and re-extract.</p>
@@ -440,12 +450,7 @@
             <button id="retry-package-scans" type="button">Retry package scans</button>
             <ul id="package-scan-issues-list"></ul>
           </details>
-          <nav class="review-modes" aria-label="Review views">
-            <button type="button" id="review-issues-tab" aria-pressed="true">Issues</button>
-            <button type="button" id="review-drawings-tab" aria-pressed="false">Drawings</button>
-            <button type="button" id="quick-review" aria-pressed="false">Quick review</button>
-            <label class="hint"><input type="checkbox" id="review-defer-warnings"> Skip open warnings in Quick review</label>
-          </nav>
+          <div class="review-list-heading"><h3 id="review-list-title">Issues by drawing</h3><label class="hint"><input type="checkbox" id="review-defer-warnings"> Skip open warnings in Quick review</label></div>
           <div id="review-counts" class="review-counts" aria-label="Quick filters"></div>
           <div class="review-tools" aria-label="Search and filter review">
             <label class="review-search">Search<input id="review-search" type="search" placeholder="Drawing no., title, filename or issue"></label>
@@ -456,6 +461,7 @@
             <label id="review-discipline-label" hidden>Discipline<select id="review-discipline"></select></label>
             <label id="review-group-label">Group by<select id="review-group"><option value="check">Check type</option><option value="severity">Severity</option><option value="template">Title block layout</option><option value="revision">Revision</option><option value="discipline">Discipline</option><option value="package">Package</option></select></label>
             <button type="button" id="review-clear">Reset filters</button>
+          </div>
           </div>
           <div id="review-issues-pane">
             <div class="review-section-title"><h3>Issues</h3><div class="actions"><button type="button" id="review-export">Export filtered CSV</button><button type="button" id="review-export-failures" title="Includes unresolved blocking checks and any QA rejection in your review scope. Ignores filters.">Export failed or rejected CSV</button></div></div>
@@ -507,7 +513,9 @@
           <p class="field-qa-legend hint" aria-label="Field QA colours"><span>Field checks:</span> <span data-legend="pass">✓ Passed</span> <span data-legend="warning">! Warning</span> <span data-legend="blocking">× Blocking</span> <span data-legend="pending">◷ Waiting</span> <span>– Not checked</span></p>
           <div class="table-wrap"><table id="results-table"><thead><tr id="result-headers"></tr></thead><tbody id="result-rows"></tbody></table></div>
           <div class="review-pager"><button id="review-drawing-prev" type="button" aria-label="Previous">‹ Previous</button><span id="review-drawing-page" aria-live="polite"></span><button id="review-drawing-next" type="button" aria-label="Next">Next ›</button></div>
-          <div id="selected-checks" class="register-note" hidden></div></div>
+          </div>
+          <section id="review-submission-pane" class="review-submission-pane" hidden aria-labelledby="review-submission-heading">
+          <div class="panel-header"><div><h2 id="review-submission-heading">Submission &amp; exports</h2><p class="hint">Verify the drawing set, replace corrected PDFs, and export your QA results. Step 5 Compare stays separate.</p></div></div>
           <section class="review-signoff" aria-labelledby="review-signoff-title">
             <div class="review-signoff-status">
               <div><strong>Drawing checks</strong> <span id="review-drawing-check-status" class="review-badge"></span></div>
@@ -521,6 +529,8 @@
               <div><strong id="review-signoff-title">Submission readiness</strong><p class="hint" id="review-signoff-reason"></p></div>
               <div class="actions"><button id="upload-corrected-review" type="button">Upload corrected drawings</button><button id="replacement-history" type="button">Correction history</button><button id="export-qa-report" type="button">Export draft QA report</button><button id="complete-submission" type="button" class="primary">Complete submission</button><button id="export-final-register" type="button" class="primary" hidden>Verify &amp; export final QA report</button></div>
             </div>
+          </section>
+          <div class="review-export-section register-note"><h3>Data exports</h3><p class="hint">Manage the fields in your register reports or download the extracted drawing data.</p><div class="actions"><button id="manage-exports" type="button">Manage exports</button><button id="export-csv" type="button">Export data CSV</button></div></div>
           </section>
         </section>
         <section id="compare-panel" class="panel" aria-label="Compare drawings" hidden>
@@ -655,6 +665,7 @@
               </div>
             </div>
           </div>
+          <div id="selected-checks" class="register-note" hidden></div>
           <p class="viewer-gestures hint">Scroll to zoom · Hold the mouse wheel and drag to pan</p>
           <div id="capture-loupe" class="capture-loupe" aria-hidden="true" hidden><canvas id="loupe-canvas" width="288" height="288"></canvas></div>
           <section id="check-review" class="register-note check-warning" aria-label="Check review" hidden></section>

@@ -76,6 +76,7 @@ with sync_playwright() as p:
         with page.expect_download() as event:page.locator('#save-session').click()
         return json.loads(Path(event.value.path()).read_text())
     def replace(page,new_pdf,solo=False,screenshot=False):
+        page.locator('#review-submission-tab').click()
         page.locator('#upload-corrected-review').click()
         dlg=page.locator('#corrected-drawings-dialog')
         expect(dlg).to_be_visible()
@@ -100,7 +101,7 @@ with sync_playwright() as p:
     expect(page.locator('#results-summary')).to_contain_text('2 sheets',timeout=30000)
     expect(page.locator('#review-in-progress')).to_be_hidden(timeout=30000)
     page.locator('#reviewer-identity-select').select_option(label='Alex Morgan')
-    page.get_by_role('button',name='All drawings',exact=True).click()
+    page.locator('#review-drawings-tab').click()
     page.locator('#review-drawings-pane').get_by_role('checkbox',name='Select A-002 page 1',exact=True).check()
     page.locator('#bulk-confirm').click()
     before=backup(page)
@@ -114,7 +115,7 @@ with sync_playwright() as p:
     assert after['replacementHistory'][0]['previous']['revision']=='P02'
     # Share the same submission; the second reviewer can replace a previously
     # reviewed drawing without changing the first reviewer's other decisions.
-    page.get_by_role('button',name='All drawings',exact=True).click()
+    page.locator('#review-drawings-tab').click()
     page.locator('#review-drawings-pane').get_by_role('checkbox',name='Select A-001 page 1',exact=True).check()
     page.locator('#bulk-confirm').click()
     page.locator('.shared-review-menu summary').click()
@@ -145,9 +146,11 @@ with sync_playwright() as p:
     assert by_number(synced,'A-001')['inputKey']==by_number(latest,'A-001')['inputKey']
     assert by_number(synced,'A-002')['confirmed']['at']==by_number(latest,'A-002')['confirmed']['at']
     assert sum(k.startswith('/DC Wizard changes/replacement-') for k in fs)==1
+    reviewer.locator('#review-submission-tab').click()
     reviewer.locator('#replacement-history').click()
     expect(reviewer.locator('#correction-history-dialog')).to_contain_text('Jordan Blake')
     reviewer.locator('#correction-history-dialog').get_by_role('button',name='Close',exact=True).click()
+    reviewer.locator('#review-submission-tab').click()
     with reviewer.expect_download() as download:reviewer.locator('#export-qa-report').click()
     assert 'Corrected drawing uploaded' in Path(download.value.path()).read_text()
     assert not errors,errors

@@ -80,6 +80,7 @@ with sync_playwright() as p:
     expect(page.get_by_text('A value is required.',exact=False)).to_have_count(0)
     expect(page.locator('#drawing-run-checklist')).to_contain_text('2 waiting')
     expect(page.locator('#drawing-run-stages [data-process=ocr]')).to_contain_text('2 waiting')
+    page.locator('#review-submission-tab').click()
     with page.expect_download() as draft:
         page.locator('#export-qa-report').click()
     import re
@@ -88,7 +89,7 @@ with sync_playwright() as p:
     assert payload['coverage']['incomplete'] and payload['coverage']['pending'] > 0
     expect(page.locator('#review-in-progress')).to_be_visible()
 
-    page.get_by_role('button',name='All drawings',exact=True).click()
+    page.locator('#review-drawings-tab').click()
     grid=page.locator('#result-rows')
     def verify(number, value, capture=False, field_name=None):
         drawing=grid.locator('tr.drawing-summary').filter(has_text=number)
@@ -127,6 +128,7 @@ with sync_playwright() as p:
     expect(grid).to_contain_text('WRONG TITLE')
     expect(grid).to_contain_text('GROUND FLOOR',ignore_case=True)
     expect(page.locator('#review-counts [data-kind=blocking]')).to_contain_text('2')
+    page.locator('#review-submission-tab').click()
     with page.expect_download() as download:
         page.locator('#export-qa-report').click()
     html=Path(download.value.path()).read_text()

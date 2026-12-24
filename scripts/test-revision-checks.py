@@ -59,6 +59,7 @@ with TemporaryDirectory() as folder, sync_playwright() as p:
     expect(page.locator('#review-counts [data-kind=blocking]')).to_contain_text('1')
     expect(page.locator('#review-counts [data-kind=warning]')).to_contain_text('1')
     expect(page.get_by_text('Revision jumped from 0.1 to 0.3.',exact=False).first).to_be_visible()
+    page.locator('#review-submission-tab').click()
     with page.expect_download() as download:
         page.locator('#export-qa-report').click()
     target = Path(folder)/download.value.suggested_filename

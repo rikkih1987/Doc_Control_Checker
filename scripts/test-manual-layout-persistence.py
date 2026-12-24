@@ -83,6 +83,7 @@ with sync_playwright() as p:
     wait_for_row(cold,'Civils','C-001')
     assert backup(cold)['rows'][0]['layoutRecognition']['why']=='matched'
     assign(cold)
+    cold.locator('#review-submission-tab').click()
     cold.locator('#upload-corrected-review').click()
     dlg=cold.locator('#corrected-drawings-dialog')
     dlg.get_by_label('Reviewed by').fill('Test Reviewer')

@@ -174,13 +174,13 @@ Read the printed value yourself if OCR is waiting, uncertain or has conflicting 
 > **Manual verification is not approval.** A verified P01 still fails if P03 is required. Revision history also allows the previous printed revision to be recorded.
 
 # Review
-One drawing can have many findings. The register groups them together.
+Use the fixed Review tabs to keep your place; the reviewer name stays visible.
 
 1. Choose **Reviewing as** from the project team. For solo projects without a team, enter your name once.
-2. Choose **Issues by drawing** or **All drawings**. Expand a row for its individual checks; expand Issue categories to filter by check type.
-3. Set the coloured filters or search. Select rows or use the filtered list, then **Quick review** to work through the current scope.
+2. Choose **Drawings** for the register or **Issues by drawing** for grouped findings. Expand rows or filter by check type.
+3. Select rows or use filters, then **Quick review**. Switch to **Sheet review** for PDF evidence or **Submission & exports** for reports.
 
-{img reviewer-identity|The selected name is recorded on verification, decisions and reviewed drawings.}
+{img review-fixed-tabs-drawings|The reviewer and five fixed tabs stay in the same place. Rejected has its own red filter.}
 
 {img review-grouped|A-001 has three individual findings within one drawing group. Expand or collapse its row.}
 
@@ -191,7 +191,7 @@ One drawing can have many findings. The register groups them together.
 # Sheet review and field results
 The PDF remains visible while you review its individual fields.
 
-1. Open **Sheet review**. Use **Previous sheet**, **Next sheet** and **Back to register** above the PDF. Fit sheet, fit title block and zoom are viewing controls.
+1. Choose **Sheet review** for the selected drawing. Use **Previous sheet**, **Next sheet** or the fixed **Drawings** tab. Fit sheet, fit title block and zoom control the view.
 2. Click the field's status badge. Read the evidence and approve an exception (reason required for blocking) or reject.
 3. Verify an unread field manually if needed. **To review** lists outstanding checks. **Rejected** lists closed failures in red, with reasons; click a finding to view or change its decision. **Accepted exceptions** is green and collapsible. A rejected drawing needs correction before it can pass.
 
@@ -204,13 +204,13 @@ The PDF remains visible while you review its individual fields.
 # Send a QA report
 Give the design team one visual HTML report with the findings and evidence.
 
-1. In Review choose **Export draft QA report**. Keep original PDFs connected for evidence crops. Open the downloaded HTML in Edge.
+1. In Review → **Submission & exports**, choose **Export draft QA report**. Keep original PDFs connected for evidence crops. Open the downloaded HTML in Edge.
 2. Use **Failed**, **Passed**, **All drawings** or **Exceptions**. Search by drawing, check or package; expand a drawing for expected/observed values and crops.
 3. Check **Coverage and exclusions** and the separate register comparison result. Share through the approved project channel.
 
-{img qa-report|This is an actual example HTML report using fictional drawings. It opens on failures when there are failures.}
+{img review-fixed-tabs-submission|Submission & exports places readiness, corrections, QA report and data exports together.}
 
-{flow Finding|Revision mismatch|Evidence|Expected P03 / read P01|Action|Correct PDF or approve exception}
+{img qa-report|Example HTML report using fictional drawings. It opens on failures when there are failures.}
 
 > **Draft vs final:** A draft is a snapshot, not completion. The report contains mapped crops, not whole PDFs. Final Passed includes accepted exceptions; CSV is available for data import.
 
@@ -243,7 +243,7 @@ Compare the new drawing set to an earlier completed QA record.
 # Corrected drawings
 Replace only the drawings that need fixing, without starting the submission again.
 
-1. In Review or Add PDFs choose **Upload corrected drawings**. Select the revised PDFs.
+1. In Review → **Submission & exports**, or Add PDFs, choose **Upload corrected drawings**. Select the revised PDFs.
 2. Confirm each matching drawing number. If the number differs, choose the intended original and give a reason.
 3. Select **Replace & recheck**. Review the new findings. **Correction history** retains previous versions, findings and reviewer details.
 
@@ -310,7 +310,7 @@ For a published project, create a permanent QA record after all mandatory checks
 
 1. Check readiness: expected PDFs connected, all required checks run, no unresolved blocking or rejected drawings, and review confirmations complete.
 2. If register Compare is required, verify the current reference file or live link and resolve differences. Optional Compare is recorded but does not block.
-3. Select **Complete submission**. Confirm the submission name/package, purpose and reviewer, then **Save QA completion**. Retry if interrupted.
+3. In Review → **Submission & exports**, select **Complete submission**. Confirm the submission name/package, purpose and reviewer, then **Save QA completion**. Retry if interrupted.
 
 {img complete-submission-exceptions|The dialogue lists accepted exceptions and names the person completing the submission. Unnamed local decisions are attested by that person.}
 

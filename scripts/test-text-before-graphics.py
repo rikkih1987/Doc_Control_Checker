@@ -63,17 +63,19 @@ with sync_playwright() as p:
         dlg.screenshot(path=folder/'progress-details.jpg',type='jpeg',quality=83)
         dlg.get_by_role('button',name='Close',exact=True).click()
     manager.get_by_role('button',name='Review loaded drawings',exact=True).click(timeout=15000)
-    page.get_by_role('button',name='All drawings',exact=True).click()
+    page.locator('#review-drawings-tab').click()
     expect(page.locator('#result-rows')).to_contain_text('A-002')
     expect(page.locator('#result-rows')).to_contain_text('Waiting for graphical checks')
     expect(page.locator('#drawing-run-stages [data-process=text]')).to_have_attribute('data-stage','active')
     expect(page.locator('#drawing-run-stages [data-process=ocr]')).to_have_attribute('data-stage','waiting')
     assert page.evaluate('[window.ocr,window.graphical]')==[0,0],page.evaluate('[window.ocr,window.graphical]')
     # Draft contains incomplete coverage and does not claim graphical checks passed.
+    page.locator('#review-submission-tab').click()
     with page.expect_download() as d:page.locator('#export-qa-report').click()
     import re
     payload=json.loads(re.search(r'<script type="application/json" id="qa-data">(.*?)</script>',Path(d.value.path()).read_text(),re.S).group(1))
     assert payload['coverage']['incomplete'] and payload['coverage']['pending']>0
+    page.locator('#review-drawings-tab').click()
     page.evaluate('window.releaseLast()')
     expect(page.locator('#review-in-progress')).to_be_hidden(timeout=70000)
     expect(page.locator('#result-rows')).to_contain_text('A-003')

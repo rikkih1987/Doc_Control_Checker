@@ -37,7 +37,7 @@ with TemporaryDirectory() as temp,sync_playwright() as p:
         expect(page.locator('#retry-skipped-extraction')).to_be_visible()
     else:
         expect(page.locator('#retry-skipped-extraction')).to_be_hidden()
-        page.get_by_role('button',name='All drawings',exact=True).click()
+        page.locator('#review-drawings-tab').click()
         page.locator('#review-search').fill('A-00000')
         expect(page.locator('#result-rows')).to_contain_text('A-00000')
     stats=b.timings(page,folder)

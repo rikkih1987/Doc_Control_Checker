@@ -23,6 +23,7 @@ with TemporaryDirectory() as temp,sync_playwright() as p:
     assert timing['stages']['pdfCacheHit']['count']>=9,timing
     assert timing['stages']['pdfCachedBytes']['count']>=9,timing
     assert 'pdfBytes' not in timing['stages'],timing
+    page.locator('#review-submission-tab').click()
     with page.expect_download() as event:page.locator('#export-csv').click()
     with Path(event.value.path()).open(encoding='utf-8-sig') as fh:
         values=sorted(row['Drawing number'] for row in csv.DictReader(fh))

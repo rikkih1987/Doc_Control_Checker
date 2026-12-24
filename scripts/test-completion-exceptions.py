@@ -87,6 +87,7 @@ with sync_playwright() as p:
     page.locator('#scan').click();expect(page.locator('#results-summary')).to_contain_text('1 sheet',timeout=30000)
     page.locator("#reviewer-identity-select").select_option(label="Jordan Blake" if solo else "Alex Morgan")
     # Completion before approval must be blocked.
+    page.locator('#review-submission-tab').click()
     page.locator('#complete-submission').click();dlg=page.locator('#complete-submission-dialog')
     expect(dlg).to_contain_text('blocking finding')
     dlg.get_by_role('button',name='Back to review').click()
@@ -117,7 +118,7 @@ with sync_playwright() as p:
     expect(page.locator('#inspection-qa')).to_contain_text('Passed · approved exceptions')
     page.get_by_role('button',name='Mark drawing reviewed').click()
     expect(page.get_by_role('button',name='Reopen review')).to_be_visible()
-    page.locator('#close-inspector').click();page.locator('#complete-submission').click()
+    page.locator('#close-inspector').click();page.locator('#review-submission-tab').click();page.locator('#complete-submission').click()
     expect(dlg).to_contain_text('1 recorded exception(s)')
     expect(dlg.get_by_role('button',name='Save QA completion')).to_be_enabled()
     dlg.get_by_label('Submission name / package').fill('Accepted revision example')

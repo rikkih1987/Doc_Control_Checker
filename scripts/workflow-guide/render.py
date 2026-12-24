@@ -59,7 +59,7 @@ annotations={
  
  'compare':[(1,.011,.47,.455,.625),(2,.617,.50,.778,.68),(3,.797,.50,.98,.68)],
 
- 'sheet-approval-review':[(1,.035,.115,.732,.158),(2,.75,.477,.967,.582),(3,.035,.477,.298,.525)]
+ 'sheet-approval-review':[(1,.035,.18,.732,.23),(2,.75,.505,.967,.601),(3,.035,.551,.304,.590)]
 }
 def annotate(key,x,y,w,h):
  for n,a,b,d,e in annotations.get(key,[]):
@@ -98,7 +98,9 @@ crops={
  'layout-selector':(0,0,1,.38),
  'review-coloured-grid':(.025,.535,.58,.718),
  'layout-recognition':(0,.18,1,.89),
- 'sheet-rejected-checks':(.745,0,.975,.55),
+ 'sheet-rejected-checks':(.745,.215,.975,.755),
+ 'review-fixed-tabs-drawings':(.025,.138,.975,.36),
+ 'review-fixed-tabs-submission':(.025,.50,.975,.968),
 }
 def crop_geometry(key):
  path=root/'img'/f'{key}.jpg'
@@ -199,7 +201,7 @@ for label,first,last in groups:
  y-=11
 chrome(2,total);c.showPage()
 workflow_tags=['0','1','1a','1b','1c','2','2a','2b','2c','3','3a','3b','3c','4','4a','4b','5','5a','5b','A','B','C','D','E','F','G']
-caps={'project-create':115,'field-purpose':145,'standards-editor':196,'standards-usage':175,'layout-recognition':170,'layout-preflight':150,'qa-report':310,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'ocr-workers':204,'ocr-live':61,'manual-ocr':290,'intake-dashboard':210,'retry-queue':210,'retry-settings':204,'progress-checklist':190,'progress-details':170,'intake':310,'timing-download':23,'review':140,'review-recovery':285,'review-filter-empty':80,'reviewer-identity':42,'review-grouped':190,'named-verification':260,'review-status':50,'review-signoff':82,'drawing-grid':120,'quick-review':120,'exports':90,'compare':300,'saved-reference':125,'directory':180,'team':185,'assign':195,'publish':95,'queue':165,'project-launch':305,'complete-submission':185,'complete-submission-exceptions':295,'issue-register':235,'corrected-drawings':270,'review-coloured-grid':104,'sheet-rejected-checks':222,'sheet-review-compact':215,'sheet-approval-review':221,'add-layout':218,'layout-selector':190,'setup-readiness':160,'manual-layout':180,'reading-conflict':330,'previous-submission':285}
+caps={'project-create':115,'field-purpose':145,'standards-editor':196,'standards-usage':175,'layout-recognition':170,'layout-preflight':150,'qa-report':220,'setup':275,'check':245,'check-examples':205,'revision-format':305,'filename-composition':305,'rules-applied':55,'phrases':155,'package':190,'package-area':180,'expected':275,'ocr-workers':204,'ocr-live':61,'manual-ocr':290,'intake-dashboard':210,'retry-queue':210,'retry-settings':204,'progress-checklist':190,'progress-details':170,'intake':310,'timing-download':23,'review':140,'review-recovery':285,'review-filter-empty':80,'reviewer-identity':42,'review-fixed-tabs-drawings':88,'review-fixed-tabs-submission':142,'review-grouped':165,'named-verification':260,'review-status':50,'review-signoff':82,'drawing-grid':120,'quick-review':120,'exports':90,'compare':300,'saved-reference':125,'directory':180,'team':185,'assign':195,'publish':95,'queue':165,'project-launch':305,'complete-submission':185,'complete-submission-exceptions':295,'issue-register':235,'corrected-drawings':270,'review-coloured-grid':104,'sheet-rejected-checks':222,'sheet-review-compact':215,'sheet-approval-review':221,'add-layout':218,'layout-selector':190,'setup-readiness':160,'manual-layout':180,'reading-conflict':330,'previous-submission':285}
 for i,(heading,body) in enumerate(pages,1):
  c.bookmarkPage(f'p{i}');c.addOutlineEntry(heading,f'p{i}')
  word(L,H-44,('CORE WORKFLOW  /  STEP ' if workflow_tags[i-1][0].isdigit() else 'OPTIONAL RECOVERY  /  ' if workflow_tags[i-1]=='G' else 'SUBMISSION RECORD  /  ' if workflow_tags[i-1] in ('E','F') else 'SHARED REVIEW  /  ')+workflow_tags[i-1],9,'Bold',accent)

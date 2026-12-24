@@ -231,6 +231,7 @@ let step = 'template';
 let filter = 'all';
 let selectedRow;
 let sheetReviewQueue=[];
+let sheetReturnMode='drawings';
 let columnDraft = [];
 let columnsEdited = false;
 let checkDraft = [];
@@ -355,6 +356,7 @@ let currentCheck;
 let quick = false;
 let quickKeys = [];
 let quickIndex = -1;
+let pausedQuickCheck;
 const visited = new Set();
 let panMode = false;
 let dragPan;
@@ -468,7 +470,8 @@ function updateControls() {
     ui['step-review'].disabled = !progressiveIntake.reextracting && !results.some(reviewAvailable);
     ui['step-compare'].disabled = true;
   }
-  ui['review-in-progress'].hidden = step!=='review'||!progressRun;
+  ui['review-in-progress'].hidden = !['review','sheet'].includes(step)||!progressRun;
+  if(['review','sheet'].includes(step))reviewControls.updateNavigation();
   ui['next-compare'].disabled = busy;
   ui['review-prioritise-ocr'].hidden = !progressRun?.extract || !progressRun.prioritize;
   ui['extract-in-batches'].disabled = busy || sharedActive() || reconnectFromDashboard;
@@ -787,19 +790,19 @@ function drawDrawingProgress(force = false) {
   if (!board.closest('dialog')) {
     if (step==='files') {
       if (board.parentElement!==ui['intake-progress-mount']) ui['intake-progress-mount'].append(board);
-    } else if(step==='review'&&progressRun) {
+    } else if(['review','sheet'].includes(step)&&progressRun) {
       if(board.parentElement!==ui['review-in-progress'])ui['review-in-progress'].prepend(board);
     } else if (board.parentElement===ui['intake-progress-mount']||board.parentElement===ui['review-in-progress']) ui['drawing-run-home'].after(board);
   }
   const visible = ['files','review','sheet'].includes(step) &&
     Boolean(inputs.length || skippedLoads.size || excludedLoads.size || progressRun);
-  board.hidden = !visible || (step === 'sheet' && !progressRun && !board.closest('dialog'));
+  board.hidden = !visible;
   if (!board.closest('dialog')) {
     const compact=step==='review'||step==='sheet';
     const mode=compact?'compact':'rows';
     if(board.dataset.mode!==mode){board.dataset.mode=mode;board.open=!compact;}
   }
-  ui['review-progress-history'].hidden = step !== 'review' || !visible || Boolean(progressRun);
+  ui['review-progress-history'].hidden = !['review','sheet'].includes(step) || !visible || Boolean(progressRun);
   if (!visible) {
     clearTimeout(progressPaintTimer);progressPaintTimer=undefined;
     if (step==='files') intakeDashboard.update({items:[],files:0,connected:0,extracted:0,partial:0,ready:0,skipped:0,run:null,shared:sharedActive(),canPreview:!reviewBusy(),scopeLimited:false});
@@ -837,7 +840,7 @@ function drawDrawingProgress(force = false) {
   const pending = Math.max(0,pages-rows.length+partial);
   // A layout/field can need OCR before a provisional row can be displayed.
   // Count that finished text pass exactly once using its scheduler identity.
-  if(step==='review'&&progressRun){
+  if(['review','sheet'].includes(step)&&progressRun){
     const stale=progressiveIntake?.reextracting?.size??0;
     ui['review-processing-detail'].textContent=stale?stale+' previous row'+(stale===1?'':'s')+' awaiting re-extraction (hidden until refreshed).':'Review available drawings now. Results are provisional while processing continues.';
   }
@@ -3032,7 +3035,7 @@ async function runExtraction(queue, candidates, chosen) {
     for(const row of reextracting)bulkSelection.delete(row);
     if(reextracting.has(selectedRow))selectedRow=undefined;
     currentCheck=undefined;quick=false;
-    if(reviewControls.mode==='quick')reviewControls.setMode('drawings');
+    if(reviewControls.mode==='quick'){reviewControls.resetSession();reviewControls.setMode('drawings');}
     reviewControls.resetPages();
     // A previously opened sheet may contain stale data.
     if(step==='sheet'||step==='review')setStep('review');
@@ -3245,7 +3248,13 @@ function setStep(next) {
     applyReferenceDraft();
   }
   const current = next;
-  if(next==='sheet'&&step!=='sheet')chooseSheetQueue();
+  if(next==='sheet'&&step!=='sheet'){
+    sheetReturnMode=reviewControls.mode;
+    reviewControls.pauseForSheet();
+    chooseSheetQueue();
+  }else if(step==='review'&&next!=='review'&&reviewControls.mode==='quick'){
+    reviewControls.pauseForSheet();
+  }
   if (next === 'verification') next = 'template';
   step = next;
   if (next === 'template') setProfileTab(current === 'verification' ? 'verification' : 'extraction');
@@ -3258,6 +3267,10 @@ function setStep(next) {
   ui['files-panel'].hidden = next !== 'files';
   ui['template-panel'].hidden = next !== 'template';
   resultsPanel.hidden = next !== 'review';
+  const reviewing=['review','sheet'].includes(next);
+  ui['review-workspace-header'].hidden=!reviewing;
+  ui['review-workspace-tabs'].hidden=!reviewing;
+  if(!reviewing)ui['selected-checks'].hidden=true;
   ui['compare-panel'].hidden = next !== 'compare';
   ui.inspector.hidden = next !== 'sheet';
   ui['preview-title'].textContent = ['review', 'sheet', 'compare'].includes(next) ? 'PDF evidence' : 'Sheet preview';
@@ -3276,12 +3289,12 @@ function setStep(next) {
     void showPage(undefined,1);
   }
   refresh();
-  if (step === 'review') sharedReview?.render();
+  if (['review','sheet'].includes(step)) sharedReview?.render();
 }
 
 function pickRow(row, field) {
   if(!reviewAvailable(row))return;
-  if(step==='sheet'&&currentCheck?.row!==row)resetQuickCheck();
+  if(currentCheck&&currentCheck.row!==row)resetQuickCheck();
   selectedRow = row;
   if(step==='sheet'&&!sheetReviewQueue.includes(sharedSheetKey(row)))chooseSheetQueue();
   const entry = documents.get(row.input.key);
@@ -3333,7 +3346,18 @@ ui['checks-open-setup'].addEventListener('click', () => setStep('template'));
 ui['next-verification'].addEventListener('click', () => setStep('verification'));
 ui['next-compare'].addEventListener('click', () => { previousSubmissionCompare.selectReference();setStep('compare'); });
 for (const id of ['template', 'verification', 'review', 'compare']) ui[`step-${id}`].addEventListener('click', () => setStep(id));
-ui['close-inspector'].addEventListener('click', () => setStep('review'));
+function navigateReview(view){
+  if(reviewBusy())return;
+  if(view==='sheet'){
+    if(step!=='sheet'&&results.some(sharedViewScope))setStep('sheet');
+    return;
+  }
+  if(step==='sheet')setStep('review');
+  if(step!=='review')return;
+  if(reviewControls.mode!==view&&reviewControls.mode!=='quick')resetQuickCheck();
+  reviewControls.setMode(view);
+}
+ui['close-inspector'].addEventListener('click', () => navigateReview(sheetReturnMode));
 
 function filteredDrawings() {
   const prefs = reviewControls.drawingFilterState();
@@ -3553,12 +3577,21 @@ ui['show-unassigned-layouts'].addEventListener('click',()=>{
   }
 });
 function drawRegister() {
-  if (step !== 'review') return;
+  if (!['review','sheet'].includes(step)) return;
   paintReviewerIdentity();
+  reviewControls.updateNavigation();
+  const visibleRows = results.filter(sharedViewScope);
+  const disconnectedCount = sharedActive() && (!sharedReview.canManage || sharedReview.onlyMine)
+    ? new Set(visibleRows.filter(row => !documents.has(row.input.key)).map(row => row.input.key)).size
+    : inputs.filter(input => !documents.has(input.key)).length;
+  ui['results-summary'].textContent = sharedActive() && !sharedReview.actor ? 'Choose your name to review the drawing set.' :
+    `${visibleRows.length} sheets · ${visibleRows.filter(isFlagged).length} with open checks` +
+    (disconnectedCount ? ` · ${disconnectedCount} PDFs to reconnect` : '');
+  if(step==='sheet'){ui['selected-checks'].hidden=true;return;}
   reviewControls.render();
+  drawSelectedDrawing();
   ui['review-package-label'].hidden = !rules.drawingPackages?.length && !results.some(row => row.packages?.length);
   ui['package-grouping-status'].hidden = !packageRunNeeded;
-  const visibleRows = results.filter(sharedViewScope);
   const unmatched=visibleRows.filter(row=>!row.template&&!row.error).length;
   ui['review-layout-attention'].hidden=sharedActive()||!unmatched;
   ui['review-layout-attention-title'].textContent=unmatched+' drawing'+(unmatched===1?' needs':'s need')+' a title block layout';
@@ -3568,12 +3601,6 @@ function drawRegister() {
   const lookalikes = progressRun ? [] : packageLookalikes(visibleRows);
   advisory.hidden = !lookalikes.length;
   if (lookalikes.length) advisory.textContent = `Review possible package lookalikes (${lookalikes.length})`;
-  const disconnectedCount = sharedActive() && (!sharedReview.canManage || sharedReview.onlyMine)
-    ? new Set(visibleRows.filter(row => !documents.has(row.input.key)).map(row => row.input.key)).size
-    : inputs.filter(input => !documents.has(input.key)).length;
-  ui['results-summary'].textContent = sharedActive() && !sharedReview.actor ? 'Choose your name to review the drawing set.' :
-    `${visibleRows.length} sheets · ${visibleRows.filter(isFlagged).length} with open checks` +
-    (disconnectedCount ? ` · ${disconnectedCount} PDFs to reconnect` : '');
   const readiness=currentReadiness();
   drawReadiness(readiness);
   drawReviewSignoff(results.filter(row=>sharedScope(row)&&reviewAvailable(row)),readiness);
@@ -3709,26 +3736,37 @@ function drawRegister() {
       (previousPack.ambiguous.size ? ` · ${previousPack.ambiguous.size} ambiguous drawing numbers` : '') +
       (disconnected ? ` · ${disconnected} PDFs to reconnect for the visual comparison` : '');
   }
-  const checks = ui['selected-checks'];
-  checks.hidden = !selectedRow;
-  checks.classList.toggle('check-warning', isFlagged(selectedRow ?? {}));
-  if (selectedRow) {
-    const row = selectedRow;
-    const open = button('Open sheet review', () => setStep('sheet'));
-    open.disabled = reviewBusy();
-    const actions = cell('div', '', 'actions');
-    actions.append(open);
-    const compare = comparisonButton(row);
-    if (compare) actions.append(compare);
-    for (const { id, label, colour } of row.template?.fields ?? []) {
-      if (!row.template.boxes[id]) continue;
-      const source = button(label, () => pickRow(row, id));
-      source.prepend(swatch(colour));
-      source.disabled = reviewBusy() || !documents.has(row.input.key);
-      actions.append(source);
-    }
-    checks.replaceChildren(actions);
+}
+
+function drawSelectedDrawing(){
+  const checks=ui['selected-checks'];
+  checks.hidden=step!=='review'||reviewControls.mode!=='drawings'||!selectedRow||!sharedViewScope(selectedRow)||!!currentCheck;
+  if(checks.hidden)return;
+  const row=selectedRow,qa=drawingQaStatus(row);
+  checks.classList.remove('check-warning');
+  const heading=cell('div','','selected-drawing-heading');
+  heading.append(cell('strong',valueOf(row,'number')||row.input.name),reviewBadge(cell('span','','review-badge'),qa.kind,qa.label));
+  const actions=cell('div','','actions');
+  const open=button('Open sheet review',()=>setStep('sheet'),{class:'primary'});
+  open.disabled=reviewBusy();
+  actions.append(open);
+  const compare=comparisonButton(row);
+  if(compare)actions.append(compare);
+  const fields=cell('div','','selected-drawing-fields');
+  for(const {id,label,colour} of row.template?.fields??[]){
+    if(!row.template.boxes[id])continue;
+    const qa=fieldReviewStatus(row,id,rules.drawingChecks);
+    const source=button(label+' · '+(valueOf(row,id)||'Unread'),()=>pickRow(row,id),{class:'selected-drawing-field'});
+    source.prepend(swatch(colour));
+    source.append(reviewBadge(cell('span','','review-badge'),qa.kind,qa.label));
+    source.disabled=reviewBusy()||!documents.has(row.input.key);
+    fields.append(source);
   }
+  const details=cell('details','','selected-drawing-details');
+  const expanded=checks.querySelector('details')?.open;
+  details.open=!!expanded;
+  details.append(cell('summary','Mapped fields & status'),fields);
+  checks.replaceChildren(heading,cell('p',valueOf(row,'title')||row.input.name,'hint'),actions,...(fields.childElementCount?[details]:[]));
 }
 
 for (const id of ['all', 'flagged', 'reviewed']) ui[`filter-${id}`].addEventListener('click', () => {
@@ -6219,6 +6257,23 @@ const decisionLabels = { return: 'Returned for review', approve: 'Approved', rej
 const queueKey = (row, issue) => JSON.stringify([row.input.key, row.number, issueKey(row, issue)]);
 const quickDrawingKey = row => JSON.stringify([row.input.key, row.number]);
 function resetQuickCheck() { currentCheck = undefined; quick = false; }
+function pauseQuickCheck(){
+  pausedQuickCheck=currentCheck?{rowKey:sharedSheetKey(currentCheck.row),key:currentCheck.key}:undefined;
+  resetQuickCheck();
+}
+function resumeQuickCheck(byIssue){
+  if(byIssue){
+    const entry=queueEntries().get(quickKeys[quickIndex]);
+    const decision=entry&&decisionFor(entry.row,entry.issue)?.outcome;
+    if(entry&&!['reject','approve','ignore'].includes(decision))openCheck(entry.row,entry.issue,true);
+    else if(quickIndex<quickKeys.length)moveReviewQueue(1);
+    else resetQuickCheck();
+  }else if(pausedQuickCheck&&selectedRow&&sharedSheetKey(selectedRow)===pausedQuickCheck.rowKey){
+    const issue=selectedRow.issues.find(item=>issueKey(selectedRow,item)===pausedQuickCheck.key);
+    if(issue&&!['reject','approve','ignore'].includes(decisionFor(selectedRow,issue)?.outcome))openCheck(selectedRow,issue);
+  }
+  pausedQuickCheck=undefined;
+}
 function quickDrawingEntries(rows = filteredDrawings()) {
   const severity = reviewControls.drawingFilterState().kinds.filter(kind=>kind==='warning' || kind==='blocking');
   return rows.map(original => {
@@ -6379,6 +6434,7 @@ const reviewControls = createReviewControls({
   getCurrentKey: currentReviewKey, keyFor: queueKey, open: openCheck,
   getDrawingStatus: () => filter, resetDrawingStatus: () => { filter = 'all'; }, getDrawingQa:drawingQaStatus,
   getQuickDrawings: quickDrawingEntries, openQuickDrawing, resetQuickCheck,
+  getStep:()=>step,navigateReview,pauseQuickCheck,resumeQuickCheck,
   getIssueQueuePosition: () => ({ index: quickIndex, length: quickKeys.length }),
   retry(entry) {
     ui['skipped-drawings'].open = true;
@@ -6633,7 +6689,7 @@ function drawCheckReview(keepDraft = false) {
   panel.classList.toggle('check-approved',resolved);
   panel.classList.toggle('check-rejected',rejected);
   const hiddenResolved = step==='review' && resolved && !reviewControls.showsIssue(queueKey(row, issue));
-  panel.hidden = !['review','sheet'].includes(step) || !issue || !sharedViewScope(row) || hiddenResolved;
+  panel.hidden = !['review','sheet'].includes(step) || step==='review'&&reviewControls.mode==='submission' || !issue || !sharedViewScope(row) || hiddenResolved;
   if(step==='sheet'&&row!==selectedRow)panel.hidden=true;
   if (panel.hidden) {
     if (hiddenResolved || !issue) {

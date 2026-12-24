@@ -15,12 +15,12 @@ const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', o
 export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy, getExportBusy = getBusy,
   getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, startQueue, moveQueue, repaint, message,
   isRowInScope = () => true, canDecide = () => true, includePackItems = () => true, getExportInfo = () => null,
-  getDrawingStatus = () => 'all', resetDrawingStatus = () => {}, getDrawingQa, getQuickDrawings, openQuickDrawing, resetQuickCheck, getIssueQueuePosition }) {
+  getDrawingStatus = () => 'all', resetDrawingStatus = () => {}, getDrawingQa, getQuickDrawings, openQuickDrawing, resetQuickCheck, getIssueQueuePosition, getStep, navigateReview, pauseQuickCheck, resumeQuickCheck }) {
   const filters = { ...defaults };
   const filterKinds = () => parseReviewKinds(filters.severity);
-  const kindLabels = {blocking:'Blocking', warning:'Warnings', skipped:'Skipped', pending:'Waiting for OCR / graphics', pass:'Passed'};
+  const kindLabels = {blocking:'Blocking', warning:'Warnings', rejected:'Rejected', skipped:'Skipped', pending:'Waiting for OCR / graphics', pass:'Passed'};
   const activeKinds = (view = mode) => filterKinds().filter(kind => view !== 'issues' || !['pending','pass'].includes(kind));
-  let mode = 'issues', group = null, issuePage = 0, drawingPage = 0, drawingSort = 'number', drawingGroup = '', batchPage = 0, draft = [], draftSnapshots = new Map();
+  let mode = 'issues', lastListMode = 'issues', group = null, issuePage = 0, drawingPage = 0, drawingSort = 'number', drawingGroup = '', batchPage = 0, draft = [], draftSnapshots = new Map();
   let hiddenColumns = new Set(), hiddenColumnKeys = new Set(), columnOrder = [];
   let lastEntries = [], shown = [], pageEntries = [], lastMeta = new Map(), dirty = true, groupPage = 0;
   const selection = new Set();
@@ -28,13 +28,17 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   const collapsedDrawings = new Set();
   let applyingBatch = false, deferredWarningCount = 0;
   let quickOrigin = 'issues', quickScopeText = '', drawingQueue = [], drawingIndex = -1;
-  let drawingQueueReady = false, quickFilters = [];
+  let drawingQueueReady = false, quickFilters = [], quickPaused = false;
+  const listSeverities = { issues:'', drawings:'' };
   const deferControl = ui['review-defer-warnings'];
   const quickButton = ui['quick-review'];
   const countLabel = (n, singular) => `${n} ${singular}${n === 1 ? '' : 's'}`;
+  function paintQuickTab(caption) {
+    quickButton.replaceChildren(cell('span','Quick review'),cell('small',caption));
+    quickButton.disabled = getBusy();
+  }
   function setQuickButton(count, description) {
-    quickButton.textContent = `Quick review · ${countLabel(count, description)}`;
-    quickButton.disabled = getBusy() || !count;
+    paintQuickTab(quickPaused ? 'Resume saved pass' : countLabel(count, description));
   }
   const issueChoices = (defer = byId('defer-warnings').checked) => {
     return quickReviewScope(shown, entry => selection.has(entryKey(entry)), item => isQuickReviewCandidate(item, defer), entryKey);
@@ -100,15 +104,11 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     document.addEventListener('pointerdown', event => { if (node.open && !node.contains(event.target)) node.open = false; });
     return node;
   };
-  menu('Export options', [ui['manage-exports'], ui['export-csv']]);
   menu('Export issues', [byId('export'), byId('export-failures')]);
   const bulk = byId('select-page').closest('.review-bulk');
   byId('coverage').after(bulk);
   menu('Selection actions', [byId('select-page'), byId('clear-selection'), byId('preview-bulk')], 'review-bulk-menu');
-  byId('issues-tab').textContent = 'Issues by drawing';
-  byId('drawings-tab').textContent = 'All drawings';
   byId('select-all').textContent = 'Select all matching issues';
-  quickButton.classList.add('review-quick-primary');
   const issueTable = byId('issue-rows').closest('table');
   issueTable.setAttribute('aria-label', 'Issues grouped by drawing');
   issueTable.tHead.rows[0].cells[1].textContent = 'Drawing / findings';
@@ -120,7 +120,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   const quickBannerTitle = cell('strong', 'Quick review is active');
   const quickBannerText = cell('p', '', 'hint');
   quickBanner.append(quickBannerTitle, quickBannerText);
-  quickButton.closest('nav').after(quickBanner);
+  byId('counts').before(quickBanner);
   const filterEmpty = cell('div', '', 'review-filter-empty');
   filterEmpty.id = 'review-filter-empty';
   filterEmpty.hidden = true;
@@ -142,6 +142,9 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
     filters.severity = parseReviewKinds(saved?.severity).join(',');
+    listSeverities.issues = parseReviewKinds(saved?.issueSeverity ?? saved?.severity).filter(kind=>!['pending','pass'].includes(kind)).join(',');
+    listSeverities.drawings = parseReviewKinds(saved?.drawingSeverity ?? saved?.severity).join(',');
+    filters.severity=listSeverities.issues;
     for (const id of ['state', 'group']) {
       if ([...byId(id).options].some(option => option.value === saved?.[id])) filters[id] = saved[id];
     }
@@ -159,7 +162,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   byId('drawing-group').value = drawingGroup;
   byId('search').value = filters.query;
   function persist() {
-    try { localStorage.setItem(storageKey, JSON.stringify({ ...filters, sort: drawingSort, drawingGroup, hiddenColumns: [...hiddenColumns], hiddenColumnKeys: [...hiddenColumnKeys], columnOrder })); }
+    try { localStorage.setItem(storageKey, JSON.stringify({ ...filters, issueSeverity:lastListMode==='issues'?filters.severity:listSeverities.issues, drawingSeverity:lastListMode==='drawings'?filters.severity:listSeverities.drawings, sort: drawingSort, drawingGroup, hiddenColumns: [...hiddenColumns], hiddenColumnKeys: [...hiddenColumnKeys], columnOrder })); }
     catch { /* Preferences are optional. */ }
   }
 
@@ -178,6 +181,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       info.search += ' ' + converted.map(entry => entry.search.slice(info.search.length)).join(' ');
       info.openCount = converted.filter(unresolved).length;
       info.severities = new Set(converted.filter(unresolved).map(item => item.severity));
+      if(converted.some(item=>item.state==='reject'))info.severities.add('rejected');
       const qa = getDrawingQa?.(row);
       info.qa = qa;
       if (qa?.kind === 'blocking') info.severities.add('blocking');
@@ -239,9 +243,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     byId('preview-bulk').disabled = getBusy() || Boolean(candidate);
     const scope = issueChoices();
     const groups = groupIssuesByDrawing(scope.items);
-    quickButton.textContent = `Quick review · ${countLabel(groups.length, 'drawing')} / ${countLabel(scope.items.length, 'issue')}`;
-    quickButton.title = scope.selected ? 'Review selected issues only' : 'Review the current filtered issues';
-    quickButton.disabled = getBusy() || !scope.items.length;
+    paintQuickTab(quickPaused?'Resume saved pass':`${countLabel(groups.length, 'drawing')} / ${countLabel(scope.items.length, 'issue')}`);
+    quickButton.title = quickPaused?'Resume the same pass and position':scope.selected ? 'Review selected issues only' : 'Review the current filtered issues';
     // Update aggregate selection and child checkboxes without rebuilding the list.
     for (const input of byId('issue-rows').querySelectorAll('input[data-issue-key]')) input.checked = selection.has(input.dataset.issueKey);
     for (const input of byId('issue-rows').querySelectorAll('input[data-drawing-key]')) {
@@ -447,18 +450,22 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     updateFacets();
     updatePackageFacet();
     const attention = lastEntries.filter(unresolved);
-    const severityCounts = { blocking: 0, warning: 0, skipped: 0, pending: 0, pass: 0 };
-    const view = mode === 'quick' ? quickOrigin : mode;
+    const severityCounts = { blocking: 0, warning: 0, rejected:0, skipped: 0, pending: 0, pass: 0 };
+    const view = mode === 'quick' ? quickOrigin : mode === 'submission' ? lastListMode : mode;
+    if (mode === 'submission') {updateVisibility();paintQuickTab(quickPaused?'Resume saved pass':'Open review queue');return;}
     if (view === 'drawings') {
       for (const info of lastMeta.values()) for (const severity of info.severities) severityCounts[severity]++;
     } else {
-      for (const entry of attention) severityCounts[entry.severity]++;
+      for (const entry of attention) {severityCounts[entry.severity]++;if(entry.state==='reject')severityCounts.rejected++;}
     }
     const affectedGroups = view === 'issues' ? groupIssuesByDrawing(attention) : [];
     const affectedCounts = Object.create(null);
-    for (const item of affectedGroups) for (const kind of Object.keys(item.counts)) affectedCounts[kind] = (affectedCounts[kind] || 0) + 1;
+    for (const item of affectedGroups){
+      for(const kind of Object.keys(item.counts))affectedCounts[kind]=(affectedCounts[kind]||0)+1;
+      if(item.entries.some(entry=>entry.state==='reject'))affectedCounts.rejected=(affectedCounts.rejected||0)+1;
+    }
     const active = activeKinds(view);
-    const kinds = ['', 'blocking', 'warning', 'skipped', ...(view === 'drawings' ? ['pending','pass'] : [])];
+    const kinds = ['', 'blocking', 'warning', 'rejected', 'skipped', ...(view === 'drawings' ? ['pending','pass'] : [])];
     const summaryButtons = kinds.map(kind => {
       const text = kind ? kindLabels[kind] : view === 'drawings' ? 'All drawings' : 'All severities';
       const selected = kind ? active.includes(kind) : !active.length;
@@ -478,6 +485,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
         control.setAttribute('aria-label', `${text}, ${grouped} affected drawings or skipped files, ${count} findings`);
       }
       control.dataset.kind = kind || 'all';
+      if(kind==='rejected')control.title='Only explicit reviewer rejections. These still count as Blocking until corrected or reviewed.';
       return control;
     });
     byId('counts').replaceChildren(...summaryButtons);
@@ -501,35 +509,54 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
         !byDrawing && position.index < position.length ? 'Use Skip to next issue to continue.' : 'This pass has ended. Return to the list to start another.';
       byId('quick-note').textContent = `${quickScopeText}. ${queueNote}` + (deferredWarningCount && !byDrawing ?
         ` ${countLabel(deferredWarningCount, 'open warning')} left in Issues for later.` : '');
-      byId('quick-back').textContent = byDrawing ? 'Back to Drawings' : 'Back to Issues';
+      byId('quick-back').textContent = byDrawing ? 'End pass · Back to Drawings' : 'End pass · Back to Issues';
       byId('quick-prev').textContent = byDrawing ? 'Previous drawing' : 'Previous issue';
       byId('quick-next').textContent = byDrawing ? 'Next drawing' : 'Skip to next issue';
       byId('quick-prev').disabled = getBusy() || (byDrawing ? drawingIndex <= 0 : position.index <= 0);
       byId('quick-next').disabled = getBusy() || (byDrawing ? drawingIndex >= drawingQueue.length : position.index >= position.length);
-      quickButton.textContent = '✓ Quick review active · Exit';
-      quickButton.disabled = false;
-      quickBannerText.textContent = `${quickScopeText}. The queue is fixed; exit Quick review to change filters or selections.`;
+      paintQuickTab('Pass active');
+      quickBannerText.textContent = `${quickScopeText}. The queue is fixed. Switch tabs to pause this pass, or end the pass to start a new one.`;
     }
+  }
+  function updateNavigation() {
+    const sheet=getStep()==='sheet';
+    const current=sheet?'sheet':mode;
+    for(const [id,tab] of [['issues','review-issues-tab'],['drawings','review-drawings-tab'],['quick','quick-review'],['sheet','review-sheet-tab'],['submission','review-submission-tab']]){
+      ui[tab].setAttribute('aria-pressed',String(id===current));
+      if(id===current)ui[tab].setAttribute('aria-current','page');else ui[tab].removeAttribute('aria-current');
+      ui[tab].disabled=getBusy()||(id==='sheet'&&!getResults().some(isRowInScope));
+    }
+    ui.workspace.dataset.reviewMode=current;
   }
   function updateVisibility() {
-    for (const [id, tab] of [['issues','issues-tab'], ['drawings','drawings-tab'], ['quick','quick-review']]) {
-      const control = tab === 'quick-review' ? ui[tab] : byId(tab);
-      control.setAttribute('aria-pressed', String(id === mode));
-      byId(`${id}-pane`).hidden = mode !== id;
-    }
-    const isQuick = mode === 'quick';
-    const view = isQuick ? quickOrigin : mode;
-    for (const id of ['group', 'state']) byId(`${id}-label`).hidden = view === 'drawings';
-    for (const control of filterTools.querySelectorAll('input, select, button')) control.disabled = isQuick;
-    deferControl.disabled = isQuick;
-    quickBanner.hidden = !isQuick;
-    ui.workspace.dataset.reviewMode = mode;
+    updateNavigation();
+    for (const id of ['issues','drawings','quick','submission']) byId(`${id}-pane`).hidden=mode!==id;
+    const isQuick=mode==='quick';
+    byId('list-tools').hidden=mode==='submission';
+    byId('list-title').textContent=mode==='drawings'?'Drawing register':isQuick?'Review queue':'Issues by drawing';
+    const view=isQuick?quickOrigin:mode;
+    for (const id of ['group','state']) byId(`${id}-label`).hidden=view==='drawings';
+    for (const control of filterTools.querySelectorAll('input, select, button')) control.disabled=isQuick;
+    deferControl.disabled=isQuick;
+    quickBanner.hidden=!isQuick;
   }
-  function setMode(next) {
-    if (mode === 'quick' && next !== mode) resetQuickCheck();
-    if (next === 'issues') filters.severity = activeKinds(next).join(',');
-    mode = next;
-    repaint();
+  function rememberListSeverity(){
+    if(['drawings','issues'].includes(mode)) listSeverities[mode]=filters.severity;
+  }
+  function setMode(next,{paint=true}={}) {
+    if(next==='quick'){openQuickReview();return;}
+    if(mode==='quick'&&next!==mode){pauseQuickCheck();quickPaused=true;}
+    rememberListSeverity();
+    if(['drawings','issues'].includes(next)){
+      lastListMode=next;
+      filters.severity=listSeverities[next];
+    }
+    mode=next;
+    if(paint)repaint();
+  }
+  function pauseForSheet(){
+    if(mode==='quick')setMode(quickOrigin,{paint:false});
+    updateNavigation();
   }
   function drawingFilterState() { return { ...filters, kinds: filterKinds(), sort: drawingSort, drawingGroup, meta: lastMeta }; }
   function columnLayout(columns) {
@@ -604,45 +631,60 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     resetPages(); persist(); repaint();
   }
   byId('clear').addEventListener('click', clearFilters);
-  byId('issues-tab').addEventListener('click', () => setMode('issues'));
-  byId('drawings-tab').addEventListener('click', () => setMode('drawings'));
+  byId('issues-tab').addEventListener('click', () => navigateReview('issues'));
+  byId('drawings-tab').addEventListener('click', () => navigateReview('drawings'));
+  byId('sheet-tab').addEventListener('click', () => navigateReview('sheet'));
+  byId('submission-tab').addEventListener('click', () => navigateReview('submission'));
   byId('defer-warnings').addEventListener('change', () => repaint());
-  quickButton.addEventListener('click', () => {
-    if (mode === 'quick') { exitQuickReview(); return; }
-    if (getBusy()) return;
-    quickOrigin = mode;
-    quickFilters = activeFilters();
-    if (mode === 'issues' && group !== null) {
-      const groupName = byId('groups').querySelector('[aria-pressed="true"]')?.textContent
-        .replace(/ · \d+$/, '');
-      if (groupName) quickFilters.push(['issueGroup', groupName]);
+  quickButton.addEventListener('click',()=>navigateReview('quick'));
+  function openQuickReview() {
+    if(mode==='quick'||getBusy())return;
+    rememberListSeverity();
+    if(quickPaused){
+      mode='quick';
+      quickPaused=false;
+      if(quickOrigin==='drawings'){
+        const item=drawingQueue[drawingIndex];
+        if(drawingQueueReady&&item){
+          if(!openQuickDrawing(item))changeQuickDrawing(1);
+          else resumeQuickCheck(false);
+        }
+      }else resumeQuickCheck(true);
+      repaint();return;
     }
-    deferredWarningCount = 0;
-    if (mode === 'drawings') {
-      const scope = quickReviewScope(getQuickDrawings(), item => item.selected, item => item.available, item => item.key);
-      if (!scope.items.length) return;
-      drawingQueue = scope.items;
-      drawingIndex = -1;
-      quickScopeText = countLabel(drawingQueue.length, scope.selected ? 'selected drawing' : 'filtered drawing');
-      mode = 'quick';
-      changeQuickDrawing(1);
-    } else {
-      const scope = issueChoices();
-      if (!scope.items.length) return;
-      deferredWarningCount = issueChoices(false).items.length - scope.items.length;
-      quickScopeText = `${countLabel(groupIssuesByDrawing(scope.items).length, 'drawing')} · ${countLabel(scope.items.length, scope.selected ? 'selected issue' : 'filtered issue')}`;
-      mode = 'quick';
-      startQueue(scope.items.map(entryKey));
+    if(!['drawings','issues'].includes(mode))setMode(lastListMode);
+    quickOrigin=mode;
+    quickFilters=activeFilters();
+    if(mode==='issues'&&group!==null){
+      const groupName=byId('groups').querySelector('[aria-pressed="true"]')?.textContent.replace(/ · \d+$/, '');
+      if(groupName)quickFilters.push(['issueGroup',groupName]);
+    }
+    deferredWarningCount=0;
+    if(mode==='drawings'){
+      const scope=quickReviewScope(getQuickDrawings(),item=>item.selected,item=>item.available,item=>item.key);
+      drawingQueue=scope.items;drawingIndex=-1;drawingQueueReady=false;
+      quickScopeText=countLabel(drawingQueue.length,scope.selected?'selected drawing':'filtered drawing');
+      mode='quick';changeQuickDrawing(1);
+    }else{
+      const scope=issueChoices();
+      deferredWarningCount=issueChoices(false).items.length-scope.items.length;
+      quickScopeText=`${countLabel(groupIssuesByDrawing(scope.items).length,'drawing')} · ${countLabel(scope.items.length,scope.selected?'selected issue':'filtered issue')}`;
+      mode='quick';startQueue(scope.items.map(entryKey));
     }
     repaint();
-    byId('quick-note').tabIndex = -1;
-    byId('quick-note').focus({ preventScroll: true });
-  });
-  function exitQuickReview() {
-    setMode(quickOrigin);
-    (quickButton.disabled ? byId(quickOrigin + '-tab') : quickButton).focus();
+    byId('quick-note').tabIndex=-1;
+    byId('quick-note').focus({preventScroll:true});
   }
-  byId('quick-back').addEventListener('click', exitQuickReview);
+  function exitQuickReview(){
+    resetQuickCheck();
+    quickPaused=false;
+    mode=quickOrigin;
+    filters.severity=listSeverities[quickOrigin];
+    lastListMode=quickOrigin;
+    drawingQueue=[];drawingIndex=-1;drawingQueueReady=false;
+    repaint();byId(quickOrigin+'-tab').focus();
+  }
+  byId('quick-back').addEventListener('click',exitQuickReview);
   byId('quick-prev').addEventListener('click', () => quickOrigin === 'drawings' ? changeQuickDrawing(-1) : moveQueue(-1));
   byId('quick-next').addEventListener('click', () => quickOrigin === 'drawings' ? changeQuickDrawing(1) : moveQueue(1));
   byId('issue-prev').addEventListener('click', () => { issuePage--; renderInbox(); });
@@ -745,6 +787,6 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   function showsIssue(key) {
     return mode === 'issues' && shown.some(entry => entry.row && entryKey(entry) === key);
   }
-  return { render, updateDrawingQuick, previewSimilar, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnLayout, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { expandedDrawings.clear(); collapsedDrawings.clear(); mode = 'issues'; drawingQueue = []; drawingIndex = -1; drawingQueueReady = false; resetPages(); } };
+  return { render, updateNavigation, pauseForSheet, updateDrawingQuick, previewSimilar, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnLayout, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { expandedDrawings.clear(); collapsedDrawings.clear(); rememberListSeverity(); mode = lastListMode = 'issues'; filters.severity=listSeverities.issues; drawingQueue = []; drawingIndex = -1; drawingQueueReady = false;quickPaused=false;resetQuickCheck();resetPages(); } };
 }
 

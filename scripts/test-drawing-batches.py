@@ -71,7 +71,7 @@ def test(browser,stop=False,hold_first=False):
  expect(page.locator('#export-csv')).to_be_disabled()
  expect(page.locator('#step-compare')).to_be_disabled()
  expect(page.locator('#readiness-title')).to_contain_text('outstanding')
- page.get_by_role('button',name='All drawings',exact=True).click()
+ page.locator('#review-drawings-tab').click()
  row=page.locator('#result-rows tr').filter(has_text='A-1002')
  expect(row).to_have_count(1)
  row.get_by_role('checkbox',name='Select A-1002 page 1').check()
