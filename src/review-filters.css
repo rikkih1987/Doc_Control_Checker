@@ -513,3 +513,28 @@
 .review-workspace-tabs .review-personal-scope button{display:inline-block;border:1px solid #9ec0dd;border-radius:.3rem;background:white;color:#174c7a;padding:.24rem .5rem;font-size:.75rem;font-weight:650}
 #shared-review-tools:has(.shared-review-bar):has([data-sync=error]){border-left-color:#b63d4b;background:#fff4f5}
 #shared-review-tools:has(.shared-review-bar):has([data-sync=pending]){border-left-color:#3374aa;background:#f1f6fb}
+
+/* Mixed labels, dropdowns and actions share the same control baseline. Keep
+   labels above fields without vertically centring buttons on the entire label. */
+#shared-review-tools .shared-review-bar{align-items:flex-end}
+#shared-review-tools .shared-review-bar>label{display:grid;gap:.18rem;margin:0}
+#shared-review-tools .shared-review-bar>label>select,
+#shared-review-tools .shared-review-bar>button,
+#shared-review-tools .shared-review-bar>.review-action-menu>summary,
+.review-tools>button,.review-tools>label>input,.review-tools>label>select,
+.review-tools>.review-more-filters>summary,
+.team-assignment-filters>button,.team-assignment-filters>label>input,.team-assignment-filters>label>select,
+.team-assignment-actions button,.team-assignment-actions select {
+  box-sizing:border-box;min-height:2.15rem;font-size:.8rem;line-height:1.2;
+}
+#shared-review-tools .shared-review-bar>button,
+#shared-review-tools .shared-review-bar>.review-action-menu>summary,
+.review-tools>button,.review-tools>.review-more-filters>summary {
+  padding:.43rem .58rem;
+}
+#shared-review-tools .shared-review-bar>.shared-review-scope,
+#shared-review-tools .shared-review-bar>.shared-review-scope-count {
+  display:inline-flex;align-items:center;min-height:2.15rem;box-sizing:border-box;
+}
+#shared-review-tools .shared-review-bar input,
+#shared-review-tools .shared-review-bar select {margin:0}

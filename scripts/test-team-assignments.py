@@ -64,7 +64,7 @@ init="""(() => {
 profile['rules']['referenceComparisonMode']='optional'
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('DCW_CHROMIUM'),args=['--no-sandbox','--disable-dev-shm-usage'])
-    ctx=browser.new_context(accept_downloads=True)
+    ctx=browser.new_context(accept_downloads=True,viewport={'width':1500,'height':1000})
     ctx.expose_binding('fs',io_fs);ctx.add_init_script(init)
     def app():
         page=ctx.new_page()
@@ -91,6 +91,12 @@ with sync_playwright() as p:
     controls.get_by_role('combobox',name='Publishing as').select_option(label='Alex Morgan')
     page.get_by_role('button',name='Choose folder & publish').click()
     expect(controls.get_by_text('Shared review · All drawings')).to_be_visible()
+    dropdown=controls.get_by_role('combobox',name='Reviewing as')
+    refresh=controls.get_by_role('button',name='Refresh now')
+    menu=controls.locator('.shared-review-menu summary')
+    boxes=[control.bounding_box() for control in (dropdown,refresh,menu)]
+    assert all(abs(box['height']-boxes[0]['height'])<=2 for box in boxes),boxes
+    assert all(abs(box['y']+box['height']-boxes[0]['y']-boxes[0]['height'])<=2 for box in boxes),boxes
     expect(controls.locator('.shared-review-scope-count')).to_have_text('Viewing all 4 drawings')
     expect(controls.locator('.shared-assignments')).to_have_count(0)
     page.locator('#review-team-tab').click()

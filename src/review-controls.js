@@ -3,6 +3,7 @@ import './review-filters.css';
 import { groupIssuesByDrawing } from './review-drawing-groups.js';
 import { batchReviewSnapshot, bulkReviewProblem, allOpenWarnings, compareReviewText, equivalentReviewIssues, quickReviewScope, parseReviewKinds, toggleReviewKind, filterReviewIssues, isQuickReviewCandidate, deferredForLayout, qaFailureType, reviewGroups, reviewIssue, reviewPackageLabel, reviewPackageValue, reviewPageSize, reviewUnpackaged, sheetReviewMeta } from './review-workbench.js';
 import { valueOf } from './checks.js';
+import {uncertainReading} from './ocr-review.js';
 import { addCoverageColumns } from './register-files.js';
 import { download, toCsv } from './templates.js';
 
@@ -67,6 +68,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   filterSummary.setAttribute('role', 'status');
   const filterChips = cell('div', '', 'review-filter-chips');
   const clearFilterBar = button('Clear filters', () => {
+    if(mode==='quick'){exitQuickReview();return;}
     clearFilters();
     byId('search').focus();
   }, { class: 'review-filter-clear' });
@@ -286,8 +288,9 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       byId(id === 'query' ? 'search' : id)?.closest('label')?.classList.toggle('review-filter-active', active.has(id) || id === 'severity' && entries.some(([key])=>key.startsWith('kind:')));
     }
     filterBar.hidden = !isQuick && !entries.length && !total;
-    filterTitle.textContent = isQuick ? 'Queue filters (locked)' : entries.length ? 'Active filters' : 'No active filters';
-    clearFilterBar.hidden = isQuick || !entries.length;
+    filterTitle.textContent = isQuick ? 'Reviewing filtered list' : entries.length ? 'Active filters' : 'No active filters';
+    clearFilterBar.hidden = !isQuick && !entries.length;
+    clearFilterBar.textContent=isQuick?'Change filters':'Clear filters';
     filterEmpty.hidden = mode === 'quick' || Boolean(matching) || !entries.length || !total || getBusy();
     if (!filterEmpty.hidden) {
       emptyHeading.textContent = unit.startsWith('issue') ? 'No issues match these filters' : 'No drawings match these filters';
@@ -519,7 +522,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       byId('quick-layout-note').textContent=deferredLayoutCount
         ? `${countLabel(deferredLayoutCount,'dependent check')} need a known title block. Assign the layout first; checks are retained in the register and will be recalculated.`:'';
       paintQuickTab(active?'Pass active':'Pass ended');
-      quickBannerText.textContent = `${quickScopeText}. The queue is fixed. Switch tabs to pause this pass, or end the pass to start a new one.`;
+      quickBannerText.textContent = `${quickScopeText}. Change filters to start a different pass. Switch tabs to pause this one.`;
     }
   }
   function updateNavigation() {
@@ -730,7 +733,8 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
       message('The selected checks do not have unique review identities. Review them individually.');
       return;
     }
-    byId('bulk-summary').textContent = `${draft.length} issues on ${new Set(draft.map(entry => entry.row)).size} sheets · ${scope}. Approving an issue does not mark the drawing reviewed or make the drawing set ready. ${allOpenWarnings(draft)?'Open warnings may be ignored, approved or rejected. Ignoring is recorded separately; it does not verify an unread field.':''}`;
+    const unverifiedWarnings=draft.filter(entry=>entry.severity==='warning'&&uncertainReading(entry.row,entry.issue.field)).length;
+    byId('bulk-summary').textContent = `${draft.length} issues on ${new Set(draft.map(entry => entry.row)).size} sheets · ${scope}. Approving an issue does not mark the drawing reviewed or make the drawing set ready. ${allOpenWarnings(draft)?'Open warnings may be ignored, approved or rejected. Accepting a reading conflict records an exception, not a verified value.':''}${unverifiedWarnings?' '+countLabel(unverifiedWarnings,'unverified warning')+' will retain their original readings and the reason.':''}`;
     batchPage = 0; drawBatchPage();
     byId('bulk-reason').value = '';
     byId('bulk-outcome').value = '';
@@ -829,6 +833,6 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   function showsIssue(key) {
     return mode === 'issues' && shown.some(entry => entry.row && entryKey(entry) === key);
   }
-  return { render, updateNavigation, pauseForSheet, updateDrawingQuick, previewSimilar, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnLayout, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { expandedDrawings.clear(); collapsedDrawings.clear(); rememberListSeverity(); mode = lastListMode = 'issues'; filters.severity=listSeverities.issues; drawingQueue = []; drawingIndex = -1; drawingQueueReady = false;quickPaused=false;resetQuickCheck();resetPages(); } };
+  return { render, updateNavigation, pauseForSheet, updateDrawingQuick, currentQuickDrawing:()=>quickOrigin==='drawings'?drawingQueue[drawingIndex]:null, nextQuickDrawing:()=>changeQuickDrawing(1), previewSimilar, drawingSlice, drawingFilterState, showDrawingFilterResults, drawingEmptyMessage, columnLayout, showsIssue, get mode() { return mode; }, setMode, resetPages, invalidate() { dirty = true; }, resetSession() { expandedDrawings.clear(); collapsedDrawings.clear(); rememberListSeverity(); mode = lastListMode = 'issues'; filters.severity=listSeverities.issues; drawingQueue = []; drawingIndex = -1; drawingQueueReady = false;quickPaused=false;resetQuickCheck();resetPages(); } };
 }
 

@@ -40,7 +40,10 @@ export function fieldReviewStatus(row,id,checks=[]) {
   if(open.some(issue=>issue.blocking!==false))return {kind:'blocking',label:'Blocking'};
   if(open.length)return {kind:'warning',label:'Warning'};
   if(row.pendingOcr?.includes(id)||applicable.some(({check})=>drawingCheckReadState(check,row)?.pending))return {kind:'pending',label:'Waiting'};
-  if(uncertainReading(row,id))return {kind:'warning',label:'Verify reading'};
+  if(uncertainReading(row,id)){
+    if(issues.length&&issues.every(issue=>issue.blocking===false&&accepted(issue,row)))return {kind:'warning',label:'Accepted warning · unverified'};
+    return {kind:'warning',label:'Verify reading'};
+  }
   if(row.error||!Array.isArray(row.issues)||applicable.some(({check,index})=>reviewCheckBlocker(check,row,index)))
     return {kind:'neutral',label:'Not checked'};
   if(issues.length)return exceptionStatus(issues,row);
@@ -57,7 +60,7 @@ export function drawingReviewStatus(row,checks=[]) {
   if(blocked.length)return {kind:'blocking',label:'Blocking',finding:blocked[0].group,pending};
   if(open.length)return {kind:'warning',label:'Warning',finding:open[0].group,pending};
   if(pending)return {kind:'pending',label:pendingReadingLabel(row),pending};
-  const conflict=(row.issues??[]).find(issue=>uncertainReading(row,issue.field));
+  const conflict=(row.issues??[]).find(issue=>uncertainReading(row,issue.field)&&!(issue.blocking===false&&accepted(issue,row)));
   if(conflict)return {kind:'warning',label:'Verify reading',finding:conflict.group,pending:false};
   if(!row.template||!checks.length||!Array.isArray(row.issues)||
     checks.some((check,index)=>check.kind!=='revisionSequence'&&reviewCheckBlocker(check,row,index)))

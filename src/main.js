@@ -6531,23 +6531,27 @@ function openManualOcrVerification(row,id,allowAlreadyRead=false) {
   const source=el('p',row.input.name+' · Page '+row.number,'hint');
   const previous=el('input');previous.maxLength=120;
   previous.value=row.history?.previousRevision??'';
-  const save=action('Verify value',async()=>{
+  const inQuick=step==='review'&&reviewControls.mode==='quick';
+  const queueWasIssue=quick;
+  let saving=false;
+  async function commit(advance) {
+    if(saving)return;
     if (!cropReady || !results.includes(row) || !sharedWriteAllowed(row) || !documents.has(row.input.key) || row.template?.boxes?.[id]!==box) {
       status.textContent='The drawing or mapping changed. Close this dialog and reopen the current field.';
       return;
     }
+    saving=true;save.disabled=true;if(stay)stay.disabled=true;
+    let succeeded=false;
     try {
       if(sharedActive()){
         if(!canVerifyWaitingOcr(row,id,allowAlreadyRead))throw new Error('The reading was already changed. Reopen the current field.');
         const checked=blank.checked?'':value.value.trim();
         if(!checked&&!blank.checked)throw new Error('Enter the value or explicitly confirm the field is blank.');
         if(id==='sheetSize'&&!/^A[0-6]$/i.test(checked))throw new Error('Enter the printed size (A0–A6).');
-        save.disabled=true;
         const ok=await sharedReview.write({kind:'correction',sheetKey:sharedSheetKey(row),issueKey:`field:${id}`,
           correction:{field:id,value:checked,verify:true,...(id==='history'?{previousRevision:previous.value}:{})}});
-        save.disabled=false;
-        if(!ok)return;
-        dialog.close();refresh();message(label+' manually verified in the shared review. Drawing checks recalculated.');
+        if(!ok){status.textContent=sharedReview.lastError||'Could not save verification. Try again.';return;}
+        succeeded=true;refresh();message(label+' manually verified in the shared review. Drawing checks recalculated.');
       }else{
         if(!selectedReviewer()){
           if(rosterDraft.members.length)localReviewer.select(reviewer.value,rosterDraft);
@@ -6559,14 +6563,23 @@ function openManualOcrVerification(row,id,allowAlreadyRead=false) {
           actor,at:new Date().toISOString(),previousRevision:previous.value},{allowAlreadyRead:true});
         paintReviewerIdentity();
         if (!rowAwaitingOcr(row)) progressRun?.manualOcrComplete?.(row);
-        dialog.close();
-        refresh();
+        succeeded=true;refresh();
         message(`${label} manually verified by ${record.actor}. Drawing checks recalculated.`);
       }
     } catch(error) { status.textContent=error.message; }
-  },'primary');
+    finally {
+      saving=false;save.disabled=!cropReady;if(stay)stay.disabled=!cropReady;
+      if(succeeded){
+        if(advance&&inQuick)dialog.addEventListener('close',()=>continueAfterQuickVerification(row,id,queueWasIssue),{once:true});
+        dialog.close();
+      }
+    }
+  }
+  const save=action(inQuick?'Verify & next':'Verify value',()=>void commit(inQuick),'primary');
+  const stay=inQuick?action('Verify & stay',()=>void commit(false)):null;
   let cropReady=false,render;
-  save.disabled=true;
+  save.disabled=true;if(stay)stay.disabled=true;
+  value.addEventListener('keydown',event=>{if(event.key==='Enter'&&cropReady&&!saving){event.preventDefault();save.click();}});
   blank.addEventListener('change',()=>{value.disabled=blank.checked;});
   body.append(source);
   const conflict=readingConflictText(mappedReading(row,id));
@@ -6576,8 +6589,8 @@ function openManualOcrVerification(row,id,allowAlreadyRead=false) {
   if (id==='history') body.append(field('Previous printed revision (optional)',previous));
   if(chosen)body.append(el('p','Verified by: '+chosen,'hint'));
   else if(!sharedActive())body.append(field('Verified by (your name)',reviewer));
-  footer.append(action('Cancel',()=>dialog.close()),save);
-  dialog.addEventListener('cancel',event=>{event.preventDefault();dialog.close();});
+  footer.append(action('Cancel',()=>{if(!saving)dialog.close();}),...(stay?[stay]:[]),save);
+  dialog.addEventListener('cancel',event=>{event.preventDefault();if(!saving)dialog.close();});
   dialog.addEventListener('close',()=>render?.cancel(),{once:true});
   show();
   status.textContent='Opening the mapped PDF area…';
@@ -6590,7 +6603,7 @@ function openManualOcrVerification(row,id,allowAlreadyRead=false) {
       render=renderRegionPreview(page,canvas,box,1200);
       await render.promise;
       if(!dialog.open) return;
-      cropReady=true;canvas.hidden=false;save.disabled=false;status.textContent='';
+      cropReady=true;canvas.hidden=false;save.disabled=false;if(stay)stay.disabled=false;status.textContent='';
       value.focus();
     } catch {
       if(dialog.open) status.textContent='Could not show the mapped PDF area. Reconnect the original PDF and try again.';
@@ -6640,7 +6653,7 @@ function quickDrawingEntries(rows = filteredDrawings()) {
       return row && sharedViewScope(row) ? row : null;
     };
     return { key, selected: bulkSelection.has(original), available: documents.has(original.input.key) && !original.error,
-      getRow, render: defer => quickDrawingCard(getRow(), severity, defer) };
+      getRow, checks:defer=>quickDrawingChecks(getRow(),severity,defer), render: defer => quickDrawingCard(getRow(), severity, defer) };
   });
 }
 function openQuickDrawing(item) {
@@ -6648,8 +6661,27 @@ function openQuickDrawing(item) {
   if (!row || row.error || !documents.has(row.input.key)) return false;
   resetQuickCheck();
   pickRow(row);
-  drawCheckReview();
+  const first=item.checks(ui['review-defer-warnings'].checked)[0];
+  if(first)openCheck(row,first);
+  else drawCheckReview();
   return true;
+}
+function quickDrawingChecks(row,severity,deferWarnings){
+  return row?openIssues(row).filter(issue=>{
+    const kind=issue.blocking===false?'warning':'blocking';
+    return (!severity.length||severity.includes(kind))&&isQuickReviewCandidate({row,issue,severity:kind,state:decisionFor(row,issue)?.outcome??'open'},deferWarnings);
+  }):[];
+}
+function continueAfterQuickVerification(row,id,wasIssueQueue){
+  if(step!=='review'||reviewControls.mode!=='quick'||!results.includes(row)||!sharedViewScope(row))return;
+  // A verified reading can reveal a genuine QA failure. Keep it on screen;
+  // never automatically approve a rule exception or mark a whole sheet reviewed.
+  const remaining=openIssues(row).find(issue=>issue.field===id);
+  if(remaining){openCheck(row,remaining,wasIssueQueue);return;}
+  if(wasIssueQueue){moveReviewQueue(1);return;}
+  const next=reviewControls.currentQuickDrawing()?.checks(ui['review-defer-warnings'].checked)[0];
+  if(next){openCheck(row,next);return;}
+  reviewControls.nextQuickDrawing();
 }
 function quickDrawingCard(row, severity, deferWarnings) {
   if (!row) return null;
@@ -6662,10 +6694,7 @@ function quickDrawingCard(row, severity, deferWarnings) {
     card.append(cell('p','Assign the title block layout before reviewing extracted fields. The dependent checks remain unresolved.','check-mapping-note'));
     if(connected&&!sharedActive())card.append(button('Assign layout in sheet review',()=>setStep('sheet'),{class:'primary'}));
   }
-  const checks = issues.filter(issue => {
-    const kind = issue.blocking === false ? 'warning' : 'blocking';
-    return (!severity.length || severity.includes(kind)) && isQuickReviewCandidate({ row, issue, severity: kind, state: decisionFor(row, issue)?.outcome ?? 'open' }, deferWarnings);
-  });
+  const checks = quickDrawingChecks(row,severity,deferWarnings);
   if (checks.length) {
     const list = cell('ul', '', 'inspection-checks');
     for (const issue of checks) {
@@ -6683,12 +6712,13 @@ function quickDrawingCard(row, severity, deferWarnings) {
     if (verify) { verify.textContent=`Verify manually: ${verificationFieldLabel(row,id)}`; card.append(verify); }
   }
   if (!connected) card.append(cell('p', 'Reconnect or re-extract the PDF before reviewing it.', 'hint'));
-  const confirm = button('Mark drawing reviewed', async () => {
+  const confirm = button('Mark reviewed & next', async () => {
     if (reviewBusy() || !results.includes(row) || !sharedScope(row) || !sharedWriteAllowed(row) ||
       !documents.has(row.input.key) || row.error || rowAwaitingOcr(row) || row.confirmed || !row.template || openIssues(row).length) return;
     if (sharedActive()) { if (!(await sharedReview.write(sharedConfirmation(row, true)))) return; }
     else {if(!requireReviewer())return;row.confirmed = { at: new Date().toISOString(), issueKey: row.issueKey,actor:selectedReviewer() };}
     refresh();
+    if(reviewControls.mode==='quick')reviewControls.nextQuickDrawing();
   }, { class: 'selection-action' });
   confirm.hidden = !!row.confirmed;
   confirm.disabled = reviewBusy() || !connected || rowAwaitingOcr(row) || !!issues.length || !row.template || !sharedWriteAllowed(row);
@@ -6740,6 +6770,11 @@ function openCheck(row, issue, inQueue = false) {
   currentCheck = { row, key: issueKey(row, issue) };
   pickRow(row, issue.field || (issue.group?.startsWith('Matching text ·') ? undefined : 'titleBlock'));
   drawCheckReview();
+  if(step==='review'&&reviewControls.mode==='quick'&&uncertainReading(row,issue.field)&&canVerifyWaitingOcr(row,issue.field)){
+    queueMicrotask(()=>{
+      if(step==='review'&&reviewControls.mode==='quick'&&currentCheck?.row===row&&currentCheck.key===issueKey(row,issue)&&!document.querySelector('#manual-ocr-dialog[open]'))openManualOcrVerification(row,issue.field);
+    });
+  }
   if (step === 'sheet' || (step === 'review' && window.matchMedia('(max-width: 950px)').matches)) ui['check-review'].scrollIntoView({ block: 'nearest' });
 }
 
@@ -6779,7 +6814,11 @@ function buildSharedDecision(row, issue, outcome, reason) {
 }
 async function recordDecision(row, issue, outcome, reason) {
   if(!reviewAvailable(row)||!results.includes(row))return false;
-  if(outcome==='approve'&&uncertainReading(row,issue.field)){message('Verify the conflicting reading from the PDF before approving.');return false;}
+  if(outcome==='approve'&&uncertainReading(row,issue.field)){
+    if(issue.blocking!==false){message('Verify the conflicting required reading from the PDF before approving.');return false;}
+    if(!reason.trim()){message('Enter a reason for accepting the unverified warning.');return false;}
+    reason=('Unverified reading warning accepted: '+reason).slice(0,1000);
+  }
   if (sharedActive()) {
     if (!sharedWriteAllowed(row)) return false;
     return sharedReview.write(buildSharedDecision(row, issue, outcome, reason));
@@ -6807,11 +6846,12 @@ const reviewControls = createReviewControls({
   configureBatchReviewer: configureDecisionReviewer,
   async saveBatch(entries, outcome, reason) {
     if(outcome==='ignore'&&entries.some(entry=>entry.severity!=='warning'||entry.state!=='open'))throw new Error('Only open warnings can be ignored in bulk.');
-    if(['approve','ignore'].includes(outcome)&&entries.some(({row,issue})=>uncertainReading(row,issue.field)))throw new Error('Verify conflicting PDF readings before accepting or ignoring those findings. Deselect them to process other open warnings.');
+    if(['approve','ignore'].includes(outcome)&&entries.some(({row,issue})=>issue.blocking!==false&&uncertainReading(row,issue.field)))throw new Error('Verify conflicting required PDF readings before accepting those blocking findings. Non-blocking warnings may be accepted without verification.');
     if(['approve','ignore'].includes(outcome)&&entries.some(({row})=>!row.template&&row.templateWarning))throw new Error('Assign missing title block layouts before accepting dependent findings.');
+    const noteFor=(row,issue)=>['approve','ignore'].includes(outcome)&&uncertainReading(row,issue.field)?('Unverified reading warning '+(outcome==='ignore'?'ignored: ':'accepted: ')+reason).slice(0,1000):reason;
     let saved=true;
-    if(!sharedActive()){if(!selectedReviewer())throw new Error('Choose your reviewer name before applying decisions.');for(const {row,issue} of entries)saveDecision(row,issue,outcome,reason,selectedReviewer());}
-    else{if(!entries.every(({row})=>sharedWriteAllowed(row)))throw new Error('Your review scope changed. Cancel and preview the current selection again.');saved=await sharedReview.writeMany(entries.map(({row,issue})=>buildSharedDecision(row,issue,outcome,reason)));if(!saved)throw new Error(sharedReview.lastError||'The shared review could not confirm the decisions. Refresh the shared review and check for conflicts.');}
+    if(!sharedActive()){if(!selectedReviewer())throw new Error('Choose your reviewer name before applying decisions.');for(const {row,issue} of entries)saveDecision(row,issue,outcome,noteFor(row,issue),selectedReviewer());}
+    else{if(!entries.every(({row})=>sharedWriteAllowed(row)))throw new Error('Your review scope changed. Cancel and preview the current selection again.');saved=await sharedReview.writeMany(entries.map(({row,issue})=>buildSharedDecision(row,issue,outcome,noteFor(row,issue))));if(!saved)throw new Error(sharedReview.lastError||'The shared review could not confirm the decisions. Refresh the shared review and check for conflicts.');}
     if(saved&&['reject','approve','ignore'].includes(outcome)&&entries.some(({row,issue})=>currentCheck?.row===row&&currentCheck.key===issueKey(row,issue))){
       for(const {row,issue} of entries)visited.add(queueKey(row,issue));
       if(quick&&reviewControls.mode==='quick')moveReviewQueue();else resetQuickCheck();
@@ -7080,7 +7120,7 @@ function drawCheckReview(keepDraft = false) {
     evidence.value && `Value: ${evidence.value}`, evidence.source && `Source: ${evidence.source}`,
     evidence.expected && `Expected: ${evidence.expected}`, evidence.confidence,
   ].filter(Boolean).join(' · '), 'check-evidence');
-  const label = cell('label', issue.blocking !== false ? 'Reason required to approve this exception' : 'Review note (optional)');
+  const label = cell('label', issue.blocking !== false||uncertainReading(row,issue.field) ? 'Reason required to approve this exception' : 'Review note (optional)');
   const reason = document.createElement('textarea');
   reason.rows = 2;
   reason.maxLength = 1000;
@@ -7105,7 +7145,7 @@ function drawCheckReview(keepDraft = false) {
   const similar = button('Review all similar…', () => reviewControls.previewSimilar(queueKey(row, issue)), {
     'data-help': 'Preview equivalent issues with the same decision state across your review scope. Filters do not narrow this action.',
   });
-  similar.disabled = !actionable || reviewBusy() || resolved || uncertainReading(row,issue.field);
+  similar.disabled = !actionable || reviewBusy() || resolved || (issue.blocking!==false&&uncertainReading(row,issue.field));
   const close = button('Close check', () => { resetQuickCheck(); drawRegister(); drawCheckReview(); });
   const reopen = button('Clear decision', async () => {
     if(!confirmDecisionReviewer())return;
@@ -7147,7 +7187,7 @@ function drawCheckReview(keepDraft = false) {
   corrected.addEventListener('input', () => { correct.disabled = !actionable || reviewBusy() || corrected.value.trim() === valueOf(row, field?.id); });
   correct.disabled = true;
   retrySheet.disabled = busy || !connected || sharedActive();
-  function noteRequired(outcome) { return outcome === 'return' || (outcome === 'approve' && issue.blocking !== false); }
+  function noteRequired(outcome) { return outcome === 'return' || (outcome === 'approve' && (issue.blocking !== false||uncertainReading(row,issue.field))); }
   async function decide(outcome) {
     if (!actionable || (noteRequired(outcome) && !reason.value.trim()) || !confirmDecisionReviewer()) return;
     if (!(await recordDecision(row, issue, outcome, reason.value.trim()))) {reviewError.textContent=sharedActive()?sharedReview.lastError||'The shared decision could not be confirmed. Refresh and try again.':'The decision could not be saved. Check the selected drawing and try again.';reviewError.hidden=false;return;}
@@ -7156,11 +7196,15 @@ function drawCheckReview(keepDraft = false) {
     if(!wasQuick&&(outcome==='reject'||(step==='sheet'&&outcome==='approve')))resetQuickCheck();
     refresh();
     if(wasQuick)moveReviewQueue();
+    else if(step==='review'&&reviewControls.mode==='quick'){
+      const next=reviewControls.currentQuickDrawing()?.checks(ui['review-defer-warnings'].checked).find(item=>issueKey(row,item)!==issueKey(row,issue));
+      if(next)openCheck(row,next);else reviewControls.nextQuickDrawing();
+    }
     else if(outcome==='reject')message('Rejected. Check closed; the drawing still needs correction.');
     else if(outcome==='approve'&&step==='sheet')message('Exception approved. Check closed; click its badge to view the decision.');
   }
   function update() {
-    approve.disabled = reviewBusy() || !actionable || missingLayout || uncertainReading(row,issue.field) || (issue.blocking !== false && !reason.value.trim());
+    approve.disabled = reviewBusy() || !actionable || missingLayout || (issue.blocking!==false&&uncertainReading(row,issue.field)) || (noteRequired('approve') && !reason.value.trim());
     reject.disabled = reviewBusy() || !actionable;
     returnForReview.disabled=reviewBusy()||!actionable||!reason.value.trim();
     reopen.disabled = reviewBusy() || !actionable;

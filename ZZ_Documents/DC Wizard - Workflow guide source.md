@@ -180,13 +180,13 @@ Use the fixed Review tabs to keep your place; the reviewer name stays visible.
 
 1. Choose **Reviewing as** from the project team. For solo projects without a team, enter your name once.
 2. Choose **Drawings** for the register or **Issues by drawing** for grouped findings. Expand rows or filter by check type; clear active filter chips if the list is empty.
-3. Select rows or use filters, then **Quick review** for individual findings beside a large PDF. **Sheet review** shows every field on one drawing. Assign missing layouts before dependent checks.
+3. Select rows or use filters, then **Quick review** opens findings and conflict crops automatically. Choose **Verify & next** (or Enter), or **Verify & stay**. **Sheet review** shows every field. Assign missing layouts first.
 
-{img review-fixed-tabs-quick|Quick review keeps the PDF large, with navigation, evidence and decisions beside it.}
+{img quick-verify-next|Quick review opens the crop automatically. Verify & next advances to the next check or drawing; a genuine failed rule stays visible.}
 
 {img review-grouped|A-001 has three individual findings within one drawing group. Expand or collapse its row.}
 
-> **Batch action:** Select page or all matching open warnings, then **Preview decisions** to approve, ignore or reject with a reason. Verify conflicting readings first. **Review all similar** still handles equivalent findings.
+> **Batch action:** Select page or all matching open warnings, then **Preview decisions** to approve, ignore or reject with a reason. Accept non-blocking reading warnings with a reason; they remain unverified exceptions. Required conflicting readings must be verified. **Review all similar** handles equivalent findings.
 
 # Sheet review and field results
 The PDF remains visible while you review its individual fields.
