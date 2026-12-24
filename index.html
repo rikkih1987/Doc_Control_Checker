@@ -151,7 +151,12 @@
             <section class="section-card intake-drawing-actions">
               <p id="drawing-intake-summary" class="hint"></p>
               <p id="intake-next-action" class="intake-next-action" role="status"></p>
-              <button id="reconnect-original-pdfs" class="primary run-button" type="button" hidden>Reconnect original PDFs</button>
+              <div id="pdf-reconnect-info" class="pdf-reconnect-info" hidden>
+                <strong>Original PDF evidence</strong>
+                <p id="pdf-source-status" class="hint"></p>
+                <button id="reconnect-original-pdfs" class="primary run-button" type="button" hidden>Reconnect original PDFs</button>
+                <button id="choose-reconnect-folder" class="run-button" type="button" hidden>Choose a different folder / files</button>
+              </div>
               <button id="open-drawing-manager" class="primary run-button" type="button">Manage drawings</button>
               <button id="upload-corrected-files" class="run-button" type="button">Upload corrected drawings</button>
               <button type="button" id="intake-profile-preflight" class="run-button">Project preflight</button>
@@ -228,14 +233,14 @@
               <input id="files" type="file" accept=".pdf,application/pdf" multiple aria-label="Choose drawing PDFs">
             </label>
             <div class="actions">
-              <button type="button" id="pick-folder" class="selection-action">Pick folder</button>
-              <button type="button" id="scan-folder-in-app" hidden>Scan folder in app</button>
+              <button type="button" id="scan-folder-in-app" class="selection-action" hidden>Choose folder &amp; remember</button>
+              <button type="button" id="pick-folder">Pick folder</button>
               <input id="pdf-folder" type="file" webkitdirectory multiple aria-label="Pick folder with the browser file picker" hidden>
             </div>
             <label class="hint folder-scope"><input type="checkbox" id="include-subfolders" checked> Include subfolders</label>
             <label class="hint folder-scope"><input type="checkbox" id="extract-in-batches" checked> Start review while PDFs load</label>
             <p class="hint">Recommended: start loading and text extraction together, then review while the remaining text, OCR and graphical checks run. Untick to connect PDFs without extracting. A mapped layout is needed for extraction.</p>
-            <p class="hint folder-picker-note">For large network sets, use Choose PDFs in the folder containing the single sheets, or Scan folder in app when available. Pick folder uses the browser’s folder picker and won’t start reading until the browser hands over the list.</p>
+            <p class="hint folder-picker-note">Choose folder &amp; remember saves folder access on this device for one-click reconnection. Pick folder or Choose PDFs works once without remembering access. For large network sets, use the remembered folder option when available.</p>
             </div></div>
             <section class="section-card">
               <h3 class="section-heading">Expected drawings</h3>

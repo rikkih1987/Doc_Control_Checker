@@ -73,3 +73,20 @@ export async function updateStandardsProfiles(update) {
   } catch(e) { throw error??e; }
   return next;
 }
+
+// Keep handles local, not in portable JSON or the shared submission snapshot.
+export const readPdfFolderSources = () => operation('readonly', store => store.get('pdf-folder-sources'));
+export async function updatePdfFolderSources(update) {
+  let next, failure;
+  try {
+    await operation('readwrite', store => {
+      const request=store.get('pdf-folder-sources');
+      request.onsuccess=()=>{
+        try {next=update(request.result);store.put(next,'pdf-folder-sources');}
+        catch(error){failure=error;store.transaction.abort();}
+      };
+      return request;
+    });
+  } catch(error){throw failure??error;}
+  return next;
+}

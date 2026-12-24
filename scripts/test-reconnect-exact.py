@@ -46,6 +46,7 @@ with sync_playwright() as p:
     page.locator('#scan').click()
     expect(page.locator('#results-summary')).to_contain_text('1 sheet',timeout=30000)
     expect(page.locator('#review-in-progress')).to_be_hidden(timeout=30000)
+    page.locator('#reviewer-identity-name').fill('Fixture reviewer');page.locator('#reviewer-identity-name').press('Tab')
     page.locator('#review-drawings-tab').click()
     row=page.locator('#result-rows tr.drawing-summary')
     expect(row).to_have_count(1)

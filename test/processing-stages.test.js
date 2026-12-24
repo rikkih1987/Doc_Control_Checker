@@ -27,3 +27,12 @@ test('queued graphics wait until the native text phase completes',()=>{
  const s=processingStages({...base,run:{kind:'extract',extract:true,lanes:{textPhase:'active',ocrActive:0,ocrWaiting:700}}});
  assert.equal(s[2].state,'waiting');assert.match(s[2].detail,/0 active · 700 waiting/);
 });
+
+test('saved extraction with disconnected evidence is not a failed PDF loading run',()=>{
+ const stages=processingStages({...base,connected:0,partial:0,evaluated:798,shared:true});
+ assert.equal(stages[0].title,'Original PDF evidence');
+ assert.equal(stages[0].state,'attention');
+ assert.match(stages[0].detail,/saved extraction retained/);
+ assert.equal(stages[1].state,'done');
+ assert.equal(stages[3].state,'done');
+});

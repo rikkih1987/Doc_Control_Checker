@@ -913,3 +913,8 @@ body:has(#drawing-run-checklist:not([hidden])) .feedback #progress:not([hidden])
 #review-save-status[data-save-state=ok]{color:#186143}
 #review-save-status[data-save-state=error]{color:#a0293c}
 #review-save-status[data-save-state=pending]{color:#315b86}
+
+.pdf-reconnect-info{border:1px solid #a9c9df;background:#f0f7fc;border-radius:.45rem;padding:.65rem;margin:.45rem 0}
+.pdf-reconnect-info>strong{font-size:.9rem;color:#245476}
+.pdf-reconnect-info .hint{overflow-wrap:anywhere;margin:.35rem 0 .6rem}
+.pdf-reconnect-info .run-button{margin:.25rem 0}

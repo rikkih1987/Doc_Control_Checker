@@ -49,7 +49,7 @@ export function createIntakeDashboard(ui,{drawingNumber,onPreview}) {
       status.textContent=run?(retryCount?'Processing · '+number(retryCount)+' retrying/queued':'Processing'):skipped||files>connected?'Needs attention':files?'Drawing set loaded':'Ready to add PDFs';
       status.dataset.tone=run?'blue':skipped||files>connected?'amber':files?'green':'gray';
       ui['intake-dashboard-hint'].textContent=(scopeLimited?'Assigned drawing scope. ':'')+
-        (files>connected?'Reconnect original PDFs to inspect evidence or make new decisions. Saved extraction is retained. ':
+        (files>connected?'Saved drawing data and decisions are retained. Only the original PDF evidence needs connecting; no re-extraction. ':
           !files?'Manage drawings to choose individual PDFs or a folder. ':'')+
         (shared?'Shared review: extraction is locked. ':run?.extract?'Native text runs before OCR and graphical checks. Partial sheets may be reviewed but cannot be signed off. ':files?'Only outstanding sheets need extraction. ':'')+
         'Extraction totals count sheets; connection totals count files. Extracted does not mean passed or reviewed.';

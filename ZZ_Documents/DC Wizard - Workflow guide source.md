@@ -122,7 +122,7 @@ Group drawings for filtering or assigning work, without creating extra QA failur
 # Add PDFs
 Use one PDF per drawing. Use the PDF page count → Is a single-sheet PDF check to block multi-page PDFs.
 
-1. Choose **Start submission** and enter reference, milestone, optional package and issue purpose. Then **Manage drawings** to add PDFs or a folder.
+1. Choose **Start submission** and enter reference, milestone, optional package and issue purpose. Then **Manage drawings → Choose folder & remember** to retain access on this device. Choose PDFs is also available.
 2. Search or filter, tick rows or **Select all filtered**, then assign a manual package or remove selected PDFs from the drawing set.
 3. Optional: add **Expected drawings** using a pasted list or CSV. Start extraction with **Extract drawing data** if it has not already started.
 
@@ -130,7 +130,7 @@ Use one PDF per drawing. Use the PDF page count → Is a single-sheet PDF check 
 
 {flow Add PDFs|Connect originals|Read text|Review ready fields|OCR and graphics|Finish remaining checks}
 
-> **Review as you go:** Start review while PDFs load is on by default. If restoring an existing review, use **Reconnect original PDFs** instead of adding them as new drawings. The reconnect action only accepts exact originals.
+> **Review as you go:** Start review while PDFs load is on by default. If restoring a review, use **Reconnect saved folder**. If no folder is remembered on this device, choose it once. Reconnect accepts exact originals only, retaining checks and decisions.
 
 # Track drawing progress
 See what the tool has done and what still needs attention.
@@ -139,7 +139,7 @@ See what the tool has done and what still needs attention.
 2. Filter **Needs action** or **Skipped**. Use **View full list** for reasons and **Preview** for PDF evidence.
 3. Select **Review loaded drawings**. Switch back to Add PDFs at any time while processing continues.
 
-{img retry-queue|The normal drawings are already available while the difficult PDF is being retried. Blue means processing, amber means attention.}
+{img intake-dashboard-reconnect|Saved extraction remains complete. Only PDF evidence needs reconnecting; select Reconnect saved folder. If access has expired, choose the folder again.}
 
 {img progress-details|Loaded, Extracted and Checked describe processing. QA result says whether it passed.}
 
@@ -284,7 +284,7 @@ Use one approved shared folder so everyone sees the latest review decisions.
 # Optional: Review together
 Join the same review, not separate offline copies.
 
-1. **Open shared review** from the welcome page's More review options and choose the same folder and your name. Reconnect exact original PDFs.
+1. **Open shared review** from the welcome page's More review options and choose the same folder and your name. Reconnect saved folder, or choose the exact originals once on this device.
 2. Select **My assigned drawings** or **Show all drawings**. The blue scope indicator shows the personal count out of the total, even in Quick review. **Save review** checks the shared folder; **Refresh now** also brings in changes.
 3. Open **Team & assignments** to see everyone, regardless of personal scope. Resolve any **Sync conflicts**. All active reviewers have the same rights.
 
@@ -338,7 +338,7 @@ Normal reviews autosave. Click **Save review** at the top to confirm your progre
  
 {img save-review|Local review: a green timestamp appears after the browser has saved the review. If saving fails, use Recovery options.}
 
-1. For solo work, reopen DC Wizard on the same device and select **Resume last review**. Reconnect the original PDFs.
+1. For solo work, reopen DC Wizard on the same device and select **Resume last review**. Choose Reconnect saved folder or reconnect the original PDFs.
 2. For shared work, **Save review** checks the shared folder. Reopen the same shared review and choose your name.
 3. For an optional portable recovery copy, select **Recovery options → Save review backup**.
 4. Restore via **Open review backup**, then **Reconnect original PDFs**. A backup restores data and decisions, not the PDFs or live shared connection.

@@ -33,6 +33,7 @@ import { openDrawingManager } from './drawing-manager.js';
 import { combinePackageNames, drawingManagerRows, manualPackageLimit, packageKey, setAutomaticPackages } from './drawing-manager-model.js';
 import { createPdfCache } from './pdf-cache.js';
 import { scanPdfFolders } from './folder-scan.js';
+import {mergePdfFolderSources, matchingPdfFolders, savedPdfFiles} from './pdf-folder-reconnect.js';
 import { action, createManagementDialog, el, field, group, openListDialog } from './list-dialog.js';
 import { editProfileTeam, editTeamDirectory } from './review-team.js';
 import { collectTeamDirectory, normaliseProfileTeam, personKey, resolveProfileTeam } from './team-model.js';
@@ -66,7 +67,7 @@ import { summariseSubmissionComparison } from './submission-comparison.js';
 import { installPreviousSubmissionCompare } from './previous-submission-controls.js';
 import { drawSavedReferenceMapping, referenceColumnLetter as columnLetter } from './saved-reference-mapping.js';
 import { expectedPdfNames, indexPreviousPack, issueReadiness, packCoverage, titleBlockBounds } from './issue-pack.js';
-import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles, readLayoutDraft, writeLayoutDraft, clearLayoutDraft, updateTeamDirectory, readStandardsProfiles, updateStandardsProfiles } from './checkpoint.js';
+import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles, readLayoutDraft, writeLayoutDraft, clearLayoutDraft, updateTeamDirectory, readStandardsProfiles, updateStandardsProfiles, readPdfFolderSources, updatePdfFolderSources } from './checkpoint.js';
 import { colours, fieldColour, isCustomField, readModes, titleBlockField } from './layout-fields.js';
 
 import { blockingIssues, decisionFor, issueKey, openIssues, saveDecision } from './review-decisions.js';
@@ -140,6 +141,7 @@ let excludedLoads = new Map();
 const currentCoverage = () => loadingCoverage(packCoverage(inputs, results.filter(reviewAvailable), skippedLoads, excludedLoads), progressiveIntake);
 const supportsFolderScan = typeof window.showDirectoryPicker === 'function';
 let activeFolderScan, activePdfIntake, pendingFolderPicker;
+let pdfFolderSources=[], pdfFolderSaveProblem=false;
 const documents = new Map();
 let activeDocument;
 let runTimings, latestTimings;
@@ -511,8 +513,18 @@ function updateControls() {
   ui['open-expected-pdfs'].disabled = busy;
   ui['open-drawing-manager'].disabled = busy;
   const missingConnections = inputs.length > documents.size;
+  const storedSources = missingConnections ? matchingPdfFolders(pdfFolderSources,inputs,documents) : [];
+  const rememberedCount = storedSources.reduce((count,source)=>count+source.entries.length,0);
+  ui['pdf-reconnect-info'].hidden = !missingConnections;
   ui['reconnect-original-pdfs'].hidden = !missingConnections;
   ui['reconnect-original-pdfs'].disabled = busy;
+  ui['reconnect-original-pdfs'].textContent = rememberedCount ? 'Reconnect saved folder'+(storedSources.length>1?'s':'') : 'Reconnect original PDFs';
+  ui['choose-reconnect-folder'].hidden = !rememberedCount;
+  ui['choose-reconnect-folder'].disabled = busy;
+  ui['pdf-source-status'].textContent = rememberedCount
+    ? rememberedCount.toLocaleString('en-GB')+' of '+(inputs.length-documents.size).toLocaleString('en-GB')+' missing PDFs have a saved folder on this device: '+storedSources.map(source=>source.name).join(', ')+'. No re-extraction.'
+    : pdfFolderSaveProblem ? 'This browser could not keep folder access. Choose the original folder or files again.'
+      : 'No saved folder access on this device. Choose the original folder once using Choose folder & remember. Saved checks and decisions are retained.';
   ui['open-drawing-manager'].classList.toggle('primary',!missingConnections);
   ui['intake-auto-label'].hidden = sharedActive();
   ui['intake-auto-extract'].checked = ui['extract-in-batches'].checked;
@@ -602,7 +614,7 @@ function drawSetup(background = false) {
   const failures = currentCoverage().failed;
   ui['intake-next-action'].textContent = progressRun
     ? 'Drawing processing is in progress. View the stages and review available drawings.'
-    : inputs.length>documents.size ? 'Reconnect the original PDFs. Previously extracted results stay available; only outstanding sheets need processing.'
+    : inputs.length>documents.size ? 'Your extraction and review decisions are saved. Connect the original PDFs to view evidence and make new decisions; reconnecting does not re-extract drawings.'
       : !inputs.length ? 'Add PDF files or a folder to start a new drawing set.'
         : sharedActive() ? 'Published drawing set. Extraction is locked; review connected originals.'
           : pendingSheets()>0 ? 'Connected drawings are waiting for extraction.' : 'Review the extracted drawing results.';
@@ -986,10 +998,30 @@ function openDrawingProgress(filter) {
 }
 ui['open-drawing-progress'].addEventListener('click',()=>openDrawingProgress('all'));
 ui['intake-full-progress'].addEventListener('click',()=>openDrawingProgress('all'));
-ui['reconnect-original-pdfs'].addEventListener('click',()=>{
+function chooseReconnectFolder(){
   if(busy||drawingManager)return;
   reconnectFromDashboard=true;
   ui['open-drawing-manager'].click();
+}
+ui['choose-reconnect-folder'].addEventListener('click',chooseReconnectFolder);
+ui['reconnect-original-pdfs'].addEventListener('click',async()=>{
+  if(busy||drawingManager)return;
+  const sources=matchingPdfFolders(pdfFolderSources,inputs,documents);
+  if(!sources.length){chooseReconnectFolder();return;}
+  busy=true;updateControls();
+  const files=[];let unavailable=0;
+  try{
+    for(const source of sources){
+      try{
+        const handle=source.folder;
+        if(typeof handle.queryPermission==='function'&&await handle.queryPermission({mode:'read'})!=='granted'&&
+          (typeof handle.requestPermission!=='function'||await handle.requestPermission({mode:'read'})!=='granted'))throw new Error('Folder permission needed');
+        files.push(...savedPdfFiles(source,inputs));
+      }catch{unavailable+=source.entries.length;}
+    }
+  }finally{busy=false;updateControls();}
+  if(!files.length){message('Saved folder access unavailable. Choose a different folder or files; your saved review is unchanged.');return;}
+  void addFiles(files,unavailable?' '+unavailable+' PDFs need folder access again. Choose a different folder / files if necessary.':'',null,true);
 });
 ui['intake-auto-extract'].addEventListener('change',()=>{if (!busy&&!sharedActive()) ui['extract-in-batches'].checked=ui['intake-auto-extract'].checked;});
 ui['extract-in-batches'].addEventListener('change',()=>{ui['intake-auto-extract'].checked=ui['extract-in-batches'].checked;});
@@ -1272,7 +1304,7 @@ ui['review-loaded-batches'].addEventListener('click', () => {
   if (step !== 'review' && step !== 'sheet') setStep('review');
 });
 
-async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = reconnectFromDashboard) {
+async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = reconnectFromDashboard, sourceFolder = null) {
   if (busy || !files.length) return;
   if (pendingFolderPicker) finishFolderPicker(true);
   let candidates;
@@ -1306,7 +1338,7 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
   beginDrawingProgress('PDF loading progress', files.length);
   let failures = 0, connected = 0, duplicates = 0, remaining = 0;
   let unexpected, publishTimer;
-  const byHash = new Map(), seen = new Map();
+  const byHash = new Map(), seen = new Map(), folderMatches = [];
   function indexInput(input) {
     const group = byHash.get(input.hash) ?? [];
     group.push(input);
@@ -1343,10 +1375,12 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
       const group = byHash.get(hash) ?? [];
       const matches = group.filter(input => input.pages === pdf.numPages && !documents.has(input.key));
       const exact = matches.find(input => (input.path || input.name) === label);
-      const input = exact ?? (matches.length === 1 && (!path || !matches[0].path || matches[0].path.split('/').slice(1).join('/') === path.split('/').slice(1).join('/')) ? matches[0] : null);
-      const alreadyConnected = !input && (seen.get(hash)?.has(label) || group.some(candidate =>
+      const input = file.sourceInputKey ? matches.find(item=>item.key===file.sourceInputKey) : exact ?? (matches.length === 1 && (!path || !matches[0].path || matches[0].path.split('/').slice(1).join('/') === path.split('/').slice(1).join('/')) ? matches[0] : null);
+      const alreadyConnected = !file.sourceInputKey && !input && (seen.get(hash)?.has(label) || group.some(candidate =>
         documents.has(candidate.key) && candidate.name === file.name && (!path || !candidate.path)));
       if (alreadyConnected) {
+        const same=group.find(candidate=>candidate.pages===pdf.numPages&&documents.has(candidate.key)&&(candidate.path||candidate.name)===label);
+        if(same&&sourceFolder&&path.startsWith(sourceFolder.name+'/'))folderMatches.push({key:same.key,parts:path.slice(sourceFolder.name.length+1).split('/')});
         if (!sharedActive()) { skippedLoads.delete(label); excludedLoads.delete(label); }
         duplicates++;
         return true;
@@ -1366,6 +1400,7 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
         signal.throwIfAborted();
       }
       if (!input) { inputs.push(reference); indexInput(reference); }
+      if(sourceFolder&&path.startsWith(sourceFolder.name+'/'))folderMatches.push({key:reference.key,parts:path.slice(sourceFolder.name.length+1).split('/')});
       documents.set(reference.key,pdfCache.register(reference,readable,{pdf,close}));
       opened = undefined; // Ownership moved to the cache.
       await pdfCache.trim();
@@ -1528,6 +1563,10 @@ async function addFiles(files, scanNote = '', discovery = null, reconnectOnly = 
     recentReconnectSkips = run.reconnectFailures.size ? {inputs,files:run.reconnectFailures} : undefined;
     progressRun = undefined;
     progressiveIntake = undefined;
+    if(sourceFolder&&folderMatches.length)try{
+      pdfFolderSources=await updatePdfFolderSources(previous=>mergePdfFolderSources(previous,sourceFolder,folderMatches));
+      pdfFolderSaveProblem=false;scanNote+=' Original folder remembered on this device.';
+    }catch{pdfFolderSaveProblem=true;scanNote+=' Folder access could not be remembered by this browser.';}
     busy = false;
     intakeStop();
     ui.progress.hidden = true;
@@ -2227,6 +2266,7 @@ function openStandardFolderPicker() {
 }
 
 ui['scan-folder-in-app'].hidden = !supportsFolderScan;
+if(supportsFolderScan)ui['pick-folder'].textContent='Pick folder (one-time)';
 ui['pick-folder'].addEventListener('click', openStandardFolderPicker);
 ui['stop-folder-scan'].addEventListener('click', () => {
   if (!activeFolderScan) return;
@@ -2239,11 +2279,11 @@ ui['scan-folder-in-app'].addEventListener('click', async () => {
   if (pendingFolderPicker) finishFolderPicker(true);
   showFolderScan('Choose a folder.');
   const includeSubfolders = ui['include-subfolders'].checked, reconnectOnly=reconnectFromDashboard;
-  let files = [], scanNote = '', discovery = null;
+  let files = [], scanNote = '', discovery = null, folder;
   busy = true;
   updateControls();
   try {
-    const folder = await window.showDirectoryPicker({ mode:'read' });
+    folder = await window.showDirectoryPicker({ mode:'read',id:'dc-wizard-drawings' });
     const started = Date.now();
     activeFolderScan = new AbortController();
     ui['stop-folder-scan'].hidden = false;
@@ -2290,7 +2330,7 @@ ui['scan-folder-in-app'].addEventListener('click', async () => {
       if (discovery) finishTimings(createDrawingTimings('folder discovery',0,discovery),{stopped:discovery.stopped});
     }
   }
-  if (files.length) void addFiles(files,scanNote,discovery,reconnectOnly);
+  if (files.length) void addFiles(files,scanNote,discovery,reconnectOnly,folder);
 });
 
 ui['files'].addEventListener('change', event => {
@@ -7609,6 +7649,7 @@ loadTemplate(newTemplate());
 drawRuleForm();
 setStep('template');
 
+readPdfFolderSources().then(saved=>{pdfFolderSources=Array.isArray(saved)?saved:[];updateControls();}).catch(()=>{pdfFolderSaveProblem=true;});
 readCheckpoint().then(saved => {
   checkpointAvailable = true;
   checkpoint = saved;
