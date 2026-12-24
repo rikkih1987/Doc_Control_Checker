@@ -193,13 +193,11 @@ The PDF remains visible while you review its individual fields.
 
 1. Open **Sheet review**. Use **Previous sheet**, **Next sheet** and **Back to register** above the PDF. Fit sheet, fit title block and zoom are viewing controls.
 2. Click the field's status badge. Read the evidence and approve an exception (reason required for blocking) or reject.
-3. Verify an unread field manually if needed. Approved exceptions become green; rejected drawings remain pale red. Click a green approved field to see its original finding.
+3. Verify an unread field manually if needed. **To review** lists outstanding checks. **Rejected** lists closed failures in red, with reasons; click a finding to view or change its decision. **Accepted exceptions** is green and collapsible. A rejected drawing needs correction before it can pass.
 
 {status Passed / accepted|green|Warning|amber|Blocking / rejected|red|Waiting|blue|Metadata|grey}
 
-{img review-coloured-grid|The register highlights individual field outcomes as well as rejected drawings.}
-
-{img sheet-approval-review|1 Navigation above PDF. 2 Click a status badge or verify manually. 3 Approve or reject the finding.}
+{pair sheet-approval-review sheet-rejected-checks|Left: select a field, verify or record your decision. Right: open and rejected findings have separate sections with counts and reasons.}
 
 > **Metadata is neutral:** verifying a metadata value does not make it a checked QA field. Unrun required checks cannot be approved as passed.
 

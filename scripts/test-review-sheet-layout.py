@@ -1,6 +1,6 @@
 """Actual standalone UI: reject closes check but retains blockers, field status
 colours; prev/next traverses filtered sheets including single-page files."""
-import io,json,os
+import io,json,os,re
 from pathlib import Path
 from reportlab.pdfgen.canvas import Canvas
 from playwright.sync_api import sync_playwright,expect
@@ -101,6 +101,32 @@ with sync_playwright() as p:
     expect(page.locator('#inspection-body [data-inspection-field=number]')).to_have_attribute('data-field-qa','pass')
     expect(page.locator('#inspection-body [data-inspection-field=keyPlanPresence]')).to_have_attribute('data-field-qa','warning')
     expect(page.locator('#inspection-body [data-inspection-field="'+custom+'"]')).to_have_attribute('data-field-qa','neutral')
+    rejected=page.locator('[data-inspection-group=rejected]')
+    expect(rejected.locator('summary')).to_contain_text('Rejected')
+    expect(rejected.locator('.inspection-group-count')).to_have_text('1')
+    expect(rejected.locator('.inspection-finding-note')).to_contain_text('Wrong revision')
+    expect(page.locator('.inspection-rejected-notice')).to_be_visible()
+    expect(page.get_by_role('button',name='Mark drawing reviewed')).to_be_hidden()
+    assert rejected.locator('button').first.evaluate("(el)=>getComputedStyle(el).backgroundColor")=='rgb(255, 243, 245)'
+    rejected.locator('summary').click()
+    expect(rejected.locator('button').first).to_be_hidden()
+    rejected.locator('summary').click()
+    rejected.locator('button').first.click()
+    expect(check).to_have_class(re.compile('check-rejected'))
+    expect(check.locator('.check-rejection-detail').first).to_contain_text('Rejected')
+    expect(check.locator('textarea')).to_have_value('Wrong revision – return corrected PDF')
+    check.get_by_role('button',name='Close check').click()
+    # Reject an open warning; it moves into the closed-rejected section.
+    open_group=page.locator('[data-inspection-group=open]')
+    expect(open_group).to_be_visible()
+    open_group.locator('[data-finding-kind=warning] button').first.click()
+    check.locator('textarea').fill('Missing graphic; update before issue')
+    check.get_by_role('button',name='Reject',exact=True).click()
+    expect(check).to_be_hidden()
+    expect(rejected.locator('.inspection-group-count')).to_have_text('2')
+    expect(rejected.locator('.inspection-finding-note').filter(has_text='Missing graphic')).to_be_visible()
+    page.locator('#workspace').scroll_into_view_if_needed()
+    page.screenshot(path=shots/'sheet-rejected-checks.jpg',type='jpeg',quality=90)
     expect(page.locator('#prev')).to_be_disabled()
     expect(page.locator('#sheet')).to_be_visible(timeout=15000)
     page.locator('#workspace').scroll_into_view_if_needed()

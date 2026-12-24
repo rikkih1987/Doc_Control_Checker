@@ -3667,27 +3667,51 @@ ui['review-drawing-export'].addEventListener('click', async () => {
 });
 
 function fillInspectionChecks(container, row) {
+  const expanded = new Map([...container.querySelectorAll('[data-inspection-group]')].map(group=>[group.dataset.inspectionGroup,group.open]));
   container.replaceChildren();
   if (rowAwaitingOcr(row)) container.append(cell('p', row.ocrError || `${pendingReadingLabel(row)} on ${row.pendingOcr.length} field(s). Other checks are available below.`, 'hint'));
   if (row.confirmed) container.append(cell('p', `Reviewed · ${new Date(row.confirmed.at).toLocaleString('en-GB')}`, 'hint'));
-  if (!row.issues.length) return;
-  const list = document.createElement('ul');
-  list.className = 'inspection-checks';
-  for (const issue of row.issues) {
-    const item = cell('li');
+  const groups = {open:[], rejected:[], accepted:[]};
+  for (const issue of row.issues??[]) {
     const decision=decisionFor(row,issue);
-    const control=button(issue.text,()=>openCheck(row,issue));
-    control.disabled=reviewBusy()||!sharedWriteAllowed(row)||!documents.has(row.input.key);
-    item.append(control);
-    if(decision){
-      const accepted=['approve','ignore'].includes(decision.outcome);
-      item.dataset.decision=accepted?'accepted':decision.outcome;
-      const note=cell('small',' · '+(decisionLabels[decision.outcome]??decision.outcome),accepted?'inspection-accepted':'hint');
-      item.append(note);
-    }
-    list.append(item);
+    const group=decision?.outcome==='reject'?'rejected':['approve','ignore'].includes(decision?.outcome)?'accepted':'open';
+    groups[group].push({issue,decision});
   }
-  container.append(list);
+  const headings = {
+    open:['!','To review','Review each open finding.'],
+    rejected:['×','Rejected','Closed checks · drawing requires correction. Select a finding to see its evidence or change the decision.'],
+    accepted:['✓','Accepted exceptions','Recorded decisions; expand to view the original findings.'],
+  };
+  for (const key of ['open','rejected','accepted']) {
+    const findings=groups[key];
+    if(!findings.length)continue;
+    const [glyph,label,help]=headings[key];
+    const section=cell('details','','inspection-check-group');
+    section.dataset.inspectionGroup=key;
+    section.open=expanded.get(key)??key!=='accepted';
+    const summary=cell('summary');
+    summary.append(cell('strong',glyph+' '+label),cell('span',String(findings.length),'inspection-group-count'));
+    section.append(summary,cell('p',help,'inspection-group-help'));
+    const list=cell('ul','','inspection-checks');
+    for (const {issue,decision} of findings) {
+      const item=cell('li');
+      const kind=key==='rejected'?'rejected':key==='accepted'?'accepted':issue.blocking===false?'warning':'blocking';
+      item.dataset.decision=key==='rejected'?'reject':key==='accepted'?'accepted':decision?.outcome??'open';
+      item.dataset.findingKind=kind;
+      const control=button('',()=>openCheck(row,issue));
+      control.disabled=reviewBusy()||!sharedWriteAllowed(row)||!documents.has(row.input.key);
+      const heading=cell('span','','inspection-finding-heading');
+      const label=issue.group|| (issue.field?verificationFieldLabel(row,issue.field):'Drawing check');
+      heading.append(cell('strong',label),cell('span',key==='open'?(decision?.outcome==='return'?'Returned':kind==='blocking'?'Blocking':'Warning'):'›','inspection-finding-status'));
+      control.append(heading,cell('span',issue.text,'inspection-finding-description'));
+      if(decision?.reason)control.append(cell('span','Note: '+decision.reason,'inspection-finding-note'));
+      if(decision?.actor)control.append(cell('span',decision.actor,'inspection-finding-actor'));
+      item.append(control);
+      list.append(item);
+    }
+    section.append(list);
+    container.append(section);
+  }
 }
 
 function showEvidence(row, id) {
@@ -3724,6 +3748,7 @@ function drawInspector() {
   });
   confirm.disabled = reviewBusy() || rowAwaitingOcr(row) || !sharedWriteAllowed(row) ||
     (!row.confirmed && (!documents.has(row.input.key) || !row.template || row.error || !!openIssues(row).length));
+  const rejectedNotice=cell('p','× Correction required before this drawing can pass.','inspection-rejected-notice');
   actions.append(confirm, next);
   function updateInspectorChecks() {
     fillInspectionChecks(checks, row);
@@ -3731,6 +3756,8 @@ function drawInspector() {
     for(const section of body.querySelectorAll('[data-inspection-field]')){const id=section.dataset.inspectionField;const qa=fieldReviewStatus(row,id,rules.drawingChecks);section.dataset.fieldQa=qa.kind;const control=section.querySelector('input');if(control)control.dataset.fieldQa=qa.kind;const badge=section.querySelector('.review-badge');if(badge)inspectorQaBadge(badge,row,id);}
     next.disabled=reviewBusy()||!sheetQueueRows().some(candidate=>candidate!==row&&isFlagged(candidate));
     confirm.textContent = row.confirmed ? 'Reopen review' : 'Mark drawing reviewed';
+    rejectedNotice.hidden=!rowRejected(row);
+    confirm.hidden=rowRejected(row)&&!row.confirmed;
     confirm.disabled=reviewBusy()||rowAwaitingOcr(row)||!sharedWriteAllowed(row)||
       (!row.confirmed&&(!documents.has(row.input.key)||!row.template||row.error||!!openIssues(row).length));
   }
@@ -3764,7 +3791,7 @@ function drawInspector() {
     automatic.disabled=busy||sharedActive()||!documents.has(row.input.key);
     setup.append(cell('p','Remembered for this PDF page: '+assignment.name+'. Choose another layout to change it, or return to automatic recognition.','hint'),automatic);
   }
-  const elements=[cell('p',(valueOf(row,'number')||row.input.name)+' · Page '+row.number+' of '+row.input.pages,'inspection-drawing-id'),actions,checks,setup];
+  const elements=[cell('p',(valueOf(row,'number')||row.input.name)+' · Page '+row.number+' of '+row.input.pages,'inspection-drawing-id'),actions,rejectedNotice,checks,setup];
   if (sharedActive()) elements.push(cell('p', 'Use the issue evidence panel for corrections so they sync with the team.', 'hint'));
   if (row.sheetSize) {
     const sizeReview=cell('div','','actions');sizeReview.append(cell('p',sheetSizeSummary(row),'hint'),inspectionBadge(row,'sheetSize'));elements.push(sizeReview);
@@ -6519,8 +6546,10 @@ function drawCheckReview(keepDraft = false) {
   const issue = results.includes(row) ? row.issues.find(item => issueKey(row, item) === currentCheck.key) : null;
   const decision = issue ? decisionFor(row, issue) : null;
   const resolved = decision?.outcome === 'approve' || decision?.outcome === 'ignore';
-  panel.classList.toggle('check-warning',!resolved);
+  const rejected=decision?.outcome==='reject';
+  panel.classList.toggle('check-warning',!resolved&&!rejected);
   panel.classList.toggle('check-approved',resolved);
+  panel.classList.toggle('check-rejected',rejected);
   const hiddenResolved = step==='review' && resolved && !reviewControls.showsIssue(queueKey(row, issue));
   panel.hidden = !['review','sheet'].includes(step) || !issue || !sharedViewScope(row) || hiddenResolved;
   if(step==='sheet'&&row!==selectedRow)panel.hidden=true;
@@ -6556,7 +6585,7 @@ function drawCheckReview(keepDraft = false) {
     'data-help': 'Record approval. A blocking exception requires a reason.',
   });
   const reject = button('Reject', () => decide('reject'), {
-    'data-help': 'Record rejection and keep the check open until it is resolved.',
+    'data-help': 'Record rejection, close this check and keep the drawing failed until corrected or the decision changes.',
   });
   const returnForReview=button('Return for review',()=>decide('return'));
   const similar = button('Review all similar…', () => reviewControls.previewSimilar(queueKey(row, issue)), {
@@ -6636,7 +6665,8 @@ function drawCheckReview(keepDraft = false) {
   const verifyConflict=uncertainReading(row,issue.field)?waitingOcrAction(row,issue.field):null;
   panel.replaceChildren(header, location, cell('p', issue.group || 'Check', 'hint'), description,
     ...(details.textContent ? [details] : []),
-    ...(decision ? [cell('p', `Decision · ${decisionLabels[decision.outcome]}${decision.actor ? ` · ${decision.actor} (self-declared)` : ''}`, 'hint')] : []),
+    ...(decision ? [cell('p', `Decision · ${decisionLabels[decision.outcome]}${decision.actor ? ` · ${decision.actor} (self-declared)` : ''}${decision.at ? ` · ${new Date(decision.at).toLocaleString('en-GB')}` : ''}`, rejected?'check-rejection-detail':'hint')] : []),
+    ...(rejected?[cell('p','This check is closed as rejected and the drawing remains failed. Clear the decision to review it again, or upload a corrected PDF.','check-rejection-detail')]:[]),
     ...(!connected ? [cell('p', 'Reconnect the PDF before recording a check decision.', 'hint')] : []),
     ...(layoutEvidence ? [layoutEvidence] : []),
     references, ...(verifyConflict?[verifyConflict]:[]), ...(actionable && field && !uncertainReading(row,issue.field) ? [correction, correct] : []), ...(row.error ? [] : [label]), actions);

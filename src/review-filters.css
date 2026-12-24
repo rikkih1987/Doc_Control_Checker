@@ -278,3 +278,29 @@
 .results .review-inbox:not(:has(.review-category-sidebar[open])) {grid-template-columns:minmax(0,1fr);}
 .results .review-inbox:has(.review-category-sidebar[open]) {grid-template-columns:minmax(8.2rem,.55fr) minmax(0,1.45fr);}
 @media(max-width:700px) {.results .review-inbox:has(.review-category-sidebar[open]) {grid-template-columns:minmax(0,1fr);} }
+
+/* Sheet-review findings: keep open, rejected and accepted decisions distinct.
+   Red rejected checks are closed decisions, not another pending review queue. */
+.inspector .inspection-rejected-notice { border:1px solid #e5a6af; background:#fce8eb; color:#902937; border-radius:.35rem; padding:.38rem .5rem; font-size:.75rem; font-weight:700; margin:.35rem 0; }
+.inspector .inspection-check-group { --group-fill:#fff3d3; --group-ink:#79510d; --group-line:#dfc17e; border:1px solid var(--group-line); border-radius:.38rem; margin:.38rem 0; overflow:hidden; }
+.inspector .inspection-check-group[data-inspection-group=rejected] { --group-fill:#fce8eb; --group-ink:#902937; --group-line:#e5a6af; }
+.inspector .inspection-check-group[data-inspection-group=accepted] { --group-fill:#e7f5ed; --group-ink:#146049; --group-line:#b9dec9; }
+.inspector .inspection-check-group summary { background:var(--group-fill); color:var(--group-ink); padding:.38rem .45rem; cursor:pointer; font-size:.77rem; }
+.inspector .inspection-check-group summary strong { margin-left:.15rem; }
+.inspector .inspection-group-count { float:right; border:1px solid var(--group-line); border-radius:1rem; padding:.02rem .4rem; background:#fff9; font-weight:750; font-variant-numeric:tabular-nums; }
+.inspector .inspection-group-help { color:var(--group-ink); padding:.32rem .45rem 0; font-size:.72rem; margin:0; }
+.inspector .inspection-check-group .inspection-checks { padding:.22rem .35rem .32rem; }
+.inspector .inspection-check-group .inspection-checks li+li { margin-top:.2rem; }
+.inspector .inspection-check-group .inspection-checks button { display:grid; gap:.16rem; min-width:0; overflow-wrap:anywhere; padding:.32rem .4rem; margin:0; border-radius:.28rem; border:1px solid #d3ddda; background:#fff; color:#253c3b; line-height:1.28; }
+.inspector .inspection-check-group .inspection-checks [data-finding-kind=rejected] button { background:#fff3f5; color:#7c2533; border-color:#e8b4bc; border-left:3px solid #ba4254; }
+.inspector .inspection-check-group .inspection-checks [data-finding-kind=blocking] button { border-left:3px solid #ba4254; }
+.inspector .inspection-check-group .inspection-checks [data-finding-kind=warning] button { border-left:3px solid #be8c1d; }
+.inspector .inspection-check-group .inspection-checks [data-finding-kind=accepted] button { background:#f0faf4; color:#146049; border-color:#b9dec9; border-left:3px solid #217357; }
+.inspector .inspection-finding-heading { display:flex; justify-content:space-between; align-items:baseline; gap:.35rem; }
+.inspector .inspection-finding-heading strong { font-size:.76rem; }
+.inspector .inspection-finding-status { font-size:.69rem; font-weight:700; white-space:nowrap; }
+.inspector .inspection-finding-description { font-size:.72rem; font-weight:400; }
+.inspector .inspection-finding-note { font-weight:650; font-size:.71rem; }
+.inspector .inspection-finding-actor { font-size:.68rem; }
+#check-review.check-rejected { background:#fff0f2; border-left:3px solid #ba4254; }
+#check-review .check-rejection-detail { color:#902937; font-size:.82rem; font-weight:650; }
