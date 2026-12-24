@@ -1,3 +1,4 @@
+import { assignmentWorkload, filterAssignmentRows, unassignedFilter } from './assignment-workload.js';
 import { combinePackageNames, packageKey } from './drawing-manager-model.js';
 import { editLiveTeam } from './review-team.js';
 import { canReview, normaliseProfileTeam, roleLabel, validateTeam } from './team-model.js';
@@ -7,6 +8,7 @@ import { pickSharedReviewFolder, publishSharedReview, readSharedReview, writeSha
   sharedDecisionKey, sharedSheetKey } from './shared-review.js';
 
 const pageSize = 30;
+const assignmentCollator=new Intl.Collator('en-GB',{numeric:true,sensitivity:'base'});
 const normal = value => String(value ?? '').trim().toLocaleLowerCase();
 const short = (value, length = 120) => String(value ?? '').slice(0, length);
 const node = (tag, text, className) => {
@@ -131,12 +133,12 @@ function chooseWorkspaceSwitch(save) {
 
 /** Browser-only coordination. Reviewer identities are self-declared, not authenticated. */
 export function createSharedReviewControls({
-  mount, getSnapshot, restoreSnapshot, getRows, getRoster = () => [], getBusy = () => false,
+  mount, teamMount, showTeam = () => {}, teamVisible = () => false, getSnapshot, restoreSnapshot, getRows, getRoster = () => [], getBusy = () => false,
   onChanged = () => {}, message = () => {}, canPublish = () => true,
   hasLocalWorkspace = () => getRows().length > 0, saveLocalWorkspace = async () => false,
 }) {
   let state = null, actor = '', panel = '', working = false, problem = '', poll = null;
-  let status, cancellation = 0, query = '', chosenPackage = '', assignee = '', page = 0;
+  let status, cancellation = 0, query = '', chosenPackage = '', assignee = '', page = 0, chosenPerson='', chosenIssues='';
   let draftRoster = [], publishingActor = '', lastRoster;
   let selection = new Set(), onlyMine = false;
   const supported = typeof globalThis.showDirectoryPicker === 'function';
@@ -171,9 +173,9 @@ export function createSharedReviewControls({
     const persisted = remembered(next.pack);
     state = next;
     actor = rosterFor(next).includes(name || persisted) ? name || persisted : '';
-    selection.clear(); onlyMine = false;
+    selection.clear(); onlyMine = false;query=chosenPackage=chosenPerson=chosenIssues=assignee='';page=0;
     problem = '';
-    panel = canManage() ? 'assignments' : '';
+    panel = '';
     if (actor) remember(next.pack, actor);
     startPoll();
     update(true);
@@ -203,7 +205,7 @@ export function createSharedReviewControls({
         remember(next.pack,'');
       }
       if (assignee && !rosterFor(next).includes(assignee)) assignee = '';
-      if (couldManage !== canManage()) { panel = canManage() ? 'assignments' : ''; selection.clear(); }
+      if (couldManage !== canManage()) { panel = ''; selection.clear(); }
       problem = '';
       working = false;
       if (!same || hadProblem) { update(scopeBefore !== scopeToken(next) || !actor); render(); }
@@ -329,7 +331,7 @@ export function createSharedReviewControls({
       state = next;
       if (actor && !rosterFor(next).includes(actor)) { actor = ''; remember(next.pack,''); }
       if (assignee && !rosterFor(next).includes(assignee)) assignee = '';
-      if (couldManage !== canManage() || !actor) { panel = canManage() ? 'assignments' : ''; selection.clear(); }
+      if (couldManage !== canManage() || !actor) { panel = ''; selection.clear(); }
       working = false;
       update(couldManage !== canManage() || !actor || scopeBefore !== scopeToken(next));
       render();
@@ -346,103 +348,138 @@ export function createSharedReviewControls({
     }
   }
   const write = event => batchWrite([event]);
+  function setOnlyMine(value){if(!canManage()||working||getBusy())return;onlyMine=Boolean(value);selection.clear();update(true);render();}
 
+  function editTeam() {
+    const source=state;
+    if(!source||!actor)return;
+    const conflict=source.conflicts.some(item=>item.kind==='team');
+    editLiveTeam({team:source.team,readOnly:!canManage()||conflict,
+      async onSave(team){
+        if(JSON.stringify(team)===JSON.stringify(source.team))return true;
+        const updated=await write({kind:'team',sheetKey:'',team,basis:source.teamHead?.id??null});
+        if(updated)message('Shared review team saved.');
+        return updated;
+      },
+    });
+  }
+  function renderTeam() {
+    if(!teamMount)return;
+    if(!teamVisible()){teamMount.replaceChildren();return;}
+    if(!state||!canManage()){
+      teamMount.replaceChildren(node('p','Choose your reviewer name in the shared review bar to view the team and its assignments.','register-note'));
+      return;
+    }
+    teamMount.replaceChildren(drawAssignments(),...(panel==='conflicts'?[drawConflicts()]:[]));
+  }
   function drawAssignments() {
-    const box = node('section', '', 'register-note shared-assignments');
-    box.append(node('h3', 'Assignments'),
-      node('p', 'Assignments organise the work, but do not restrict access. Every active reviewer can review any drawing. Saved decisions stay on the drawing; wait for reviewers to sync before moving active work.', 'hint'));
-    const rows = getRows();
-    const options = combinePackageNames(rows.flatMap(row => Array.isArray(row.packages) ? row.packages : [])).sort();
-    const scopePackage = chosenPackage === '@none' ? '@none' : options.find(name => packageKey(name) === packageKey(chosenPackage)) ?? '';
-    const filtered = rows.filter(row => {
-      const pack = row.packages ?? [];
-      const name = [lens(row), row.input.name, valueOf(row, 'title'), ...(pack ?? []), memberName(state,state.assignments?.[sharedSheetKey(row)])].join(' ');
-      return normal(name).includes(normal(query)) && (!scopePackage || (scopePackage === '@none' ? !pack.length : pack.some(label => packageKey(label) === packageKey(scopePackage))));
+    const box=node('section','','shared-assignments team-assignments-workbench');
+    const overview=node('div','','team-assignment-heading');
+    const intro=node('div');intro.append(node('h3','Team & drawing assignments'),node('p','Manage responsibility across this submission. Every active reviewer retains full review permissions. Assignments never restrict access.','hint'));
+    const buttons=node('div','','actions');
+    buttons.append(button('Manage team',editTeam,{disabled:working||getBusy()}));
+    const conflicts=(state.conflicts?.length||0)+(state.held?.length||0);
+    if(conflicts)buttons.append(button('Sync conflicts ('+conflicts+')',()=>{panel=panel==='conflicts'?'':'conflicts';renderTeam();},{pressed:panel==='conflicts'}));
+    overview.append(intro,buttons);box.append(overview);
+    const rows=getRows(), workload=assignmentWorkload(rows,state.assignments,state.team);
+    const counts=node('div','','team-workload-metrics');
+    const metric=(label,value,tone,click,pressed)=>{const item=button('',click,{pressed,className:'team-workload-metric'});item.dataset.tone=tone;item.append(node('strong',value.toLocaleString('en-GB')),node('span',label));return item;};
+    const reset=()=>{query=chosenPackage=chosenPerson=chosenIssues='';page=0;selection.clear();renderTeam();};
+    const choosePerson=id=>{chosenPerson=id;page=0;selection.clear();renderTeam();};
+    counts.append(metric('Total drawings',workload.total,'neutral',reset,!chosenPerson&&!chosenIssues&&!chosenPackage&&!query),
+      metric('Assigned',workload.assigned,'ready',()=>choosePerson('@assigned'),chosenPerson==='@assigned'),
+      metric('Unassigned',workload.unassigned.drawings,'warning',()=>choosePerson(unassignedFilter),chosenPerson===unassignedFilter),
+      metric('Drawings with open issues',workload.openDrawings,'issue',()=>{chosenIssues='open';page=0;selection.clear();renderTeam();},chosenIssues==='open'));
+    box.append(counts);
+    const options=combinePackageNames(rows.flatMap(row=>Array.isArray(row.packages)?row.packages:[])).sort();
+    const scopePackage=chosenPackage==='@none'?'@none':options.find(name=>packageKey(name)===packageKey(chosenPackage))??'';
+    const people=rosterFor(state),allPeople=[...workload.byPerson.keys()];
+    if(chosenPerson&&!['@assigned',unassignedFilter,...allPeople].includes(chosenPerson))chosenPerson='';
+    const filtered=filterAssignmentRows(workload.items,{query,packageName:scopePackage,assignee:chosenPerson==='@assigned'?'':chosenPerson,issueFilter:chosenIssues},id=>memberName(state,id)||'Unassigned').filter(item=>chosenPerson!=='@assigned'||item.assignee).sort((a,b)=>assignmentCollator.compare(lens(a.row),lens(b.row))||a.row.number-b.row.number);
+    const eligible=new Set(filtered.map(item=>item.key));
+    for(const key of selection)if(!eligible.has(key))selection.delete(key);
+    const pages=Math.max(1,Math.ceil(filtered.length/pageSize));page=Math.min(page,pages-1);
+    const visible=filtered.slice(page*pageSize,(page+1)*pageSize);
+    const layout=node('div','','team-assignment-layout'), tablePane=node('div','','team-assignment-table-pane'), sidebar=node('aside','','team-reviewer-sidebar');
+    const search=node('input');search.type='search';search.placeholder='Drawing number, title or filename';search.value=query;
+    const packageFilter=dropdown([['','All packages'],['@none','Unpackaged'],...options.map(name=>[name,name])],scopePackage,'Package');
+    const personFilter=dropdown([['','All reviewers'],['@assigned','All assigned'],[unassignedFilter,'Unassigned'],...allPeople.map(name=>[name,memberName(state,name)])],chosenPerson,'Assignee filter');
+    const issueFilter=dropdown([['','All drawings'],['open','Open issues only'],['clear','No open issues']],chosenIssues,'Open issues filter');
+    const filters=node('div','','team-assignment-filters');
+    filters.append(label('Search drawings',search),label('Package',packageFilter),label('Assignee',personFilter),label('Open issues',issueFilter),button('Reset',reset));
+    search.addEventListener('input',()=>{
+      const end=search.selectionStart;query=search.value;page=0;selection.clear();renderTeam();
+      const next=teamMount.querySelector('.team-assignment-filters input[type=search]');next?.focus();next?.setSelectionRange(end,end);
     });
-    const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
-    page = Math.min(page, pages - 1);
-    const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
-    const search = node('input'); search.type = 'search'; search.placeholder = 'Drawing number, title or reviewer';
-    search.value = query;
-    const packageFilter = dropdown([['','All packages'], ['@none','Unpackaged'], ...options.map(name => [name, name])], scopePackage, 'Package');
-    const filters = node('div', '', 'actions');
-    filters.append(label('Find drawings', search), label('Package', packageFilter));
-    search.addEventListener('input', () => {
-      const end = search.selectionStart;
-      query = search.value; page = 0; selection.clear(); render();
-      const newSearch = mount.querySelector('.shared-assignments input[type="search"]');
-      newSearch?.focus(); newSearch?.setSelectionRange(end, end);
-    });
-    packageFilter.addEventListener('change', () => { chosenPackage = packageFilter.value; page = 0; selection.clear(); render(); });
-    box.append(filters);
-    const summary = node('p', `${filtered.length} drawings · ${selection.size} selected`, 'hint');
-    const people = rosterFor(state);
-    const workload = state.team.map(({id:name}) => {
-      const drawings = rows.filter(row => state.assignments?.[sharedSheetKey(row)] === name);
-      return `${memberName(state,name)}: ${drawings.length} drawings / ${drawings.reduce((n, row) => n + openIssues(row).length, 0)} open issues`;
-    });
-    box.append(node('p', workload.join(' · '), 'hint'));
-    const moving = node('p', '', 'hint');
-    moving.setAttribute('role', 'status');
-    const updateMoving = () => {
-      const overlap = [...selection].filter(key => state.assignments?.[key] && state.assignments[key] !== assignee).length;
-      moving.textContent = overlap ? `${overlap} selected drawing${overlap === 1 ? ' is' : 's are'} already assigned to someone else.` : '';
-    };
-    updateMoving();
-    const table = node('table'); const head = node('thead'); const header = node('tr');
-    for (const text of ['Select', 'Drawing', 'Package', 'Open issues', 'Assigned to']) header.append(node('th', text));
-    head.append(header); table.append(head);
-    const body = node('tbody');
-    for (const row of visible) {
-      const key = sharedSheetKey(row);
-      const entry = node('tr');
-      const td = node('td');
-      const checkbox = node('input'); checkbox.type = 'checkbox'; checkbox.checked = selection.has(key);
-      checkbox.disabled = working; checkbox.setAttribute('aria-label', `Select ${lens(row)} page ${row.number}`);
-      checkbox.addEventListener('change', () => {
-        if (checkbox.checked) selection.add(key); else selection.delete(key);
-        summary.textContent = `${filtered.length} drawings · ${selection.size} selected`;
-        updateMoving();
-        apply.disabled = working || !selection.size;
-      });
+    packageFilter.addEventListener('change',()=>{chosenPackage=packageFilter.value;page=0;selection.clear();renderTeam();});
+    personFilter.addEventListener('change',()=>choosePerson(personFilter.value));
+    issueFilter.addEventListener('change',()=>{chosenIssues=issueFilter.value;page=0;selection.clear();renderTeam();});
+    tablePane.append(filters);
+    const summary=node('strong','','team-selection-count');summary.setAttribute('role','status');
+    const moving=node('p','','hint team-assignment-moving');moving.setAttribute('role','status');
+    const locked=working||getBusy();
+    const selector=dropdown([['','Unassigned'],...people.map(name=>[name,memberName(state,name)])],assignee,'Assign to');
+    selector.disabled=locked;
+    selector.addEventListener('change',()=>{assignee=selector.value;updateSelection();});
+    const apply=button('Assign selected',async()=>{
+      if(!selection.size||working||getBusy()||assignee&&!rosterFor(state).includes(assignee))return;
+      const captured=[...selection].filter(key=>(state.assignments?.[key]||'')!==assignee);
+      if(!captured.length){message('The selected drawings already have that assignment.');return;}
+      const overlap=captured.filter(key=>state.assignments?.[key]).length;
+      if((captured.length>1||overlap)&&!globalThis.confirm(
+        `${assignee?`Assign to ${memberName(state,assignee)}`:'Remove assignment'} for ${captured.length} drawing${captured.length===1?'':'s'}?`+
+        (overlap?` ${overlap} already assigned; existing decisions are kept. The previous reviewer will see the new assignment at the next sync.`:'')))return;
+      if(await batchWrite(captured.map(sheetKey=>({kind:'assign',sheetKey,assignee})))){selection.clear();renderTeam();message(`Updated ${captured.length} drawing assignments.`);}
+    },{disabled:locked||!selection.size,className:'primary'});
+    const all=button('Select all matching',()=>{filtered.forEach(({key})=>selection.add(key));renderTeam();},{disabled:locked||!filtered.length});
+    const selectPage=button('Select this page',()=>{visible.forEach(({key})=>selection.add(key));renderTeam();},{disabled:locked||!visible.length});
+    const clear=button('Clear selection',()=>{selection.clear();renderTeam();},{disabled:locked||!selection.size});
+    const actions=node('div','','team-assignment-actions'),selectActions=node('div','','actions'),assignActions=node('div','','actions');
+    selectActions.append(summary,selectPage,all,clear);assignActions.append(label('Assign to',selector),apply);actions.append(selectActions,assignActions);tablePane.append(actions,moving);
+    const table=node('table'),head=node('thead'),header=node('tr'),body=node('tbody');
+    const pageCheck=node('input');pageCheck.type='checkbox';pageCheck.setAttribute('aria-label','Select all drawings on this page');pageCheck.disabled=locked||!visible.length;
+    pageCheck.addEventListener('change',()=>{for(const item of visible)pageCheck.checked?selection.add(item.key):selection.delete(item.key);renderTeam();});
+    const checkHead=node('th');checkHead.append(pageCheck);header.append(checkHead);
+    for(const name of ['Drawing number','Drawing title','Package','Assignee','Open issues'])header.append(node('th',name));
+    head.append(header);table.append(head);
+    for(const {row,key,assignee:owner,issueCount} of visible){
+      const entry=node('tr');entry.classList.toggle('team-selected',selection.has(key));
+      const td=node('td'),checkbox=node('input');checkbox.type='checkbox';checkbox.checked=selection.has(key);checkbox.disabled=locked;
+      checkbox.setAttribute('aria-label',`Select ${lens(row)} page ${row.number}`);
+      checkbox.addEventListener('change',()=>{if(checkbox.checked)selection.add(key);else selection.delete(key);entry.classList.toggle('team-selected',checkbox.checked);updateSelection();});
       td.append(checkbox);
-      entry.append(td, node('td', `${lens(row)} · page ${row.number}`), node('td', row.packages?.join(', ') || 'Unpackaged'),
-        node('td', String(openIssues(row).length)), node('td', memberName(state,state.assignments?.[key]) || 'Unassigned'));
-      body.append(entry);
+      const drawing=node('td');drawing.append(node('strong',lens(row)),node('small',`Page ${row.number} · ${row.input.name}`,'hint'));
+      const assignment=node('td'),badge=node('span',memberName(state,owner)||'Unassigned','team-assignment-badge');badge.dataset.tone=owner?'ready':'warning';assignment.append(badge);
+      const issue=node('td'),issueBadge=node('span',issueCount?issueCount+' open':'No open issues','team-assignment-badge');issueBadge.dataset.tone=issueCount?'warning':'neutral';issue.append(issueBadge);
+      entry.append(td,drawing,node('td',valueOf(row,'title')||'—'),node('td',row.packages?.join(', ')||'Unpackaged'),assignment,issue);body.append(entry);
     }
     table.append(body);
-    const scroll = node('div', '', 'table-wrap'); scroll.append(table);
-    if (visible.length) box.append(scroll); else box.append(node('p', 'No drawings match these filters.', 'hint'));
-    const paginate = node('div', '', 'actions');
-    paginate.append(button('Previous', () => { page--; render(); }, {disabled: !page}),
-      node('span', `Page ${page + 1} of ${pages}`, 'hint'),
-      button('Next', () => { page++; render(); }, {disabled: page + 1 >= pages}));
-    box.append(paginate, summary, moving);
-    if (!visible.length) return box;
-    const action = node('div', '', 'actions');
-    const selector = dropdown([['','Unassigned'], ...people.map(name => [name,memberName(state,name)])], assignee, 'Assign to');
-    selector.disabled = working;
-    selector.addEventListener('change', () => { assignee = selector.value; updateMoving(); });
-    const apply = button('Assign selected', async () => {
-      if (!selection.size) return;
-      if (assignee && !rosterFor(state).includes(assignee)) return;
-      const captured = [...selection].filter(key => (state.assignments?.[key] || '') !== assignee);
-      if (!captured.length) { message('The selected drawings already have that assignment.'); return; }
-      const overlap = captured.filter(key => state.assignments?.[key]).length;
-      if ((captured.length > 1 || overlap) && !globalThis.confirm(
-        `${assignee ? `Assign to ${memberName(state,assignee)}` : 'Remove assignment'} for ${captured.length} drawing${captured.length === 1 ? '' : 's'}?` +
-        (overlap ? ` ${overlap} already assigned; existing decisions are kept. The previous reviewer will see the new assignment at the next sync.` : '')
-      )) return;
-      if (await batchWrite(captured.map(sheetKey => ({kind:'assign',sheetKey,assignee})))) {
-        selection.clear(); render(); message(`Updated ${captured.length} drawing assignments.`);
-      }
-    }, { disabled: working || !selection.size, className: 'primary' });
-    action.append(button('Select this page', () => { visible.forEach(row => selection.add(sharedSheetKey(row))); render(); }, {disabled: working}),
-      button('Select all matching', () => { filtered.forEach(row => selection.add(sharedSheetKey(row))); render(); }, {disabled: working}),
-      button('Clear selection', () => { selection.clear(); render(); }, {disabled: working}),
-      label('Assign to', selector), apply);
-    box.append(action);
-    return box;
+    const scroll=node('div','','table-wrap team-assignment-table');scroll.append(table);
+    if(visible.length)tablePane.append(scroll);else tablePane.append(node('p','No drawings match these filters. Reset filters to see the full team workload.','register-note'));
+    function updateSelection(){
+      summary.textContent=`${selection.size} selected`;apply.disabled=locked||!selection.size;clear.disabled=locked||!selection.size;
+      const overlap=[...selection].filter(key=>state.assignments?.[key]&&state.assignments[key]!==assignee).length;
+      moving.textContent=overlap?`${overlap} selected drawing${overlap===1?' is':'s are'} already assigned to someone else.`:'';
+      moving.hidden=!overlap;
+      pageCheck.checked=visible.length>0&&visible.every(({key})=>selection.has(key));
+      pageCheck.indeterminate=!pageCheck.checked&&visible.some(({key})=>selection.has(key));
+    }
+    updateSelection();
+    const paginate=node('div','','team-assignment-pagination');
+    paginate.append(node('span',`${visible.length? page*pageSize+1:0}–${Math.min((page+1)*pageSize,filtered.length)} of ${filtered.length} drawings · ${pages} page${pages===1?'':'s'}`,'hint'));
+    const paginationButtons=node('div','','actions');
+    paginationButtons.append(button('‹ Previous',()=>{page--;renderTeam();},{disabled:!page}),button('Next ›',()=>{page++;renderTeam();},{disabled:page+1>=pages}));
+    paginate.append(paginationButtons);tablePane.append(paginate,node('p','Your personal review filter does not change this full-team assignment register. Assignment changes preserve all saved review decisions.','hint'));
+    sidebar.append(node('h3','Review team'),node('p','Select a reviewer to view their assigned drawings. All active reviewers have equal permissions.','hint'));
+    for(const id of allPeople){
+      const counts=workload.byPerson.get(id);
+      const item=button('',()=>choosePerson(id),{pressed:chosenPerson===id,className:'team-reviewer-row'});
+      const identity=node('div');identity.append(node('strong',memberName(state,id)+(id===actor?' · You':'')),node('small',counts.openDrawings+' drawing'+(counts.openDrawings===1?'':'s')+' with open issues','hint'));
+      item.append(identity,node('strong',String(counts.drawings),'team-reviewer-count'));sidebar.append(item);
+    }
+    const unassigned=button('',()=>choosePerson(unassignedFilter),{pressed:chosenPerson===unassignedFilter,className:'team-reviewer-row'});
+    unassigned.append(node('strong','Unassigned'),node('strong',String(workload.unassigned.drawings),'team-reviewer-count'));sidebar.append(unassigned);
+    layout.append(tablePane,sidebar);box.append(layout);return box;
   }
   function drawConflicts() {
     const box = node('section', '', 'register-note shared-conflicts');
@@ -545,39 +582,29 @@ export function createSharedReviewControls({
       const choose = dropdown([['','Choose your name'], ...names.map(name => [name, memberName(state,name)])], actor, 'Reviewing as');
       choose.disabled = working;
       choose.addEventListener('change', () => {
-        actor = choose.value; remember(state.pack, actor); panel = canManage() ? 'assignments' : ''; onlyMine = false;
+        actor = choose.value; remember(state.pack, actor); panel = ''; onlyMine = false;
         selection.clear(); update(true); render();
       });
-      tools.append(node('strong', canManage() ? onlyMine ? 'Shared review · My assigned drawings' : 'Shared review · All drawings' : 'Shared review'),
+      tools.className+=' shared-review-bar';
+      const scope=node('strong', canManage() ? onlyMine ? 'Shared review · My assigned drawings' : 'Shared review · All drawings' : 'Shared review','shared-review-scope');
+      scope.dataset.scope=onlyMine?'mine':'all';
+      tools.append(scope,
         label('Reviewing as (self-declared)', choose),
         button('Refresh now', () => void sync({force:true}), {disabled:working || getBusy()}),
         button('Leave shared review', leave, {disabled:working || getBusy()}));
       const name = state.pack.snapshot.profileName || state.folder?.name || 'Shared drawing set';
       const mine = canManage() ? ' · ' + getRows().filter(row=>state.assignments?.[sharedSheetKey(row)]===actor).length + ' assigned to you' : '';
       body.append(node('p', `${name} · drawing set v${state.pack.version}${mine}`, 'hint'));
+      if(canManage()){const total=getRows().length,mineCount=getRows().filter(row=>state.assignments?.[sharedSheetKey(row)]===actor).length;const badge=node('span',onlyMine?`Viewing ${mineCount.toLocaleString('en-GB')} of ${total.toLocaleString('en-GB')} drawings · Personal filter`:`Viewing all ${total.toLocaleString('en-GB')} drawings`,'shared-review-scope-count');badge.dataset.scope=onlyMine?'mine':'all';tools.append(badge);}
       if (!actor) body.append(node('p', 'Choose your name to review and assign drawings. All active reviewers have the same permissions.', 'hint'));
-      else if (onlyMine) body.append(node('p','My assigned drawings filters the review and working exports only. Final QA and submission completion always verify the complete drawing set.','hint'));
+      else if (onlyMine) body.append(node('p','Personal filter applies to Review and working exports only. Team & assignments and final QA always use the full drawing set.','hint'));
       if (canManage()) tools.append(button(onlyMine ? 'Show all drawings' : 'My assigned drawings', ()=>{
-        onlyMine=!onlyMine; selection.clear(); update(true); render();
+        setOnlyMine(!onlyMine);
       },{pressed:onlyMine,disabled:working||getBusy()}));
-      if (canManage()) tools.append(button('Assignments', () => { panel = panel === 'assignments' ? '' : 'assignments'; render(); },
-        {pressed:panel === 'assignments', disabled:working}));
-      if (actor) tools.append(button('Team members', () => {
-        const source = state;
-        const conflict = source.conflicts.some(item => item.kind === 'team');
-        editLiveTeam({team:source.team, readOnly:!canManage() || conflict,
-          async onSave(team) {
-            if (JSON.stringify(team) === JSON.stringify(source.team)) return true;
-            const updated = await write({kind:'team',sheetKey:'',team,basis:source.teamHead?.id ?? null});
-            if (updated) message('Shared review team saved.');
-            return updated;
-          },
-        });
-      }, {disabled:working}));
+      if (canManage()) {tools.append(button('Team & assignments →',()=>{panel='';showTeam();renderTeam();},{className:'primary',disabled:working||getBusy()}),button('Assignments',()=>{panel='';showTeam();renderTeam();},{disabled:working||getBusy()}));}
+      if(actor)tools.append(button('Team members',editTeam,{disabled:working}));
       if (actor) tools.append(button(`Sync conflicts (${(state.conflicts?.length || 0) + (state.held?.length || 0)})`,
-        () => { panel = panel === 'conflicts' ? '' : 'conflicts'; render(); }, {pressed:panel === 'conflicts',disabled:working}));
-      if (panel === 'assignments' && canManage()) body.append(drawAssignments());
-      if (panel === 'conflicts' && actor) body.append(drawConflicts());
+        () => { panel = 'conflicts'; showTeam();renderTeam(); }, {pressed:panel === 'conflicts',disabled:working}));
     }
     // Secondary shared-review actions belong together rather than forming a long button row.
     const sharedMenu = document.createElement('details');
@@ -596,10 +623,11 @@ export function createSharedReviewControls({
       }, {capture:true});
     }
     mount.replaceChildren(tools, status, body);
-    setStatus();
+    setStatus();renderTeam();
   }
   return {
-    render, open, publish: showPublish, leave, sync, inScope, inView, write, batchWrite, writeMany: batchWrite,
+    render, renderTeam, setOnlyMine, open, publish: showPublish, leave, sync, inScope, inView, write, batchWrite, writeMany: batchWrite,
+    assignmentName(row){return state ? (memberName(state,state.assignments?.[sharedSheetKey(row)])||'Unassigned') : '';},
     get lastRoster() { return lastRoster; }, get active() { return Boolean(state); }, get state() { return state; }, get actor() { return actor; },
     get onlyMine() { return onlyMine; }, get canManage() { return canManage(); }, get isLead() { return canManage(); }, get actorName() { return memberName(state,actor); }, get isSynced() { return Boolean(state?.lastSyncedAt && !problem && !working); },
     get lastError() { return problem; }, get working() { return working; },

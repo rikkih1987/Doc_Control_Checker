@@ -15,7 +15,7 @@ const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', o
 export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy, getExportBusy = getBusy,
   getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, configureBatchReviewer = () => () => {}, startQueue, moveQueue, repaint, message,
   isRowInScope = () => true, canDecide = () => true, includePackItems = () => true, getExportInfo = () => null,
-  getDrawingStatus = () => 'all', resetDrawingStatus = () => {}, getDrawingQa, getQuickDrawings, openQuickDrawing, resetQuickCheck, getIssueQueuePosition, getStep, navigateReview, pauseQuickCheck, resumeQuickCheck }) {
+  getDrawingStatus = () => 'all', resetDrawingStatus = () => {}, getDrawingQa, getQuickDrawings, openQuickDrawing, resetQuickCheck, getIssueQueuePosition, getStep, navigateReview, pauseQuickCheck, resumeQuickCheck, isSharedReview = () => false }) {
   const filters = { ...defaults };
   const filterKinds = () => parseReviewKinds(filters.severity);
   const kindLabels = {blocking:'Blocking', warning:'Warnings', rejected:'Rejected', skipped:'Skipped', pending:'Waiting for OCR / graphics', pass:'Passed'};
@@ -446,6 +446,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     updateSelection();
   }
   function render() {
+    if(mode==='team'){updateVisibility();paintQuickTab(quickPaused?'Resume saved pass':'Open review queue');return;}
     if (dirty) buildIndex();
     updateFacets();
     updatePackageFacet();
@@ -533,18 +534,19 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     }
     const sheet=getStep()==='sheet';
     const current=sheet?'sheet':mode;
-    for(const [id,tab] of [['issues','review-issues-tab'],['drawings','review-drawings-tab'],['quick','quick-review'],['sheet','review-sheet-tab'],['submission','review-submission-tab']]){
+    for(const [id,tab] of [['issues','review-issues-tab'],['drawings','review-drawings-tab'],['quick','quick-review'],['sheet','review-sheet-tab'],['submission','review-submission-tab'],['team','review-team-tab']]){
       ui[tab].setAttribute('aria-pressed',String(id===current));
       if(id===current)ui[tab].setAttribute('aria-current','page');else ui[tab].removeAttribute('aria-current');
-      ui[tab].disabled=getBusy()||(id==='sheet'&&!getResults().some(isRowInScope));
+      ui[tab].disabled=getBusy()||(id==='sheet'&&!getResults().some(isRowInScope))||(id==='team'&&!isSharedReview());
+      if(id==='team')ui[tab].hidden=!isSharedReview();
     }
     ui.workspace.dataset.reviewMode=current;
   }
   function updateVisibility() {
     updateNavigation();
-    for (const id of ['issues','drawings','quick','submission']) byId(`${id}-pane`).hidden=mode!==id;
+    for (const id of ['issues','drawings','quick','submission','team']) byId(`${id}-pane`).hidden=mode!==id;
     const isQuick=mode==='quick';
-    byId('list-tools').hidden=mode==='submission'||isQuick;
+    byId('list-tools').hidden=mode==='submission'||mode==='team'||isQuick;
     byId('list-title').textContent=mode==='drawings'?'Drawing register':isQuick?'Review queue':'Issues by drawing';
     const view=isQuick?quickOrigin:mode;
     for (const id of ['group','state']) byId(`${id}-label`).hidden=view==='drawings';
@@ -557,6 +559,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   }
   function setMode(next,{paint=true}={}) {
     if(next==='quick'){openQuickReview();return;}
+    if(next==='team'&&!isSharedReview())return;
     if(mode==='quick'&&next!==mode){pauseQuickCheck();quickPaused=true;}
     rememberListSeverity();
     if(['drawings','issues'].includes(next)){
@@ -647,6 +650,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   byId('drawings-tab').addEventListener('click', () => navigateReview('drawings'));
   byId('sheet-tab').addEventListener('click', () => navigateReview('sheet'));
   byId('submission-tab').addEventListener('click', () => navigateReview('submission'));
+  byId('team-tab').addEventListener('click',()=>navigateReview('team'));
   byId('defer-warnings').addEventListener('change', () => repaint());
   quickButton.addEventListener('click',()=>navigateReview('quick'));
   function openQuickReview() {

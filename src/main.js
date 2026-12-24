@@ -3512,6 +3512,7 @@ function navigateReview(view){
   if(step!=='review')return;
   if(reviewControls.mode!==view&&reviewControls.mode!=='quick')resetQuickCheck();
   reviewControls.setMode(view);
+  sharedReview?.renderTeam();
 }
 ui['close-inspector'].addEventListener('click', () => navigateReview(sheetReturnMode));
 
@@ -3734,6 +3735,14 @@ ui['show-unassigned-layouts'].addEventListener('click',()=>{
 });
 function drawRegister() {
   if (!['review','sheet'].includes(step)) return;
+  const scope=ui['review-personal-scope'];
+  scope.hidden=!sharedActive()||!sharedReview.onlyMine;
+  if(!scope.hidden){
+    const count=results.filter(sharedViewScope).length,total=results.length;
+    ui['review-personal-scope-label'].textContent=`Review filter: My assigned drawings · ${count.toLocaleString('en-GB')} of ${total.toLocaleString('en-GB')}`+
+      (step==='review'&&reviewControls.mode==='team'?' · Team view shows everyone':'');
+    ui['review-show-all-scope'].disabled=reviewBusy();
+  }
   paintReviewerIdentity();
   reviewControls.updateNavigation();
   const visibleRows = results.filter(sharedViewScope);
@@ -3741,10 +3750,11 @@ function drawRegister() {
     ? new Set(visibleRows.filter(row => !documents.has(row.input.key)).map(row => row.input.key)).size
     : inputs.filter(input => !documents.has(input.key)).length;
   ui['results-summary'].textContent = sharedActive() && !sharedReview.actor ? 'Choose your name to review the drawing set.' :
-    `${visibleRows.length} sheets · ${visibleRows.filter(isFlagged).length} with open checks` +
+    `${visibleRows.length} sheets${sharedActive()&&sharedReview.onlyMine?' of '+results.length+' · My assigned drawings':''} · ${visibleRows.filter(isFlagged).length} with open checks` +
     (disconnectedCount ? ` · ${disconnectedCount} PDFs to reconnect` : '');
   if(step==='sheet'){ui['selected-checks'].hidden=true;return;}
   reviewControls.render();
+  if(reviewControls.mode==='team'){ui['selected-checks'].hidden=true;return;}
   drawSelectedDrawing();
   ui['review-package-label'].hidden = !rules.drawingPackages?.length && !results.some(row => row.packages?.length);
   ui['package-grouping-status'].hidden = !packageRunNeeded;
@@ -3782,11 +3792,11 @@ function drawRegister() {
   const hasHistory = results.some(row => row.history);
   const hasMatching = results.some(row => row.matchingText?.length);
   const hasPackages = rules.drawingPackages?.length || results.some(row => row.packages?.length);
-  const headers = ['Select', 'Drawing number', 'Title', 'Checks', 'Rev.', 'Status', 'Filename', 'Template', 'Printed size', 'PDF size', ...(hasPackages ? ['Packages'] : []),
+  const headers = ['Select', 'Drawing number', 'Title', 'Checks', ...(sharedActive()?['Assigned to']:[]), 'Rev.', 'Status', 'Filename', 'Template', 'Printed size', 'PDF size', ...(hasPackages ? ['Packages'] : []),
     ...extraFields, ...(hasHistory ? ['Revision history'] : []), ...(hasMatching ? ['Matching text'] : []),
     ...presenceColumns.map(({ label }) => label), ...(previousPack ? ['Change'] : [])];
   const displayHeading = name => name === 'Template' ? 'Title block layout' : name === 'Packages' ? 'Drawing packages' : name === 'Checks' ? 'QA result' : name;
-  const extraStart = 10 + (hasPackages ? 1 : 0);
+  const extraStart = 10 + (hasPackages ? 1 : 0) + (sharedActive()?1:0);
   const columns = headers.map((label, index) => {
     const custom = index >= extraStart && index < extraStart + extraFields.length;
     return { key: custom ? `custom:${canonical(label)}` : `standard:${label}`,
@@ -3838,7 +3848,7 @@ function drawRegister() {
     reviewCell.append(reviewBadge(cell('span','','review-badge'),state.kind,state.label));
     if (state.pending && state.kind!=='pending') reviewCell.append(reviewBadge(cell('span','','review-badge'), 'pending','OCR pending'));
     if (state.finding) reviewCell.append(cell('span',state.finding,'review-finding-summary'));
-    tr.append(selectCell, reference, registerValue(row, 'title'), reviewCell, registerValue(row, 'revision'), registerValue(row, 'status'),
+    tr.append(selectCell, reference, registerValue(row, 'title'), reviewCell, ...(sharedActive()?[cell('td',sharedReview.assignmentName(row),'assigned-reviewer-cell')]:[]), registerValue(row, 'revision'), registerValue(row, 'status'),
       registerValue(row, 'filename', row.input.name), registerValue(row, 'titleBlock', row.template?.name ?? 'Unassigned'),
       registerValue(row, 'sheetSize', row.sheetSize?.printed?.code ?? (row.sheetSize?.box ? 'Unread' : '')),
       registerValue(row, 'pdfSize', pdfSizeLabel(row.sheetSize?.pdf)));
@@ -6649,7 +6659,7 @@ const reviewControls = createReviewControls({
   getCurrentKey: currentReviewKey, keyFor: queueKey, open: openCheck,
   getDrawingStatus: () => filter, resetDrawingStatus: () => { filter = 'all'; }, getDrawingQa:drawingQaStatus,
   getQuickDrawings: quickDrawingEntries, openQuickDrawing, resetQuickCheck,
-  getStep:()=>step,navigateReview,pauseQuickCheck,resumeQuickCheck,
+  getStep:()=>step,navigateReview,pauseQuickCheck,resumeQuickCheck,isSharedReview:sharedActive,
   getIssueQueuePosition: () => ({ index: quickIndex, length: quickKeys.length }),
   retry(entry) {
     ui['skipped-drawings'].open = true;
@@ -6845,7 +6855,7 @@ ui['upload-corrected-files'].onclick=ui['upload-corrected-review'].onclick=()=>v
 ui['replacement-history'].onclick=openCorrectionHistory;
 
 sharedReview = createSharedReviewControls({
-  mount: ui['shared-review-tools'], getSnapshot: snapshot,
+  mount: ui['shared-review-tools'], teamMount:ui['shared-team-mount'], showTeam:()=>navigateReview('team'), teamVisible:()=>step==='review'&&reviewControls.mode==='team', getSnapshot: snapshot,
   getRows: () => results, getRoster: reviewRoster, getBusy: () => busy, hasLocalWorkspace, saveLocalWorkspace,
   canPublish() {
     if (!results.length) return 'Extract your drawing set before sharing it.';
@@ -6880,7 +6890,9 @@ sharedReview = createSharedReviewControls({
     }
     if (scopeChanged || (selectedRow && !sharedViewScope(selectedRow))) {
       bulkSelection.clear();
+      const stayTeam=state&&reviewControls.mode==='team';
       reviewControls.resetSession();
+      if(stayTeam)reviewControls.setMode('team',{paint:false});
       currentCheck = undefined;
       quick = false;
     }
@@ -6894,6 +6906,7 @@ sharedReview = createSharedReviewControls({
   message,
 });
 ui['open-shared-review'].addEventListener('click', () => { if (!busy) void sharedReview.open(); });
+ui['review-show-all-scope'].addEventListener('click',()=>sharedReview.setOnlyMine(false));
 sharedReview.render();
 
 function drawCheckReview(keepDraft = false) {
@@ -6907,7 +6920,7 @@ function drawCheckReview(keepDraft = false) {
   panel.classList.toggle('check-approved',resolved);
   panel.classList.toggle('check-rejected',rejected);
   const hiddenResolved = step==='review' && resolved && !reviewControls.showsIssue(queueKey(row, issue));
-  panel.hidden = !['review','sheet'].includes(step) || step==='review'&&reviewControls.mode==='submission' || !issue || !sharedViewScope(row) || hiddenResolved;
+  panel.hidden = !['review','sheet'].includes(step) || step==='review'&&['submission','team'].includes(reviewControls.mode) || !issue || !sharedViewScope(row) || hiddenResolved;
   if(step==='sheet'&&row!==selectedRow)panel.hidden=true;
   if (panel.hidden) {
     if (hiddenResolved || !issue) {

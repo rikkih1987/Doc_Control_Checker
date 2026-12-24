@@ -438,6 +438,8 @@
           <button type="button" id="quick-review" aria-pressed="false" aria-controls="review-quick-pane">Quick review</button>
           <button type="button" id="review-sheet-tab" aria-pressed="false" aria-controls="inspector"><span>Sheet review</span><small>PDF and field checks</small></button>
           <button type="button" id="review-submission-tab" aria-pressed="false" aria-controls="review-submission-pane"><span>Submission &amp; exports</span><small>Readiness and reports</small></button>
+          <button type="button" id="review-team-tab" aria-pressed="false" aria-controls="review-team-pane" hidden><span>Team &amp; assignments</span><small>Collaborative review</small></button>
+          <div id="review-personal-scope" class="review-personal-scope" role="status" hidden><strong id="review-personal-scope-label"></strong><button id="review-show-all-scope" type="button">Show all drawings</button></div>
         </nav>
         <section class="panel results" aria-labelledby="results-title" hidden>
           <div id="review-list-tools">
@@ -520,6 +522,7 @@
           <div class="table-wrap"><table id="results-table"><thead><tr id="result-headers"></tr></thead><tbody id="result-rows"></tbody></table></div>
           <div class="review-pager"><button id="review-drawing-prev" type="button" aria-label="Previous">‹ Previous</button><span id="review-drawing-page" aria-live="polite"></span><button id="review-drawing-next" type="button" aria-label="Next">Next ›</button></div>
           </div>
+          <section id="review-team-pane" class="review-team-pane" hidden aria-label="Team and assignments"><div id="shared-team-mount"></div></section>
           <section id="review-submission-pane" class="review-submission-pane" hidden aria-labelledby="review-submission-heading">
           <div class="panel-header"><div><h2 id="review-submission-heading">Submission &amp; exports</h2><p class="hint">Verify the drawing set, replace corrected PDFs, and export your QA results. Step 5 Compare stays separate.</p></div></div>
           <section class="review-signoff" aria-labelledby="review-signoff-title">

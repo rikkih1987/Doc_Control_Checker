@@ -33,7 +33,7 @@ with sync_playwright() as p:
     manager.get_by_role('button',name='Done',exact=True).click();page.locator('#scan').click()
     expect(page.locator('#results-summary')).to_contain_text('3 sheets',timeout=30000)
     tabs=page.locator('#review-workspace-tabs')
-    expect(tabs.locator('button')).to_have_count(5)
+    expect(tabs.locator('button:visible')).to_have_count(5)
     identity=page.locator('#reviewer-identity-name')
     identity.fill('Rikki Test');identity.press('Tab')
     def view(tab,pane):

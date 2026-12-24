@@ -273,11 +273,11 @@ Use one approved shared folder so everyone sees the latest review decisions.
 
 1. Prepare the drawing set, rules and expected list. Put the original PDFs where everyone can access them.
 2. In Review choose **Share this review**, confirm the team and publishing name, then **Choose folder & publish**.
-3. Open **Assignments**. Filter by package, select drawings, choose a reviewer and **Assign selected**.
+3. Open **Team & assignments**. See the whole workload; select a reviewer or filter by package, assignee and open issues. Select drawings and choose **Assign selected**.
 
 {img publish|Publish once to a dedicated shared review folder.}
 
-{img assign|Assign filtered drawings in bulk. Reassignments retain previous decisions.}
+{img assign|The full-width tab shows assigned / unassigned drawings, each reviewer’s workload, filters and bulk assignment. Reassignments retain previous decisions.}
 
 > **Example:** 100 outstanding drawings: assign 40 to Alex, 30 to Priya and 30 to Jordan. Shared-folder synchronisation reads everyone's changes; there is no manual merge.
 
@@ -285,12 +285,12 @@ Use one approved shared folder so everyone sees the latest review decisions.
 Join the same review, not separate offline copies.
 
 1. **Open shared review** from the welcome page's More review options and choose the same folder and your name. Reconnect exact original PDFs.
-2. Select **My assigned drawings** or Show all drawings. Review normally. Check Last synced; **Refresh now** if needed.
-3. Resolve any **Sync conflicts**. Any active reviewer can assign, approve, export and complete once the full submission is ready.
+2. Select **My assigned drawings** or **Show all drawings**. The blue scope indicator shows the personal count out of the total, even in Quick review. **Refresh now** if needed.
+3. Open **Team & assignments** to see everyone, regardless of personal scope. Resolve any **Sync conflicts**. All active reviewers have the same rights.
 
 {cards Alex|40 drawings|Priya|30 drawings|Jordan|30 drawings}
 
-{img queue|My assigned drawings focuses your work. Final QA still covers the full set, not just your assignment.}
+{img queue|The personal blue scope indicator stays visible on Review. Final QA covers the full set.}
 
 > **Example:** Alex finishes and closes DC Wizard. Priya can continue and complete the review. Test your real shared-folder permissions and simultaneous edits before a live project rollout.
 
