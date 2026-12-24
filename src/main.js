@@ -259,6 +259,29 @@ function requireReviewer(){
   message('Choose your name in the Review tab before recording decisions.');
   document.querySelector('#reviewer-identity-select')?.focus();return false;
 }
+function configureDecisionReviewer(container){
+    container.replaceChildren();
+    const name=selectedReviewer();
+    if(name){
+      container.append(el('p','Reviewing as: '+name,'hint'));
+      return ()=>{if(selectedReviewer()!==name)throw new Error('The active reviewer changed. Reopen this review action.');};
+    }
+    if(sharedActive()){
+      container.append(el('p','Choose your reviewer name in the shared review before applying decisions.','hint'));
+      return ()=>{throw new Error('Cancel this dialog and select your name under Reviewing as.');};
+    }
+    const members=rosterDraft.members.filter(member=>member.active!==false);
+    const control=el(members.length?'select':'input');
+    if(members.length)control.append(new Option('Choose your name',''),...members.map(member=>new Option(member.name,member.id)));
+    else {control.maxLength=80;control.placeholder='Enter your name';}
+    control.setAttribute('aria-label','Reviewing as');
+    container.append(field('Reviewing as (required)',control),el('p','Your name is recorded on the decision.','hint'));
+    return ()=>{
+      const ok=members.length?localReviewer.select(control.value,rosterDraft):localReviewer.declare(control.value,rosterDraft);
+      if(!ok){control.focus();throw new Error('Choose your name before applying decisions.');}
+      paintReviewerIdentity();
+    };
+  }
 function paintReviewerIdentity(){
   let mount=document.getElementById('reviewer-identity');
   if(!mount){mount=document.createElement('div');mount.id='reviewer-identity';mount.className='actions register-note';ui['shared-review-tools'].before(mount);}
@@ -6568,11 +6591,12 @@ const reviewControls = createReviewControls({
     message(`Retry ${entry.file} from Add PDFs, or record an explicit exclusion under Skipped drawings.`);
   },
   save: (row,issue,outcome,reason)=>{if(requireReviewer())saveDecision(row,issue,outcome,reason,selectedReviewer());},
+  configureBatchReviewer: configureDecisionReviewer,
   async saveBatch(entries, outcome, reason) {
-    if(outcome==='approve'&&entries.some(({row,issue})=>uncertainReading(row,issue.field))){message('Verify each conflicting reading from its PDF before approving.');return false;}
+    if(outcome==='approve'&&entries.some(({row,issue})=>uncertainReading(row,issue.field)))throw new Error('Verify each conflicting reading from its PDF before approving.');
     let saved=true;
-    if(!sharedActive()){if(!requireReviewer())return false;for(const {row,issue} of entries)saveDecision(row,issue,outcome,reason,selectedReviewer());}
-    else{if(!entries.every(({row})=>sharedWriteAllowed(row)))return false;saved=await sharedReview.writeMany(entries.map(({row,issue})=>buildSharedDecision(row,issue,outcome,reason)));}
+    if(!sharedActive()){if(!selectedReviewer())throw new Error('Choose your reviewer name before applying decisions.');for(const {row,issue} of entries)saveDecision(row,issue,outcome,reason,selectedReviewer());}
+    else{if(!entries.every(({row})=>sharedWriteAllowed(row)))throw new Error('Your review scope changed. Cancel and preview the current selection again.');saved=await sharedReview.writeMany(entries.map(({row,issue})=>buildSharedDecision(row,issue,outcome,reason)));if(!saved)throw new Error(sharedReview.lastError||'The shared review could not confirm the decisions. Refresh the shared review and check for conflicts.');}
     if(saved&&outcome==='reject'&&entries.some(({row,issue})=>currentCheck?.row===row&&currentCheck.key===issueKey(row,issue))){
       for(const {row,issue} of entries)visited.add(queueKey(row,issue));
       if(quick&&reviewControls.mode==='quick')moveReviewQueue();else resetQuickCheck();
@@ -6845,6 +6869,13 @@ function drawCheckReview(keepDraft = false) {
   reason.value = decision?.reason ?? '';
   label.append(reason);
   const actions = cell('div', '', 'actions');
+  const reviewIdentity=el('div','','decision-reviewer');
+  const reviewError=el('p','','decision-save-error');reviewError.hidden=true;reviewError.setAttribute('role','alert');
+  const decisionReviewer=actionable?configureDecisionReviewer(reviewIdentity):()=>{};
+  function confirmDecisionReviewer(){
+    reviewError.hidden=true;
+    try{decisionReviewer();return true;}catch(error){reviewError.textContent=error.message;reviewError.hidden=false;return false;}
+  }
   const approve = button('Approve exception', () => decide('approve'), {
     'data-help': 'Record approval. A blocking exception requires a reason.',
   });
@@ -6858,6 +6889,7 @@ function drawCheckReview(keepDraft = false) {
   similar.disabled = !actionable || reviewBusy() || resolved || uncertainReading(row,issue.field);
   const close = button('Close check', () => { resetQuickCheck(); drawRegister(); drawCheckReview(); });
   const reopen = button('Clear decision', async () => {
+    if(!confirmDecisionReviewer())return;
     if (await recordDecision(row, issue, '', '')) refresh();
   });
   const next = button('Skip for later', () => {
@@ -6898,8 +6930,8 @@ function drawCheckReview(keepDraft = false) {
   retrySheet.disabled = busy || !connected || sharedActive();
   function noteRequired(outcome) { return outcome === 'return' || (outcome === 'approve' && issue.blocking !== false); }
   async function decide(outcome) {
-    if (!actionable || (noteRequired(outcome) && !reason.value.trim())) return;
-    if (!(await recordDecision(row, issue, outcome, reason.value.trim()))) return;
+    if (!actionable || (noteRequired(outcome) && !reason.value.trim()) || !confirmDecisionReviewer()) return;
+    if (!(await recordDecision(row, issue, outcome, reason.value.trim()))) {reviewError.textContent=sharedActive()?sharedReview.lastError||'The shared decision could not be confirmed. Refresh and try again.':'The decision could not be saved. Check the selected drawing and try again.';reviewError.hidden=false;return;}
     visited.add(queueKey(row, issue));
     const wasQuick=quick&&reviewControls.mode==='quick';
     if(!wasQuick&&(outcome==='reject'||(step==='sheet'&&outcome==='approve')))resetQuickCheck();
@@ -6933,7 +6965,7 @@ function drawCheckReview(keepDraft = false) {
     ...(rejected?[cell('p','This check is closed as rejected and the drawing remains failed. Clear the decision to review it again, or upload a corrected PDF.','check-rejection-detail')]:[]),
     ...(!connected ? [cell('p', 'Reconnect the PDF before recording a check decision.', 'hint')] : []),
     ...(layoutEvidence ? [layoutEvidence] : []),
-    references, ...(verifyConflict?[verifyConflict]:[]), ...(actionable && field && !uncertainReading(row,issue.field) ? [correction, correct] : []), ...(row.error ? [] : [label]), actions);
+    references, ...(verifyConflict?[verifyConflict]:[]), ...(actionable && field && !uncertainReading(row,issue.field) ? [correction, correct] : []), ...(row.error ? [] : [label,reviewIdentity,reviewError]), actions);
 }
 function parseProjectReferenceLink(link) {
   if(!link?.address)return null;

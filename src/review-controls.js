@@ -13,7 +13,7 @@ const storageKey = 'dcw.review.preferences.v1';
 const labels = { blocking: 'Blocking', warning: 'Warning', skipped: 'Skipped', open: 'Open', reject: 'Rejected', approve: 'Approved', ignore: 'Ignored', return: 'Returned for review' };
 
 export function createReviewControls({ ui, cell, button, getResults, getCoverage, getDocuments, getBusy, getExportBusy = getBusy,
-  getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, startQueue, moveQueue, repaint, message,
+  getCurrentKey, keyFor, evidence, open, retry, save, saveBatch, configureBatchReviewer = () => () => {}, startQueue, moveQueue, repaint, message,
   isRowInScope = () => true, canDecide = () => true, includePackItems = () => true, getExportInfo = () => null,
   getDrawingStatus = () => 'all', resetDrawingStatus = () => {}, getDrawingQa, getQuickDrawings, openQuickDrawing, resetQuickCheck, getIssueQueuePosition, getStep, navigateReview, pauseQuickCheck, resumeQuickCheck }) {
   const filters = { ...defaults };
@@ -26,7 +26,7 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   const selection = new Set();
   const expandedDrawings = new Set();
   const collapsedDrawings = new Set();
-  let applyingBatch = false, deferredWarningCount = 0;
+  let applyingBatch = false, deferredWarningCount = 0, confirmBatchReviewer = () => {};
   let quickOrigin = 'issues', quickScopeText = '', drawingQueue = [], drawingIndex = -1;
   let drawingQueueReady = false, quickFilters = [], quickPaused = false;
   const listSeverities = { issues:'', drawings:'' };
@@ -714,6 +714,9 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
     batchPage = 0; drawBatchPage();
     byId('bulk-reason').value = '';
     byId('bulk-outcome').value = '';
+    batchStatus('');
+    byId('bulk-apply').disabled=false;
+    confirmBatchReviewer=configureBatchReviewer(byId('bulk-reviewer'));
     byId('bulk-dialog').showModal();
   }
   byId('preview-bulk').addEventListener('click', () => previewBatch(selected(), 'Selected issues'));
@@ -737,26 +740,44 @@ export function createReviewControls({ ui, cell, button, getResults, getCoverage
   byId('bulk-next').addEventListener('click', () => { batchPage++; drawBatchPage(); });
   byId('bulk-dialog').addEventListener('cancel', event => { if (applyingBatch) event.preventDefault(); });
   byId('bulk-cancel').addEventListener('click', () => { if (!applyingBatch) byId('bulk-dialog').close(); });
+  function batchStatus(text, progress=false) {
+    const status=byId('bulk-status');
+    status.hidden=!text;status.textContent=text;
+    status.dataset.state=progress?'saving':'error';
+  }
+  byId('bulk-form').addEventListener('invalid',event=>{
+    batchStatus(event.target.id==='review-bulk-outcome'?'Choose Approve exceptions or Reject issues.':'Enter a reason for this decision.');
+  },true);
   byId('bulk-form').addEventListener('submit', async event => {
     event.preventDefault();
     if (applyingBatch) return;
+    batchStatus('');
+    try { confirmBatchReviewer(); }
+    catch(error){batchStatus(error.message);return;}
     buildIndex();
     const keys = new Set(draft.map(entryKey));
     const current = lastEntries.filter(entry => keys.has(entryKey(entry)));
     const reason = byId('bulk-reason').value.trim();
-    if (!reason) { byId('bulk-reason').focus(); return; }
+    if (!reason) { batchStatus('Enter a reason for this decision.');byId('bulk-reason').focus(); return; }
     if (getBusy() || current.length !== draft.length || bulkReviewProblem(current) ||
         current.some(entry => draftSnapshots.get(entryKey(entry)) !== batchReviewSnapshot(entry))) {
-      byId('bulk-dialog').close(); message('The selected issues changed. Please review the selection again.'); return;
+      batchStatus('The selected issues changed. Cancel and preview the current selection again.');return;
     }
     const outcome = byId('bulk-outcome').value;
-    if (!['approve', 'reject'].includes(outcome)) { byId('bulk-outcome').focus(); return; }
-    applyingBatch = byId('bulk-apply').disabled = byId('bulk-cancel').disabled = true;
+    if (!['approve', 'reject'].includes(outcome)) { batchStatus('Choose a decision.');byId('bulk-outcome').focus(); return; }
+    const apply=byId('bulk-apply'),cancel=byId('bulk-cancel'),controls=[byId('bulk-outcome'),byId('bulk-reason'),...byId('bulk-reviewer').querySelectorAll('input,select')];
+    const previous=controls.map(control=>control.disabled);
+    applyingBatch = apply.disabled = cancel.disabled = true;
+    controls.forEach(control=>control.disabled=true);
+    const label=apply.textContent;apply.textContent='Saving…';batchStatus('Saving the previewed decisions…',true);
     try {
-      if (saveBatch) { if (!(await saveBatch(current, outcome, reason))) return; }
+      if (saveBatch) { if (!(await saveBatch(current, outcome, reason))) throw new Error('The decisions could not be confirmed. Check your reviewer name and shared review status, then try again.'); }
       else for (const { row, issue } of current) save(row, issue, outcome, reason);
-    } catch (error) { message(error.message); return; }
-    finally { applyingBatch = byId('bulk-apply').disabled = byId('bulk-cancel').disabled = false; }
+    } catch (error) { batchStatus(error.message || 'The decisions could not be confirmed.');return; }
+    finally {
+      applyingBatch = apply.disabled = cancel.disabled = false;apply.textContent=label;
+      controls.forEach((control,index)=>control.disabled=previous[index]);
+    }
     byId('bulk-dialog').close();
     selection.clear(); repaint(true);
     message(`${current.length} ${outcome === 'approve' ? 'exceptions approved' : 'issues rejected'}. Reasons are saved in review and exports.`);

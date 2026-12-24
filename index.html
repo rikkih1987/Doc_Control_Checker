@@ -705,8 +705,10 @@
         <form id="review-bulk-form">
           <h2 id="review-bulk-title">Preview batch decisions</h2>
           <p id="review-bulk-summary"></p><ul id="review-bulk-items"></ul><div class="review-pager"><button id="review-bulk-prev" type="button" aria-label="Previous">‹ Previous</button><span id="review-bulk-page" aria-live="polite"></span><button id="review-bulk-next" type="button" aria-label="Next">Next ›</button></div>
+          <div id="review-bulk-reviewer"></div>
           <label class="stack">Decision<select id="review-bulk-outcome" required><option value="" selected disabled>Choose a decision</option><option value="approve">Approve exceptions</option><option value="reject">Reject issues</option></select></label>
           <label class="stack">Reason<textarea id="review-bulk-reason" required maxlength="1000" rows="3"></textarea></label>
+          <p id="review-bulk-status" role="alert" class="register-note" hidden></p>
           <div class="actions"><button id="review-bulk-apply" type="submit" class="primary">Apply decisions</button><button id="review-bulk-cancel" type="button">Cancel</button></div>
         </form>
       </dialog>

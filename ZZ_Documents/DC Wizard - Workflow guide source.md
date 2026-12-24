@@ -188,13 +188,13 @@ Use the fixed Review tabs to keep your place; the reviewer name stays visible.
 
 {img review-filter-empty|Active filters and counts explain why a list might be empty. Clear filters to restore the view.}
 
-> **Batch action:** Select matching issues or expand Selection actions. Review all similar previews equivalent findings. Skip open warnings leaves them unchanged.
+> **Batch action:** Use **Review all similar** or Selection actions. Choose your reviewer, decision and reason; click **Apply decisions**. Any save problem appears in the dialog. Skip open warnings leaves them unchanged.
 
 # Sheet review and field results
 The PDF remains visible while you review its individual fields.
 
 1. Choose **Sheet review** for the selected drawing. Use **Previous sheet**, **Next sheet** or the fixed **Drawings** tab. Fit sheet, fit title block and zoom control the view.
-2. Click the field's status badge. Read the evidence and approve an exception (reason required for blocking) or reject.
+2. Click the field's status badge. Read the evidence, choose your name if requested, and approve an exception (reason required for blocking) or reject.
 3. Verify an unread field manually if needed. **To review** lists outstanding checks. **Rejected** lists closed failures in red, with reasons; click a finding to view or change its decision. **Accepted exceptions** is green and collapsible. A rejected drawing needs correction before it can pass.
 
 {status Passed / accepted|green|Warning|amber|Blocking / rejected|red|Waiting|blue|Metadata|grey}

@@ -389,3 +389,8 @@
 .manual-skipped-field>input:not([type=checkbox]),.manual-skipped-field>select,.manual-skipped-field>.stack{grid-column:1/-1;width:100%}
 .manual-skipped-field>label{margin:0}
 @media(max-width:760px){.manual-skipped-columns{grid-template-columns:1fr}.manual-skipped-viewer{position:static}}
+#review-bulk-status[data-state="error"]{background:#fbe6e6;color:#942b35;border-color:#d9a3aa}
+#review-bulk-status[data-state="saving"]{background:#e8f3fc;color:#255c99}
+#review-bulk-reviewer{margin-block:8px}
+.decision-reviewer:empty{display:none}
+.decision-save-error:not([hidden]){background:#fbe6e6;color:#942b35;padding:8px;border-radius:4px}
