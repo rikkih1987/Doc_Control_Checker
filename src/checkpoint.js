@@ -90,3 +90,21 @@ export async function updatePdfFolderSources(update) {
   } catch(error){throw failure??error;}
   return next;
 }
+
+// A recent shared workspace is an access shortcut, not a copy of its data.
+// Read/update transaction preserves unrelated recents from another browser tab.
+export const readRecentSharedWorkspaces = () => operation('readonly', store => store.get('recent-shared-workspaces'));
+export async function updateRecentSharedWorkspaces(update) {
+  let next, failure;
+  try {
+    await operation('readwrite', store => {
+      const request=store.get('recent-shared-workspaces');
+      request.onsuccess=()=>{
+        try {next=update(Array.isArray(request.result)?request.result:[]);store.put(next,'recent-shared-workspaces');}
+        catch(error){failure=error;store.transaction.abort();}
+      };
+      return request;
+    });
+  }catch(error){throw failure??error;}
+  return next;
+}

@@ -15,6 +15,7 @@ import { openLayoutRecognition, openProfilePreflight } from './layout-recognitio
 import { captureQaEvidence, exportQaReport } from './qa-report-export.js';
 import { makeQaEmailDraft, qaMailto } from './qa-email-draft.js';
 import { buildSubmissionDetails, submissionReference } from './submission-details.js';
+import { recentWorkspaces, rememberWorkspace, usableFolder, sharedResumeTarget } from './recent-workspaces.js';
 import { loadingCoverage, runDrawingBatches } from './drawing-batches.js';
 import { createDrawingPipeline, deferDrawingOcr, requireDrawingOcr } from './drawing-pipeline.js';
 import { drawingProgressItems, progressPageKey } from './drawing-progress.js';
@@ -67,7 +68,7 @@ import { summariseSubmissionComparison } from './submission-comparison.js';
 import { installPreviousSubmissionCompare } from './previous-submission-controls.js';
 import { drawSavedReferenceMapping, referenceColumnLetter as columnLetter } from './saved-reference-mapping.js';
 import { expectedPdfNames, indexPreviousPack, issueReadiness, packCoverage, titleBlockBounds } from './issue-pack.js';
-import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles, readLayoutDraft, writeLayoutDraft, clearLayoutDraft, updateTeamDirectory, readStandardsProfiles, updateStandardsProfiles, readPdfFolderSources, updatePdfFolderSources } from './checkpoint.js';
+import { clearCheckpoint, readCheckpoint, readProfiles, writeCheckpoint, writeProfiles, readLayoutDraft, writeLayoutDraft, clearLayoutDraft, updateTeamDirectory, readStandardsProfiles, updateStandardsProfiles, readPdfFolderSources, updatePdfFolderSources, readRecentSharedWorkspaces, updateRecentSharedWorkspaces } from './checkpoint.js';
 import { colours, fieldColour, isCustomField, readModes, titleBlockField } from './layout-fields.js';
 
 import { blockingIssues, decisionFor, issueKey, openIssues, saveDecision } from './review-decisions.js';
@@ -123,7 +124,7 @@ let referenceDraftPending = false;
 let referenceDraftError = '';
 let profileHandle;
 let project, publication, projectPin, observedPublication, referenceRead, referenceInput;
-let submissionDetails=null;
+let submissionDetails=null,reviewOriginId=crypto.randomUUID();
 const projectStartup = () => document.body.classList.contains('choosing-project');
 function enterWorkspace() {
   document.body.classList.remove('choosing-project');
@@ -382,7 +383,7 @@ let expected = [];
 let profileName = '';
 let standardsPin = null, standardsLibrary = [];
 
-let profiles = [];
+let profiles = [], recentSharedWorkspaces = [];
 let currentCheck;
 let quick = false;
 let quickKeys = [];
@@ -5209,6 +5210,7 @@ function snapshot({ local = false } = {}) {
   if (!local) try { layouts = availableTemplates(); } catch { /* Saved layouts remain usable while the draft is being edited. */ }
   const session = saveSession({ inputs, rows:results.map(row=>reviewAvailable(row)?row:interruptedReExtraction(row)), rules, templates: layouts, baseline, expected });
   session.profileName = profileName;
+  session.reviewOriginId=reviewOriginId;
   if(submissionDetails)session.submissionDetails=submissionDetails;
   session.replacementHistory=replacementHistory;
   session.standardsProfile = standardsPin;
@@ -5287,6 +5289,7 @@ async function restoreWorkspace(data) {
   localReviewer.reset();
   const saved = parseSession(data);
   submissionDetails=saved.submissionDetails;
+  reviewOriginId=/^[0-9a-f-]{36}$/i.test(data.reviewOriginId??'')?data.reviewOriginId:crypto.randomUUID();
   const restoredStandards=data.standardsProfile ? parseStandardsProfile(data.standardsProfile) : null;
   const local = switchingWorkspace ? null : data.localDraft;
   const draftTemplate = local?.template ? parseTemplate(local.template, { draft: true }) : null;
@@ -5402,6 +5405,7 @@ onFile('open-session', async file => {
   if (busy || ((inputs.length || results.length) && !window.confirm('Replace the open workspace with this review backup?'))) return;
   if (sharedActive()) { message('Leave shared review before opening a review backup.'); return; }
   await restoreWorkspace(data);
+  reviewOriginId=crypto.randomUUID();
   checkpoint = undefined;
   ui.recovery.hidden = true;
   scheduleCheckpoint();
@@ -5717,6 +5721,8 @@ ui['save-review-now'].addEventListener('click', async () => {
 });
 
 ui['restore-checkpoint'].addEventListener('click', async () => {
+  const authoritative=sharedResumeTarget(checkpoint,recentSharedWorkspaces);
+  if(authoritative){await sharedReview.open(authoritative);return;}
   if (!checkpoint || ((inputs.length || results.length) && !window.confirm('Replace the open workspace with the saved checkpoint?'))) return;
   try {
     await restoreWorkspace(checkpoint);
@@ -6155,22 +6161,62 @@ ui['launch-standards'].onclick=ui['manage-standards'].onclick=()=>void manageSta
 ui['launch-team'].onclick=()=>{if(!busy&&!sharedActive())void openTeamDirectory();};
 
 const isActiveProfileArchived = () => profiles.some(item => item.name === profileName && item.archived);
+function drawRecentProjects(){
+  const recent=recentWorkspaces(profiles,recentSharedWorkspaces);
+  ui['launch-recent-empty'].hidden=recent.length>0;
+  ui['launch-recent'].hidden=!recent.length;
+  const captions={solo:'Solo project',project:'Shared project · setup',review:'Shared review · resume drawing set'};
+  const icons={
+    solo:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2',
+    project:'M3 19v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm9 2a3 3 0 1 0 0-6m0 7a4 4 0 0 1 4 4v2',
+    review:'M7 5H5v16h14V5h-2m-8 0V3h6v2h2v3H7V5m1 8 3 3 5-5',
+  };
+  ui['launch-recent'].replaceChildren(...recent.map(record=>{
+    const item=el('li','','launch-recent-row');item.dataset.kind=record.kind;
+    const identity=el('div','','launch-recent-identity'), icon=el('span','','launch-recent-icon');
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+    const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d',icons[record.kind]);path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.7');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);icon.append(svg);
+    const details=el('div','','launch-recent-details');
+    details.append(el('span',record.name,'launch-recent-name'),el('span',captions[record.kind],'launch-recent-kind'));
+    if(record.kind==='review'&&record.reference)details.append(el('small',record.reference,'hint'));
+    if(record.kind==='project'&&record.projectPin?.version)details.append(el('small','Last opened setup v'+record.projectPin.version,'hint'));
+    identity.append(icon,details);
+    const controls=el('div','','actions launch-recent-buttons');
+    const open=action(record.kind==='review'?'Resume':'Open',()=>{
+      if(record.kind==='review')void sharedReview.open(record);
+      else if(record.kind==='project')void openRecentProject({name:record.name,projectPin:record.projectPin,projectRoot:record.folder});
+      else void openRecentProject(record.profile);
+    });
+    open.setAttribute('aria-label',(record.kind==='review'?'Resume shared review ':'Open ')+record.name);
+    open.disabled=busy;
+    controls.append(open);
+    if(record.kind!=='solo'&&record.folder){
+      const locate=action('Locate',()=>{
+        if(record.kind==='review')void sharedReview.open(record,true);
+        else void openRecentProject({name:record.name,projectPin:record.projectPin},true);
+      });locate.setAttribute('aria-label','Locate '+record.kind+' '+record.name);locate.disabled=busy;controls.append(locate);
+    }
+    item.append(identity,controls);return item;
+  }));
+}
+async function rememberSharedWorkspace(record){
+  const value={...record,openedAt:Date.now()};
+  recentSharedWorkspaces=rememberWorkspace(recentSharedWorkspaces,value);drawRecentProjects();
+  try {recentSharedWorkspaces=await updateRecentSharedWorkspaces(previous=>rememberWorkspace(previous,value));}
+  catch{
+    // Some managed browsers cannot persist handles. Keep the identity and
+    // let the reviewer choose the correct folder again rather than losing it.
+    const portable={...value,folder:undefined};
+    try {recentSharedWorkspaces=await updateRecentSharedWorkspaces(previous=>rememberWorkspace(previous,portable));}
+    catch{/* In-memory recent remains usable until the app closes. */}
+  }
+  drawRecentProjects();
+  updateProjectControls();
+}
 function drawProfiles() {
   drawStandardsStatus();
   const selector = ui['saved-profiles'];
-  const recent=profiles.filter(profile=>!profile.archived).slice().reverse();
-  ui['launch-recent-empty'].hidden=recent.length>0;
-  ui['launch-recent'].hidden=!recent.length;
-  ui['launch-recent'].replaceChildren(...recent.map(profile=>{
-    const item=document.createElement('li'), details=document.createElement('div');
-    const name=document.createElement('span'), kind=document.createElement('span'), button=document.createElement('button');
-    name.className='launch-recent-name';name.textContent=profile.name;
-    kind.className='hint';kind.textContent=profile.projectPin?'Shared project':'Saved project';
-    details.append(name,kind);
-    button.type='button';button.textContent='Open';button.setAttribute('aria-label','Open '+profile.name);
-    button.onclick=()=>void openRecentProject(profile);
-    item.append(details,button);return item;
-  }));
+  drawRecentProjects();
   updateProjectControls();
   selector.replaceChildren(new Option('Choose a saved project', ''),
     ...profiles.filter(profile => !profile.archived).map(profile => new Option(profile.name, profile.name)), new Option('Create project…', newProfileOption));
@@ -6181,7 +6227,8 @@ function drawProfiles() {
 }
 
 async function rememberProfile(profile, handle = profileHandle, previousName = profile.name) {
-  const saved = profiles.filter(item => ![canonical(profile.name), canonical(previousName)].includes(canonical(item.name))).concat({ ...profile, handle });
+  if(profile.projectPin)await rememberSharedWorkspace({kind:'project',id:profile.projectPin.projectId,name:profile.name,projectPin:profile.projectPin,folder:profile.projectRoot});
+  const saved = profiles.filter(item => ![canonical(profile.name), canonical(previousName)].includes(canonical(item.name))).concat({ ...profile, handle,openedAt:Date.now() });
   profiles = saved;
   drawProfiles();
   await writeProfiles(saved);
@@ -6200,7 +6247,7 @@ async function applyProfile(profile, confirmed = false, connection, {restoreDraf
     return false;
   }
   if (!confirmed && (inputs.length||results.length)) await clearDrawingSet();
-  if(!preserveSubmission)submissionDetails=null;
+  if(!preserveSubmission){submissionDetails=null;if(!inputs.length)reviewOriginId=crypto.randomUUID();}
   localReviewer.reset();
   if (!connection) resetProjectConnection();
   else {
@@ -7036,6 +7083,7 @@ ui['replacement-history'].onclick=openCorrectionHistory;
 sharedReview = createSharedReviewControls({
   mount: ui['shared-review-tools'], teamMount:ui['shared-team-mount'], showTeam:()=>navigateReview('team'), teamVisible:()=>step==='review'&&reviewControls.mode==='team', getSnapshot: snapshot,
   getRows: () => results, getRoster: reviewRoster, getBusy: () => busy, hasLocalWorkspace, saveLocalWorkspace, onSyncStatus:paintReviewSave,
+  onOpened:state=>rememberSharedWorkspace({kind:'review',id:state.pack.id,name:state.pack.snapshot.profileName||state.folder?.name||'Shared drawing set',reference:submissionReference(state.pack.snapshot.submissionDetails),originId:state.pack.snapshot.reviewOriginId,submissionId:state.pack.snapshot.submissionDetails?.id,folder:state.folder}),
   canPublish() {
     if (!results.length) return 'Extract your drawing set before sharing it.';
     if (currentCoverage().incomplete) return 'Finish extraction and resolve or explicitly exclude skipped items before publishing the review.';
@@ -7055,6 +7103,7 @@ sharedReview = createSharedReviewControls({
   },
   onChanged(state, _actor, { scopeChanged } = {}) {
     if (!state) {
+      if(sharedBaseline)reviewOriginId=crypto.randomUUID(); // Leaving explicitly creates an independent solo copy.
       if (sharedBaseline && sharedReview?.lastRoster) setReviewRoster({members:sharedReview.lastRoster.filter(member => member.active)});
       sharedBaseline = undefined;
       sharedPackId = undefined;
@@ -7295,8 +7344,11 @@ function updateProjectControls() {
   paintSubmissionDetails();
   drawStandardsStatus();
   const startup=projectStartup();
-  ui['launch-resume'].hidden=!checkpoint;
-  ui['launch-recovery-hint'].textContent=checkpoint?'Pick up your last unfinished submission or open another saved review.':'Continue an unfinished shared review, or use optional local recovery.';
+  const authoritative=sharedResumeTarget(checkpoint,recentSharedWorkspaces);
+  ui['launch-resume'].hidden=!checkpoint&&!authoritative;
+  ui['launch-resume'].textContent=authoritative?'Resume last shared review':'Resume last review';
+  ui['launch-recovery-hint'].textContent=authoritative?'Continue the live shared review; the earlier solo copy is not used.':checkpoint?'Pick up your last unfinished solo submission or open another saved review.':'Continue an unfinished shared review, or use optional local recovery.';
+  ui['restore-checkpoint'].textContent=authoritative?'Resume live shared review':'Resume last review';
   for (const button of ui['project-launch'].querySelectorAll('button')) button.disabled=busy;
   ui['launch-team'].disabled=busy || !directoryLoaded;
   ui['check-project-version'].hidden=!projectPin;
@@ -7327,7 +7379,7 @@ async function clearDrawingSet() {
   byteCache.clear();
   await diskStage.clear();
   resetPdfParsers();
-  inputs=[]; results=[]; expected=[]; missing=[]; replacementHistory=[];submissionDetails=null;
+  inputs=[]; results=[]; expected=[]; missing=[]; replacementHistory=[];submissionDetails=null;reviewOriginId=crypto.randomUUID();
   skippedLoads=new Map(); excludedLoads=new Map();
   selectedRow=selectedResult=currentCheck=undefined;
   bulkSelection.clear();
@@ -7380,11 +7432,10 @@ ui['launch-import'].onclick=()=>ui['import-profile'].click();
 ui['launch-backup'].onclick=()=>ui['open-session'].click();
 ui['launch-resume'].onclick=ui['resume-project-checkpoint'].onclick=()=>ui['restore-checkpoint'].click();
 ui['launch-shared-review'].onclick=()=>ui['open-shared-review'].click();
-async function openRecentProject(selected) {
+async function openRecentProject(selected,chooseFolder=false) {
   if (!selected || busy) return;
   if (selected.projectPin) return actOnProject(async()=>{
-    let root=selected.projectRoot;
-    if (!root || await root.requestPermission({mode:'read'})!=='granted') root=await chooseProjectRoot();
+    const root=(!chooseFolder?await usableFolder(selected.projectRoot,'read'):null)??await chooseProjectRoot();
     await loadSharedProject(root,'open',selected.projectPin);
   });
   if (await applyProfile(selected)) message('Opened '+selected.name+'.'+setupDrawingNotice);
@@ -7709,6 +7760,7 @@ readCheckpoint().then(saved => {
   paintReviewSave();
 }).catch(() => {checkpointError='Not saved · use Recovery options';paintReviewSave();message('Automatic checkpoints are unavailable. You can open or save a review backup manually.');});
 
+readRecentSharedWorkspaces().then(saved=>{recentSharedWorkspaces=Array.isArray(saved)?saved:[];drawRecentProjects();updateProjectControls();}).catch(()=>{});
 readProfiles().catch(() => []).then(async saved => {
   profiles = Array.isArray(saved) ? saved : [];
   try {

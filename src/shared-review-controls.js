@@ -1,3 +1,4 @@
+import { usableFolder } from './recent-workspaces.js';
 import { assignmentWorkload, filterAssignmentRows, unassignedFilter } from './assignment-workload.js';
 import { combinePackageNames, packageKey } from './drawing-manager-model.js';
 import { editLiveTeam } from './review-team.js';
@@ -134,7 +135,7 @@ function chooseWorkspaceSwitch(save) {
 /** Browser-only coordination. Reviewer identities are self-declared, not authenticated. */
 export function createSharedReviewControls({
   mount, teamMount, showTeam = () => {}, teamVisible = () => false, getSnapshot, restoreSnapshot, getRows, getRoster = () => [], getBusy = () => false,
-  onChanged = () => {}, onSyncStatus = () => {}, message = () => {}, canPublish = () => true,
+  onChanged = () => {}, onSyncStatus = () => {}, onOpened = async () => {}, message = () => {}, canPublish = () => true,
   hasLocalWorkspace = () => getRows().length > 0, saveLocalWorkspace = async () => false,
 }) {
   let state = null, actor = '', panel = '', working = false, problem = '', poll = null;
@@ -180,6 +181,7 @@ export function createSharedReviewControls({
     if (actor) remember(next.pack, actor);
     startPoll();
     update(true);
+    try {await onOpened(next);}catch{/* Recents must never block a valid shared review. */}
   }
   function scopeToken(record) {
     if (!record || !canReview(record.team,actor)) return '';
@@ -223,7 +225,7 @@ export function createSharedReviewControls({
       return false;
     }
   }
-  async function open() {
+  async function open(recent=null, chooseFolder=false) {
     if (working || getBusy()) return false;
     if (state) { message('Leave this shared review before opening another one.'); return false; }
     if (!supported) { message('This browser cannot open a shared review folder. Solo review is still available.'); return false; }
@@ -231,8 +233,9 @@ export function createSharedReviewControls({
     problem = '';
     setStatus();
     try {
-      const folder = await pickSharedReviewFolder();
+      const folder = (!chooseFolder&&recent ? await usableFolder(recent.folder,'readwrite') : null) ?? await pickSharedReviewFolder();
       const next = await readSharedReview(folder);
+      if(recent&&next.pack.id!==recent.id)throw new Error('This folder contains a different shared review. Choose the original folder for “'+recent.name+'”, or use Open shared review for another submission.');
       if (hasLocalWorkspace() && !await chooseWorkspaceSwitch(saveLocalWorkspace)) return false;
       if (getBusy()) { message('Wait for the current operation to finish before switching reviews.'); return false; }
       if (await restoreSnapshot(next.pack.snapshot) === false) return false;

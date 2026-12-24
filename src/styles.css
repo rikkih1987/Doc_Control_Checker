@@ -918,3 +918,16 @@ body:has(#drawing-run-checklist:not([hidden])) .feedback #progress:not([hidden])
 .pdf-reconnect-info>strong{font-size:.9rem;color:#245476}
 .pdf-reconnect-info .hint{overflow-wrap:anywhere;margin:.35rem 0 .6rem}
 .pdf-reconnect-info .run-button{margin:.25rem 0}
+
+/* Recent workspaces: distinguish solo, centrally published setup and live review. */
+.launch-recent-row .launch-recent-identity{display:flex;align-items:center;gap:.6rem;min-width:0}
+.launch-recent-icon{display:grid;place-items:center;width:2.15rem;height:2.15rem;border-radius:.45rem;flex:none;background:#eef2f3;color:#51646b}
+.launch-recent-icon svg{width:1.3rem;height:1.3rem}
+.launch-recent-row[data-kind=project] .launch-recent-icon{background:#e2f3ec;color:#176c53}
+.launch-recent-row[data-kind=review] .launch-recent-icon{background:#e3effa;color:#205b89}
+.launch-recent-details{min-width:0;display:grid;gap:.1rem}
+.launch-recent-kind{font-size:.75rem;font-weight:600;color:#51646b}
+.launch-recent-row[data-kind=project] .launch-recent-kind{color:#176c53}
+.launch-recent-row[data-kind=review] .launch-recent-kind{color:#205b89}
+.launch-recent-buttons{justify-content:flex-end;flex-shrink:0}
+.launch-recent-buttons button{min-height:2rem}

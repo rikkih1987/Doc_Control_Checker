@@ -282,9 +282,9 @@ Use one approved shared folder so everyone sees the latest review decisions.
 > **Example:** 100 outstanding drawings: assign 40 to Alex, 30 to Priya and 30 to Jordan. Shared-folder synchronisation reads everyone's changes; there is no manual merge.
 
 # Optional: Review together
-Join the same review, not separate offline copies.
+Join the same review, not separate offline copies. Recent projects distinguishes solo setup, published shared setup and the live shared review.
 
-1. **Open shared review** from the welcome page's More review options and choose the same folder and your name. Reconnect saved folder, or choose the exact originals once on this device.
+1. **Resume** the shared review in Recent projects, or use More review options → **Open shared review** and choose the same folder and your name. Reconnect saved folder, or choose the exact originals once on this device.
 2. Select **My assigned drawings** or **Show all drawings**. The blue scope indicator shows the personal count out of the total, even in Quick review. **Save review** checks the shared folder; **Refresh now** also brings in changes.
 3. Open **Team & assignments** to see everyone, regardless of personal scope. Resolve any **Sync conflicts**. All active reviewers have the same rights.
 
@@ -303,7 +303,7 @@ Keep project setup and completed records in a central master folder.
 
 {cards Project Profile|Rules and settings|Example Drawings|Setup PDFs|Issue Register|QA records|HTML Reports|Final reports}
 
-{img project-launch|Open shared projects, local projects and standards profiles from the welcome page. Review recovery is separate.}
+{img project-launch|Recent projects distinguishes solo setup, shared project setup and live shared reviews; Resume opens the authoritative review.}
 
 > **Reference register:** stays where it is (file or supported live link). If the central folder is unavailable, the latest version cannot be verified. Do not proceed as if a cached setup were current.
 
@@ -338,7 +338,7 @@ Normal reviews autosave. Click **Save review** at the top to confirm your progre
  
 {img save-review|Local review: a green timestamp appears after the browser has saved the review. If saving fails, use Recovery options.}
 
-1. For solo work, reopen DC Wizard on the same device and select **Resume last review**. Choose Reconnect saved folder or reconnect the original PDFs.
+1. For solo work select **Resume last review**. If it was published as shared, Resume opens the live shared review instead. Choose Reconnect saved folder or reconnect the original PDFs.
 2. For shared work, **Save review** checks the shared folder. Reopen the same shared review and choose your name.
 3. For an optional portable recovery copy, select **Recovery options → Save review backup**.
 4. Restore via **Open review backup**, then **Reconnect original PDFs**. A backup restores data and decisions, not the PDFs or live shared connection.
